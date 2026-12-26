@@ -112,7 +112,7 @@ func (c WhoisChecker) Check(ctx context.Context, item Monitor) Result {
 					CheckedAt: time.Now().UTC(),
 					Status:    StatusDown,
 					Latency:   latency,
-					Message:   "DENIC WHOIS liefert kein Ablaufdatum; Domain scheint nicht registriert (keine WHOIS-Einträge)",
+					Message:   "DENIC WHOIS provides no expiry date; domain appears to be unregistered (no WHOIS entries)",
 				}
 			}
 
@@ -122,7 +122,7 @@ func (c WhoisChecker) Check(ctx context.Context, item Monitor) Result {
 					CheckedAt: time.Now().UTC(),
 					Status:    StatusUp,
 					Latency:   latency,
-					Message:   fmt.Sprintf("DENIC WHOIS liefert kein Ablaufdatum; nur eingeschränkte Daten. Domain-Status: %s", status),
+					Message:   fmt.Sprintf("DENIC WHOIS provides no expiry date, only limited data; domain status: %s", status),
 				}
 			}
 
@@ -131,7 +131,7 @@ func (c WhoisChecker) Check(ctx context.Context, item Monitor) Result {
 				CheckedAt: time.Now().UTC(),
 				Status:    StatusDegraded,
 				Latency:   latency,
-				Message:   "DENIC WHOIS liefert kein Ablaufdatum; Ablaufprüfung für .de nicht möglich",
+				Message:   "DENIC WHOIS provides no expiry date; expiry check not possible for .de",
 			}
 		}
 

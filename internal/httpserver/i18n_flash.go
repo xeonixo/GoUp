@@ -150,4 +150,41 @@ var flashMessageTranslationKeys = map[string]string{
 	"Monitore auf Remote-Nodes können von hier aus nicht getestet werden": "flash.monitor_test_remote",
 	"Zu viele gleichzeitige Tests. Bitte kurz warten.":                    "flash.monitor_test_busy",
 	"Unbekannte Aktion": "flash.unknown_action",
+
+	"TOTP-Secret ist nicht lesbar. Bitte Schlüssel-Konfiguration prüfen.": "flash.totp_secret_unreadable",
+	"Control-Plane-Admin konnte nicht geladen werden. Bitte Logs prüfen.": "flash.control_plane_admin_load_failed",
+	"Ungültiges Setup-Token":                                                                       "flash.invalid_setup_token",
+	"Benutzer konnte nicht wieder hinzugefügt werden":                                              "flash.user_readd_failed",
+	"Benutzer wieder hinzugefügt":                                                                  "flash.user_readded",
+	"Anmeldung nicht erlaubt":                                                                      "flash.login_not_allowed",
+	"Reset-Link wurde bereits verwendet oder ist ungültig":                                         "flash.reset_link_used_or_invalid",
+	"Bitte kurz warten, bevor ein weiterer Test gesendet wird":                                     "flash.notification_test_wait",
+	"Testversand fehlgeschlagen. Details stehen im Server-Log.":                                    "flash.notification_test_failed_see_log",
+	"Token konnte nicht erzeugt werden":                                                            "flash.heartbeat_token_failed",
+	"Hinweis konnte nicht angezeigt werden":                                                        "flash.notice_display_failed",
+	"Tenant-Store konnte nicht geladen werden; Remote-Node wurde nicht gelöscht":                   "flash.remote_node_delete_store_failed",
+	"Zugewiesene Monitore konnten nicht lokal übernommen werden; Remote-Node wurde nicht gelöscht": "flash.remote_node_delete_reassign_failed",
+	"Icon-Upload konnte nicht gelesen werden":                                                      "flash.icon_upload_read_failed",
+	"Icon-Upload ist zu groß (max. 2 MB)":                                                          "flash.icon_upload_too_large",
+	"Nur SVG, PNG, WEBP, JPEG oder ICO werden als Gruppen-Icon unterstützt":                        "flash.icon_upload_unsupported_type",
+	"Icon-Upload konnte nicht gespeichert werden":                                                  "flash.icon_upload_save_failed",
+	"Upload-Verzeichnis konnte nicht vorbereitet werden":                                           "flash.icon_upload_dir_failed",
+	"Dashboard-Icon konnte nicht geprüft werden":                                                   "flash.dashboard_icon_check_failed",
+	"Dashboard-Icon konnte nicht lokal gespeichert werden":                                         "flash.dashboard_icon_save_failed",
+	"Dashboard-Icon-Verzeichnis konnte nicht vorbereitet werden":                                   "flash.dashboard_icon_dir_failed",
+	"control plane unavailable":                                                                    "flash.control_plane_unavailable",
+	"rekey requires confirmation":                                                                  "flash.rekey_confirmation_required",
+	"VAPID rotation requires confirmation":                                                         "flash.vapid_confirmation_required",
+}
+
+// flashMessagePrefixKeys maps messages that end in a detail (error text, path); the translation
+// repeats it as {details}.
+var flashMessagePrefixKeys = map[string]string{
+	"Ungültige Issuer URL: ":                     "flash.invalid_issuer_url",
+	"Ungültige Matrix-Homeserver-URL: ":          "flash.invalid_matrix_homeserver_url",
+	"SMTP-Test fehlgeschlagen: ":                 "flash.smtp_test_failed",
+	"Testversand fehlgeschlagen: ":               "flash.notification_test_failed",
+	"Gruppe konnte nicht umbenannt werden: ":     "flash.group_rename_failed",
+	"Monitore konnten nicht importiert werden: ": "flash.monitors_import_failed",
+	"Backup written to ":                         "flash.backup_written",
 }

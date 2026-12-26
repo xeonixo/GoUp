@@ -25,6 +25,10 @@ var (
 	monitorsReassignedPattern        = regexp.MustCompile(`^(\d+) Monitor\(e\) neu zugewiesen$`)
 	monitorsReassignedOfflinePattern = regexp.MustCompile(`^(\d+) Monitor\(e\) neu zugewiesen\. Die gewählte Remote-Node ist derzeit offline\.$`)
 	monitorCreatedOfflinePattern     = regexp.MustCompile(`^([A-Z][A-Za-z0-9 ()]*)-Monitor angelegt\. Die gewählte Remote-Node ist derzeit offline\.$`)
+	passwordMinLengthPattern         = regexp.MustCompile(`^Das Passwort muss mindestens (\d+) Zeichen haben$`)
+	newPasswordMinLengthPattern      = regexp.MustCompile(`^Das neue Passwort muss mindestens (\d+) Zeichen haben$`)
+	secretsReencryptedPattern        = regexp.MustCompile(`^Re-encrypted (\d+) secrets with the primary key$`)
+	vapidKeysRotatedPattern          = regexp.MustCompile(`^VAPID keys rotated; cleared (\d+) push subscription\(s\)\. Users must reopen the app and re-enable push notifications\.$`)
 )
 
 type translationCatalog struct {
@@ -233,6 +237,23 @@ func localizeFlashMessage(translations map[string]string, message string) string
 	}
 	if matches := monitorsReassignedPattern.FindStringSubmatch(message); len(matches) == 2 {
 		return translateFlashMessage(translations, "flash.monitors_reassigned", message, map[string]string{"count": matches[1]})
+	}
+	if matches := passwordMinLengthPattern.FindStringSubmatch(message); len(matches) == 2 {
+		return translateFlashMessage(translations, "flash.password_min_length", message, map[string]string{"count": matches[1]})
+	}
+	if matches := newPasswordMinLengthPattern.FindStringSubmatch(message); len(matches) == 2 {
+		return translateFlashMessage(translations, "flash.new_password_min_length", message, map[string]string{"count": matches[1]})
+	}
+	if matches := secretsReencryptedPattern.FindStringSubmatch(message); len(matches) == 2 {
+		return translateFlashMessage(translations, "flash.secrets_reencrypted", message, map[string]string{"count": matches[1]})
+	}
+	if matches := vapidKeysRotatedPattern.FindStringSubmatch(message); len(matches) == 2 {
+		return translateFlashMessage(translations, "flash.vapid_keys_rotated", message, map[string]string{"count": matches[1]})
+	}
+	for prefix, key := range flashMessagePrefixKeys {
+		if details, ok := strings.CutPrefix(message, prefix); ok {
+			return translateFlashMessage(translations, key, message, map[string]string{"details": details})
+		}
 	}
 	return message
 }
