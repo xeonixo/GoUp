@@ -30,7 +30,7 @@ func (s *Server) requireSameOrigin(next http.Handler) http.Handler {
 		}
 
 		allowedOrigins := make(map[string]struct{})
-		for _, origin := range buildAllowedOrigins(expectedScheme, expectedHost, expectedPort, r) {
+		for _, origin := range buildAllowedOrigins(expectedScheme, expectedHost, expectedPort, r, s.fromTrustedProxy(r)) {
 			allowedOrigins[origin] = struct{}{}
 		}
 
@@ -69,13 +69,19 @@ func (s *Server) requireSameOrigin(next http.Handler) http.Handler {
 	})
 }
 
-func buildAllowedOrigins(expectedScheme, expectedHost, expectedPort string, r *http.Request) []string {
+func buildAllowedOrigins(expectedScheme, expectedHost, expectedPort string, r *http.Request, honorForwardedProto bool) []string {
 	origins := make(map[string]struct{})
 	addOriginCandidate(origins, expectedScheme, expectedHost, expectedPort)
 
 	requestScheme := expectedScheme
-	if strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")) != "" {
-		requestScheme = strings.ToLower(strings.TrimSpace(strings.Split(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), ",")[0]))
+	// X-Forwarded-Proto is only honored when the direct peer is a trusted
+	// proxy (GOUP_TRUSTED_PROXIES), mirroring the client IP handling, so an
+	// untrusted client cannot smuggle in a scheme that widens the allowed
+	// origin set.
+	if honorForwardedProto {
+		if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
+			requestScheme = strings.ToLower(strings.TrimSpace(strings.Split(proto, ",")[0]))
+		}
 	}
 	requestHost := strings.ToLower(strings.TrimSpace(r.Host))
 	if requestHost != "" {

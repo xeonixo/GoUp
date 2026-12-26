@@ -200,6 +200,7 @@ func (s *Server) websocketOriginAllowed(r *http.Request) bool {
 		strings.ToLower(strings.TrimSpace(expected.Hostname())),
 		strings.TrimSpace(expected.Port()),
 		r,
+		s.fromTrustedProxy(r),
 	) {
 		allowed[value] = struct{}{}
 	}
