@@ -13,6 +13,9 @@ type ControlPlaneStore struct {
 }
 
 func OpenControlPlane(ctx context.Context, path string) (*ControlPlaneStore, error) {
+	if err := prepareUpgrade(ctx, path, controlPlaneSchemaVersion); err != nil {
+		return nil, err
+	}
 	defer SecureDBFiles(path)
 	dsn := sqliteDSN(path)
 	db, err := sql.Open("sqlite", dsn)

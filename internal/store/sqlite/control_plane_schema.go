@@ -200,5 +200,5 @@ func (s *ControlPlaneStore) initSchema(ctx context.Context) error {
 	if err := s.ensureRateLimitAttemptsTable(ctx); err != nil {
 		return err
 	}
-	return nil
+	return setSchemaVersion(ctx, s.db, controlPlaneSchemaVersion)
 }

@@ -24,15 +24,23 @@ func BackupDatabase(ctx context.Context, db *sql.DB, destPath string) error {
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
 		return fmt.Errorf("create backup directory: %w", err)
 	}
-	if _, err := os.Stat(destPath); err == nil {
+	// Created up front so that the copy is never readable by others; VACUUM INTO
+	// accepts an existing empty file.
+	dest, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if os.IsExist(err) {
 		return fmt.Errorf("backup destination already exists: %s", destPath)
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("stat backup destination: %w", err)
+	} else if err != nil {
+		return fmt.Errorf("create backup destination: %w", err)
 	}
+	defer dest.Close()
 	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, destPath); err != nil {
+		_ = os.Remove(destPath)
 		return fmt.Errorf("vacuum into %s: %w", destPath, err)
 	}
-	SecureDBFiles(destPath)
+	if err := dest.Sync(); err != nil {
+		_ = os.Remove(destPath)
+		return fmt.Errorf("sync backup %s: %w", destPath, err)
+	}
 	return nil
 }
 

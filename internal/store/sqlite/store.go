@@ -32,6 +32,9 @@ type DashboardStats struct {
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
+	if err := prepareUpgrade(ctx, path, tenantSchemaVersion); err != nil {
+		return nil, err
+	}
 	defer SecureDBFiles(path)
 	dsn := sqliteDSN(path)
 	db, err := sql.Open("sqlite", dsn)

@@ -106,7 +106,7 @@ func (a *App) reconcileRunners(ctx context.Context) {
 	for _, tenant := range toStart {
 		runner, err := buildTenantRunner(ctx, a.logger, a.controlStore, a.tenantStores, a.config, tenant)
 		if err != nil {
-			a.logger.Warn("failed to initialize runner during reconcile", "tenant", tenant.Slug, "error", err)
+			a.logger.Error("failed to initialize runner during reconcile", "tenant", tenant.Slug, "error", err)
 			continue
 		}
 

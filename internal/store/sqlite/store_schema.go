@@ -66,7 +66,7 @@ func (s *Store) initSchema(ctx context.Context) error {
 	if err := s.ensurePhase6Schema(ctx); err != nil {
 		return err
 	}
-	return nil
+	return setSchemaVersion(ctx, s.db, tenantSchemaVersion)
 }
 
 // tableHasColumn reports whether the table has the named column.

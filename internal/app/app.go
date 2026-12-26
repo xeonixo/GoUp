@@ -126,7 +126,7 @@ func New(ctx context.Context) (*App, error) {
 		}
 		runner, err := buildTenantRunner(ctx, logger, controlStore, tenantStores, cfg, t)
 		if err != nil {
-			logger.Warn("failed to initialize runner for tenant", "tenant", t.Slug, "error", err)
+			logger.Error("failed to initialize runner for tenant", "tenant", t.Slug, "error", err)
 			continue
 		}
 		runners[t.ID] = &tenantRunner{tenant: t, runner: runner}
