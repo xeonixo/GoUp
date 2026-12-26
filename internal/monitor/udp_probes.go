@@ -181,7 +181,12 @@ func runWireGuardTunnelProbe(ctx context.Context, rawProbe string, timeout time.
 		if err != nil {
 			return "", err
 		}
-		client := &http.Client{Timeout: timeout}
+		// Always use the guarded dialer: it rejects cloud metadata addresses (and
+		// private ranges when GOUP_MONITOR_ALLOW_PRIVATE=false) at connect time,
+		// which also covers redirects and DNS rebinding.
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DialContext = newMonitorDialer(timeout).DialContext
+		client := &http.Client{Timeout: timeout, Transport: transport}
 		resp, err := client.Do(req)
 		if err != nil {
 			return "", err
