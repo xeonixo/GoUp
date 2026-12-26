@@ -69,7 +69,9 @@ func (s *Server) localReadyReasons(ctx context.Context) []string {
 				tenantsChecked++
 				tenantStore, storeErr := s.tenantStores.StoreForTenant(ctx, tenant.ID)
 				if storeErr != nil {
-					reasons = append(reasons, fmt.Sprintf("tenant_store:%s: %v", tenant.Slug, storeErr))
+					// Public endpoint: the error names file paths, so it only goes to the log.
+					s.logger.Error("tenant database cannot be opened", "tenant", tenant.Slug, "error", storeErr)
+					reasons = append(reasons, fmt.Sprintf("tenant_store:%s: cannot be opened, see the server log", tenant.Slug))
 					continue
 				}
 				if pingErr := tenantStore.Healthcheck(ctx); pingErr != nil {

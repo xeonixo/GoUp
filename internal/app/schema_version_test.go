@@ -55,7 +55,7 @@ func TestTooNewTenantDatabaseIsReportedAndOthersKeepRunning(t *testing.T) {
 		t.Fatalf("runners = %d, want only the default tenant", len(a.runners))
 	}
 	reasons := a.Ready(t.Context())
-	if len(reasons) != 1 || !strings.Contains(reasons[0], "tenant_store:acme") || !strings.Contains(reasons[0], dbPath) {
+	if len(reasons) != 1 || !strings.Contains(reasons[0], "tenant_store:acme") || strings.Contains(reasons[0], dbPath) {
 		t.Fatalf("ready reasons = %v, want the acme database", reasons)
 	}
 }

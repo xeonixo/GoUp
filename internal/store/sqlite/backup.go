@@ -45,9 +45,11 @@ func BackupDatabase(ctx context.Context, db *sql.DB, destPath string) error {
 }
 
 // BackupAll writes online snapshots of the control-plane database and every
-// tenant database that exists on disk into
+// tenant database into
 // `{outputBaseDir}/{YYYYMMDD-HHMMSS}/`. When outputBaseDir is empty it defaults
-// to `{dataDir}/backups`. Returns the created backup directory path.
+// to `{dataDir}/backups`. Returns the created backup directory path. Tenants
+// without a database file are named in an error once everything else is saved;
+// the directory path is returned in that case too.
 func BackupAll(ctx context.Context, dataDir, controlDBPath string, controlDB *sql.DB, tenants []Tenant, outputBaseDir string) (string, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
@@ -71,14 +73,13 @@ func BackupAll(ctx context.Context, dataDir, controlDBPath string, controlDB *sq
 		return "", fmt.Errorf("backup control plane: %w", err)
 	}
 
+	var missing []string
 	usedNames := map[string]struct{}{controlName: {}}
 	for _, tenant := range tenants {
 		dbPath := strings.TrimSpace(tenant.DBPath)
-		if dbPath == "" {
-			continue
-		}
 		info, err := os.Stat(dbPath)
 		if err != nil || info.IsDir() {
+			missing = append(missing, tenant.Slug)
 			continue
 		}
 		name := backupTenantFileName(tenant, usedNames)
@@ -95,6 +96,9 @@ func BackupAll(ctx context.Context, dataDir, controlDBPath string, controlDB *sq
 		}
 	}
 
+	if len(missing) > 0 {
+		return backupDir, fmt.Errorf("backup %s is incomplete: no readable database file for tenant %s", backupDir, strings.Join(missing, ", "))
+	}
 	return backupDir, nil
 }
 

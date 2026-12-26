@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -95,5 +96,35 @@ func TestBackupAllControlAndTenant(t *testing.T) {
 	got, err := restoredCP.GetTenantBySlug(ctx, "acme")
 	if err != nil || got.Slug != "acme" {
 		t.Fatalf("restored tenant = %+v err=%v", got, err)
+	}
+}
+
+func TestBackupAllReportsMissingTenantDatabase(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	controlPath := filepath.Join(dir, "controlplane.db")
+	cp, err := OpenControlPlane(ctx, controlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	st, err := Open(ctx, filepath.Join(dir, "acme.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	backupDir, err := BackupAll(ctx, dir, controlPath, cp.DB(), []Tenant{
+		{ID: 1, Slug: "gone", DBPath: filepath.Join(dir, "gone.db")},
+		{ID: 2, Slug: "acme", DBPath: filepath.Join(dir, "acme.db")},
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "gone") || strings.Contains(err.Error(), "acme") {
+		t.Fatalf("missing tenant database not reported: %v", err)
+	}
+	// Everything that exists is still backed up.
+	for _, name := range []string{"controlplane.db", "acme.db"} {
+		if _, err := os.Stat(filepath.Join(backupDir, name)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
