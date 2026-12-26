@@ -35,11 +35,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	stopStartupPage, err := app.ServeStartupPage()
+	if err != nil {
+		log.Fatal(err)
+	}
 	application, err := app.New(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer application.Close()
+	stopStartupPage()
 
 	if err := application.Run(ctx); err != nil {
 		log.Fatal(err)

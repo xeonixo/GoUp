@@ -33,6 +33,16 @@ type App struct {
 	remoteNodeHeartbeatSeeded bool
 }
 
+// ServeStartupPage answers HTTP requests until New has opened, and if needed
+// upgraded, all databases. Call the returned function before Run.
+func ServeStartupPage() (stop func(), err error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	return httpserver.ServeStartup(cfg, newLogger(cfg.LogLevel, cfg.LogFormat), store.Upgrading)
+}
+
 func New(ctx context.Context) (*App, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -45,6 +55,7 @@ func New(ctx context.Context) (*App, error) {
 
 	logger := newLogger(cfg.LogLevel, cfg.LogFormat)
 	store.HardenDataDir(cfg.DataDir)
+	store.SetUpgradeLogger(logger)
 	monitorrunner.SetAllowPrivateTargets(cfg.MonitorAllowPrivate)
 
 	controlStore, err := store.OpenControlPlane(ctx, cfg.ControlPlaneDBPath)

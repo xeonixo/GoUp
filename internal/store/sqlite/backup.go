@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 // BackupDatabase writes a consistent online snapshot of db to destPath using
@@ -17,6 +20,54 @@ func BackupDatabase(ctx context.Context, db *sql.DB, destPath string) error {
 	if db == nil {
 		return fmt.Errorf("backup database: db is nil")
 	}
+	return writeBackup(destPath, func(destPath string) error {
+		if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, destPath); err != nil {
+			return fmt.Errorf("vacuum into %s: %w", destPath, err)
+		}
+		return nil
+	})
+}
+
+// copyDatabase writes a page-by-page copy of db to destPath. Unlike VACUUM INTO
+// it does not rebuild tables and indexes, which is much faster for a large
+// database, but the copy keeps the free pages.
+func copyDatabase(ctx context.Context, db *sql.DB, destPath string) error {
+	return writeBackup(destPath, func(destPath string) error {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		return conn.Raw(func(driverConn any) error {
+			source, ok := driverConn.(interface {
+				NewBackup(string) (*sqlite.Backup, error)
+			})
+			if !ok {
+				return fmt.Errorf("sqlite driver has no backup support")
+			}
+			dest := url.URL{Scheme: "file", Path: filepath.Clean(destPath)}
+			backup, err := source.NewBackup(dest.String())
+			if err != nil {
+				return fmt.Errorf("copy to %s: %w", destPath, err)
+			}
+			for more := true; more && err == nil; {
+				if err = ctx.Err(); err == nil {
+					more, err = backup.Step(4096)
+				}
+			}
+			if finishErr := backup.Finish(); err == nil {
+				err = finishErr
+			}
+			if err != nil {
+				return fmt.Errorf("copy to %s: %w", destPath, err)
+			}
+			return nil
+		})
+	})
+}
+
+// writeBackup prepares destPath, lets write fill it, and makes the result durable.
+func writeBackup(destPath string, write func(destPath string) error) error {
 	destPath = strings.TrimSpace(destPath)
 	if destPath == "" {
 		return fmt.Errorf("backup database: destination path is empty")
@@ -24,7 +75,7 @@ func BackupDatabase(ctx context.Context, db *sql.DB, destPath string) error {
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
 		return fmt.Errorf("create backup directory: %w", err)
 	}
-	// Created up front so that the copy is never readable by others; VACUUM INTO
+	// Created up front so that the copy is never readable by others; SQLite
 	// accepts an existing empty file.
 	dest, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if os.IsExist(err) {
@@ -33,9 +84,9 @@ func BackupDatabase(ctx context.Context, db *sql.DB, destPath string) error {
 		return fmt.Errorf("create backup destination: %w", err)
 	}
 	defer dest.Close()
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, destPath); err != nil {
+	if err := write(destPath); err != nil {
 		_ = os.Remove(destPath)
-		return fmt.Errorf("vacuum into %s: %w", destPath, err)
+		return err
 	}
 	if err := dest.Sync(); err != nil {
 		_ = os.Remove(destPath)

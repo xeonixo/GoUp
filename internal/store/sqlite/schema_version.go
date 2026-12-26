@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,7 +27,18 @@ var (
 	// that a failing migration retried by the reconcile loop does not copy the
 	// database again every time.
 	upgradeBackedUp = map[string]bool{}
+
+	upgrading     atomic.Bool
+	upgradeLogger = slog.Default()
 )
+
+// SetUpgradeLogger sets where database upgrades are logged. Call it before
+// opening a database.
+func SetUpgradeLogger(logger *slog.Logger) { upgradeLogger = logger }
+
+// Upgrading reports whether this process has started to upgrade a database. It
+// stays true afterwards and is meant for the time until startup has finished.
+func Upgrading() bool { return upgrading.Load() }
 
 // prepareUpgrade must run before anything else opens the database at path. It
 // refuses a database written by a newer GoUp without changing it, and backs up
@@ -75,6 +88,7 @@ func prepareUpgrade(ctx context.Context, path string, supported int) error {
 	if retry && upgradeBackedUp[path] {
 		return nil
 	}
+	upgrading.Store(true)
 	if err := backupBeforeUpgrade(ctx, path, version, supported, retry); err != nil {
 		return fmt.Errorf("database %s was not upgraded from schema version %d to %d because its backup failed: %w", path, version, supported, err)
 	}
@@ -94,7 +108,8 @@ func backupBeforeUpgrade(ctx context.Context, path string, version, target int, 
 		return err
 	}
 	defer db.Close()
-	if err := ensureVacuumSpace(ctx, db); err != nil {
+	size, err := ensureCopySpace(ctx, db, path)
+	if err != nil {
 		return err
 	}
 
@@ -111,7 +126,9 @@ func backupBeforeUpgrade(ctx context.Context, path string, version, target int, 
 	if err := os.Remove(partial); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove incomplete backup: %w", err)
 	}
-	if err := BackupDatabase(ctx, db, partial); err != nil {
+	start := time.Now()
+	upgradeLogger.Info("backing up database before its upgrade, do not stop GoUp", "database", path, "size_mb", size>>20, "from_version", version, "to_version", target)
+	if err := copyDatabase(ctx, db, partial); err != nil {
 		return err
 	}
 	if err := os.Rename(partial, dest); err != nil {
@@ -120,7 +137,25 @@ func backupBeforeUpgrade(ctx context.Context, path string, version, target int, 
 	if _, err := db.ExecContext(ctx, fmt.Sprintf(`PRAGMA application_id = %d`, target)); err != nil {
 		return fmt.Errorf("mark database as backed up: %w", err)
 	}
+	upgradeLogger.Info("database backed up, upgrading it now", "database", path, "backup", dest, "duration", time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// ensureCopySpace returns the size of the database and fails when a copy next to
+// it would not fit.
+func ensureCopySpace(ctx context.Context, db *sql.DB, path string) (uint64, error) {
+	var size uint64
+	if err := db.QueryRowContext(ctx, `SELECT page_count * page_size FROM pragma_page_count, pragma_page_size`).Scan(&size); err != nil {
+		return 0, fmt.Errorf("read database size: %w", err)
+	}
+	available, err := freeDiskSpace(filepath.Dir(path))
+	if err != nil {
+		return 0, fmt.Errorf("read free disk space: %w", err)
+	}
+	if required := size + compactionSpaceHeadroom; available < required {
+		return 0, fmt.Errorf("%w: need %d MiB, have %d MiB in %s", ErrInsufficientDiskSpace, required>>20, available>>20, filepath.Dir(path))
+	}
+	return size, nil
 }
 
 // openReadOnly opens a database without the pragmas of sqliteDSN, which write.

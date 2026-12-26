@@ -52,7 +52,7 @@ curl -s http://localhost:8080/readyz
 
 `/readyz` must answer `{"status":"ok"}`. Then sign in to the admin area and to one tenant.
 
-GoUp also copies each database by itself before it upgrades it, see [Automatic backup before a database upgrade](operations.md#automatic-backup-before-a-database-upgrade). That does not replace step 2: the copies are on the same volume and contain neither icons nor keys.
+GoUp also copies each database by itself before it upgrades it, see [Automatic backup before a database upgrade](operations.md#automatic-backup-before-a-database-upgrade). That does not replace step 2: the copies are on the same volume and contain neither icons nor keys. With large databases the first start takes several minutes; GoUp shows a maintenance page until it is done. Do not restart it.
 
 **6. Update remote nodes.** Agents from 0.8 keep working with the new server, so they can follow one at a time. Always update the server first, see [Updating remote nodes](operations.md#updating-remote-nodes).
 

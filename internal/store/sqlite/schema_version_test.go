@@ -298,3 +298,22 @@ func TestFailingMigrationDoesNotPileUpBackups(t *testing.T) {
 		t.Fatalf("backups = %v, want the first one and one retry", backups)
 	}
 }
+
+func TestCanceledBackupLeavesNothingBehind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.db")
+	loadFixture(t, path, "testdata/v0.8.0-tenant.sql")
+	db, err := openBackupSourceDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	dest := filepath.Join(t.TempDir(), "copy.db")
+	if err := copyDatabase(ctx, db, dest); err == nil {
+		t.Fatal("canceled copy succeeded")
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatalf("incomplete copy left behind: %v", err)
+	}
+}
