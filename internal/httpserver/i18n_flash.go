@@ -145,5 +145,9 @@ var flashMessageTranslationKeys = map[string]string{
 	"Ungültige Importdaten":                                           "flash.import_invalid_data",
 	"Heartbeat-URL neu erzeugt":                                       "flash.heartbeat_regenerated",
 	"Keine Monitore ausgewählt":                                       "flash.no_monitors_selected",
-	"Unbekannte Aktion":                                               "flash.unknown_action",
+
+	"Heartbeat-Monitore können nicht getestet werden":                     "flash.monitor_test_heartbeat",
+	"Monitore auf Remote-Nodes können von hier aus nicht getestet werden": "flash.monitor_test_remote",
+	"Zu viele gleichzeitige Tests. Bitte kurz warten.":                    "flash.monitor_test_busy",
+	"Unbekannte Aktion": "flash.unknown_action",
 }

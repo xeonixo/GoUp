@@ -20,38 +20,29 @@ func monitorCreatedNotice(kind monitor.Kind) string {
 	return label + "-Monitor angelegt"
 }
 
-func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
+type monitorFormValues struct {
+	id              int64
+	params          store.CreateMonitorParams
+	executorOffline bool
+}
 
-	appStore, err := s.appStore(r)
-	if err != nil {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Tenant konnte nicht aufgelöst werden"), http.StatusSeeOther)
-		return
-	}
-
-	if err := r.ParseForm(); err != nil {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Formular konnte nicht gelesen werden"), http.StatusSeeOther)
-		return
-	}
-
+// parseMonitorForm turns the monitor form into what gets saved; save and test share it. The
+// string is a user-facing error (a flash message), empty on success.
+func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
+	var parsed monitorFormValues
 	monitorIDRaw := strings.TrimSpace(r.FormValue("id"))
 	var monitorID int64
 	if monitorIDRaw != "" {
 		parsedID, parseErr := strconv.ParseInt(monitorIDRaw, 10, 64)
 		if parseErr != nil || parsedID <= 0 {
-			http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Ungültige Monitor-ID"), http.StatusSeeOther)
-			return
+			return parsed, "Ungültige Monitor-ID"
 		}
 		monitorID = parsedID
 	}
 
 	intervalSeconds, err := strconv.Atoi(strings.TrimSpace(r.FormValue("interval_seconds")))
 	if err != nil {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Ungültiges Intervall"), http.StatusSeeOther)
-		return
+		return parsed, "Ungültiges Intervall"
 	}
 	// Heartbeat monitors use the timeout column as grace period, entered in its own field.
 	timeoutFieldName := "timeout_seconds"
@@ -60,8 +51,7 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	timeoutSeconds, err := strconv.Atoi(strings.TrimSpace(r.FormValue(timeoutFieldName)))
 	if err != nil {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Ungültiges Timeout"), http.StatusSeeOther)
-		return
+		return parsed, "Ungültiges Timeout"
 	}
 
 	var expectedStatusCode *int
@@ -84,8 +74,7 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 	if raw := strings.TrimSpace(r.FormValue("expected_status_code")); raw != "" && kind == monitor.KindHTTPS {
 		value, err := strconv.Atoi(raw)
 		if err != nil {
-			http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Ungültiger erwarteter HTTP-Status"), http.StatusSeeOther)
-			return
+			return parsed, "Ungültiger erwarteter HTTP-Status"
 		}
 		expectedStatusCode = &value
 	}
@@ -276,18 +265,17 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 	if executorKind == "remote" {
 		tenantID := tenantIDFromRequest(r)
 		if tenantID <= 0 {
-			http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Tenant konnte nicht aufgelöst werden"), http.StatusSeeOther)
-			return
+			return parsed, "Tenant konnte nicht aufgelöst werden"
 		}
 		node, err := s.controlStore.GetRemoteNodeByTenantAndNodeID(r.Context(), tenantID, executorRef)
 		if err != nil {
-			http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Ausgewählte Remote-Node ist nicht verfügbar"), http.StatusSeeOther)
-			return
+			return parsed, "Ausgewählte Remote-Node ist nicht verfügbar"
 		}
 		executorOffline = !node.IsOnline(time.Now().UTC())
 	}
 
-	params := store.CreateMonitorParams{
+	parsed.id, parsed.executorOffline = monitorID, executorOffline
+	parsed.params = store.CreateMonitorParams{
 		Name:               strings.TrimSpace(r.FormValue("name")),
 		Group:              strings.TrimSpace(r.FormValue("group")),
 		ExecutorKind:       executorKind,
@@ -321,6 +309,33 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 		// Invalid values are rejected by the store (only the offered intervals are valid).
 		RemindEveryMinutes: func() int { v, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("remind_every"))); return v }(),
 	}
+
+	return parsed, ""
+}
+
+func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	appStore, err := s.appStore(r)
+	if err != nil {
+		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Tenant konnte nicht aufgelöst werden"), http.StatusSeeOther)
+		return
+	}
+
+	if err := r.ParseForm(); err != nil {
+		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Formular konnte nicht gelesen werden"), http.StatusSeeOther)
+		return
+	}
+
+	form, errMsg := s.parseMonitorForm(r)
+	if errMsg != "" {
+		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape(errMsg), http.StatusSeeOther)
+		return
+	}
+	monitorID, params, kind, executorOffline := form.id, form.params, form.params.Kind, form.executorOffline
 
 	if monitorID > 0 {
 		err = appStore.UpdateMonitor(r.Context(), store.UpdateMonitorParams{

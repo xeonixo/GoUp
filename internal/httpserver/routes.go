@@ -174,6 +174,7 @@ func (s *Server) buildAppMux() http.Handler {
 	// Literal /monitors/... routes above are more specific and take precedence over this pattern.
 	mux.Handle("/monitors/{id}", s.requireAuth(http.HandlerFunc(s.handleMonitorDetail)))
 	mux.Handle("/monitors/bulk", s.requireAuth(s.requireOperatorWhenAuth(http.HandlerFunc(s.handleBulkMonitorAction))))
+	mux.Handle("/monitors/test", s.requireAuth(s.requireOperatorWhenAuth(http.HandlerFunc(s.handleTestMonitor))))
 	mux.Handle("/monitors/check-now", s.requireAuth(s.requireOperatorWhenAuth(http.HandlerFunc(s.handleCheckMonitorNow))))
 	mux.Handle("/monitors/latency-history", s.requireAuth(http.HandlerFunc(s.handleMonitorLatencyHistory)))
 	mux.Handle("/monitors/export", s.requireAuth(s.requireOperatorWhenAuth(http.HandlerFunc(s.handleMonitorExport))))

@@ -292,3 +292,29 @@ func validateMonitorKindSettings(kind monitor.Kind, target string, tlsMode monit
 
 	return nil
 }
+
+// PreviewMonitor validates params like CreateMonitor/UpdateMonitor do and returns the monitor
+// they would be read back as, without storing anything.
+func PreviewMonitor(params CreateMonitorParams) (monitor.Monitor, error) {
+	params.Kind = monitor.NormalizeKind(string(params.Kind))
+	params = normalizeHeartbeatParams(params)
+	if err := validateCreateMonitorParams(params); err != nil {
+		return monitor.Monitor{}, err
+	}
+	item := monitor.Monitor{
+		Name:               params.Name,
+		Group:              strings.TrimSpace(params.Group),
+		Kind:               params.Kind,
+		Target:             params.Target,
+		Interval:           params.Interval.Truncate(time.Second),
+		Timeout:            params.Timeout.Truncate(time.Second),
+		Enabled:            params.Enabled,
+		TLSMode:            params.TLSMode,
+		ExpectedStatusCode: params.ExpectedStatusCode,
+		ExpectedText:       strings.TrimSpace(params.ExpectedText),
+		CertWarningDays:    normalizeCertWarningDays(params.CertWarningDays),
+	}
+	item.ExecutorKind, item.ExecutorRef = normalizeMonitorExecutor(params.ExecutorKind, params.ExecutorRef)
+	applyMonitorConfigJSON(&item, encodeMonitorConfigJSON(params))
+	return item, nil
+}

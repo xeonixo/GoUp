@@ -46,6 +46,7 @@ type Server struct {
 	sessions            *auth.SessionManager
 	dynamicOIDC         *auth.DynamicOIDCManager
 	templates           map[string]*template.Template
+	monitorTests        monitorTestSlots
 	appMux              http.Handler
 	handler             http.Handler
 	iconIndexMu         sync.RWMutex
