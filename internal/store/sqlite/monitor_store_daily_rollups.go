@@ -8,7 +8,7 @@ import (
 
 const (
 	dailyRollupBackfillSettingKey = "daily_rollup_backfill_v1_completed_at"
-	dailyRollupRetentionDays      = 400 // matches hourly retention for the 12M trend
+	dailyRollupRetentionDays      = 400 // retains the 12M trend after hourly rollups expire
 	lastDailyRollupRetentionRun   = "last_daily_rollup_retention_run_at"
 )
 

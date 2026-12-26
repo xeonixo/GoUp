@@ -12,7 +12,7 @@ const (
 	// The latency detail chart reads raw results for up to 7 days (history_handlers.go).
 	minRawResultRetentionDays       = 7
 	maxRawResultRetentionDays       = 90
-	hourlyRollupRetentionDays       = 400 // 12 full calendar months for the 12M trend view
+	hourlyRollupRetentionDays       = 90 // covers hourly-granularity consumers: dashboard trends ≤30d, metrics windows, SLA reports ≤90d; longer ranges read daily rollups
 	defaultStoreEventRetentionDays  = 365
 	maintenanceInterval             = 6 * time.Hour
 	retentionRunInterval            = 24 * time.Hour

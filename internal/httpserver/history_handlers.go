@@ -102,7 +102,7 @@ func (s *Server) handleMonitorLatencyHistory(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// Ranges beyond the raw result retention are served from hourly rollups, one point per day.
+// Ranges beyond the raw result retention are served from daily rollups, one point per day.
 var aggregatedLatencyRangeDays = map[string]int{
 	"30d":  30,
 	"90d":  90,
@@ -129,7 +129,7 @@ type aggregatedLatencyPoint struct {
 func (s *Server) writeAggregatedLatencyHistory(w http.ResponseWriter, r *http.Request, appStore *store.Store, monitorID int64, rangeValue string, days int) {
 	now := time.Now().UTC()
 	since := now.Truncate(24*time.Hour).AddDate(0, 0, -days)
-	rollups, err := appStore.ListMonitorHourlyRollupsForMonitorSince(r.Context(), monitorID, since)
+	rollups, err := appStore.ListMonitorDailyRollupsForMonitorSince(r.Context(), monitorID, since)
 	if err != nil {
 		http.Error(w, "unable to load latency history", http.StatusInternalServerError)
 		return
@@ -164,7 +164,7 @@ func (s *Server) writeAggregatedLatencyHistory(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// aggregateDailyLatency folds hourly rollups (sorted oldest first) into one point per UTC day.
+// aggregateDailyLatency folds hourly or daily rollups (sorted oldest first) into one point per UTC day.
 func aggregateDailyLatency(rollups []store.MonitorHourlyRollup) []aggregatedLatencyPoint {
 	points := make([]aggregatedLatencyPoint, 0, 32)
 	var current *aggregatedLatencyPoint

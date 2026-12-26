@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"goup/internal/monitor"
 )
 
 func TestRunMaintenancePrunesEventHistoryByRetention(t *testing.T) {
@@ -72,6 +74,48 @@ VALUES (?, ?, 'incident', ?, ?, '')
 	}
 	if notificationCount != 1 {
 		t.Fatalf("unexpected remaining notification events: %d", notificationCount)
+	}
+}
+
+func TestRollupRetentionKeepsDailyLongerThanHourly(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))
+	if err != nil {
+		t.Fatalf("open tenant store: %v", err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
+	monitorID := insertMaintenanceMonitor(t, ctx, store)
+	for _, days := range []int{89, 91, 399, 401} {
+		if err := store.SaveMonitorResult(ctx, monitor.Result{
+			MonitorID: monitorID, CheckedAt: now.AddDate(0, 0, -days),
+			Status: monitor.StatusUp, Latency: 10 * time.Millisecond,
+		}); err != nil {
+			t.Fatalf("save result: %v", err)
+		}
+	}
+
+	deletedHourly, err := store.pruneHourlyRollupsIfDue(ctx, now)
+	if err != nil {
+		t.Fatalf("prune hourly rollups: %v", err)
+	}
+	if deletedHourly != 3 {
+		t.Fatalf("deleted hourly rollups = %d, want 3", deletedHourly)
+	}
+	deletedDaily, err := store.pruneDailyRollupsIfDue(ctx, now)
+	if err != nil {
+		t.Fatalf("prune daily rollups: %v", err)
+	}
+	if deletedDaily != 1 {
+		t.Fatalf("deleted daily rollups = %d, want 1", deletedDaily)
+	}
+	hourly, err := store.ListMonitorHourlyRollupsForMonitorSince(ctx, monitorID, time.Unix(0, 0))
+	if err != nil || len(hourly) != 1 {
+		t.Fatalf("remaining hourly rollups = %d, err = %v; want 1", len(hourly), err)
+	}
+	daily, err := store.ListMonitorDailyRollupsForMonitorSince(ctx, monitorID, time.Unix(0, 0))
+	if err != nil || len(daily) != 3 {
+		t.Fatalf("remaining daily rollups = %d, err = %v; want 3", len(daily), err)
 	}
 }
 

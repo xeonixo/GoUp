@@ -4,11 +4,16 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"goup/internal/auth"
 	"goup/internal/config"
 	"goup/internal/monitor"
 	store "goup/internal/store/sqlite"
@@ -105,6 +110,72 @@ func TestDetailTilesAgreeWithSummaries(t *testing.T) {
 	trend := supportedTrendRanges[0]
 	if summary := summarizeTrend(buildTrendPoints(rollups, now, trend), trend); summary != "99.95% Uptime / 24h" {
 		t.Fatalf("summary %q disagrees with tile %q", summary, tiles[0].Percent)
+	}
+}
+
+func TestMonitorDetailUsesDailyRollupsForLongRange(t *testing.T) {
+	ctx := context.Background()
+	appStore, monitorID, raw := openRollupSourceTestStore(t)
+	now := time.Now().UTC()
+	oldDay := now.Truncate(24*time.Hour).AddDate(0, 0, -200)
+	for _, result := range []monitor.Result{
+		{MonitorID: monitorID, CheckedAt: oldDay.Add(time.Hour), Status: monitor.StatusUp, Latency: 100 * time.Millisecond},
+		{MonitorID: monitorID, CheckedAt: oldDay.Add(2 * time.Hour), Status: monitor.StatusUp, Latency: 300 * time.Millisecond},
+		{MonitorID: monitorID, CheckedAt: oldDay.Add(3 * time.Hour), Status: monitor.StatusDown},
+		{MonitorID: monitorID, CheckedAt: now.Add(-time.Minute), Status: monitor.StatusUp, Latency: 50 * time.Millisecond},
+	} {
+		if err := appStore.SaveMonitorResult(ctx, result); err != nil {
+			t.Fatalf("save result: %v", err)
+		}
+	}
+
+	allHourly, err := appStore.ListMonitorHourlyRollupsForMonitorSince(ctx, monitorID, now.Truncate(24*time.Hour).AddDate(0, 0, -365))
+	if err != nil {
+		t.Fatalf("list hourly rollups: %v", err)
+	}
+	wantTiles := buildUptimeTiles(allHourly, now, map[string]string{})
+	wantChart := buildLatencyChart(aggregateDailyLatency(allHourly))
+	if len(wantTiles) != 4 || wantTiles[3].Percent != "75.00%" || wantTiles[3].Checks != 4 || !wantChart.HasData {
+		t.Fatalf("unexpected hourly expectation: tiles=%+v chart=%+v", wantTiles, wantChart)
+	}
+	if _, err := raw.ExecContext(ctx, `
+DELETE FROM monitor_hourly_rollups
+WHERE monitor_id = ? AND hour_bucket < ?
+`, monitorID, now.AddDate(0, 0, -90)); err != nil {
+		t.Fatalf("delete old hourly rollups: %v", err)
+	}
+
+	s := renderTestServer(t)
+	s.store = appStore
+	s.sessions = auth.NewSessionManager([]byte(strings.Repeat("k", 32)), false)
+	s.cfg = config.Config{BaseURL: "http://example.test"}
+	req := httptest.NewRequest(http.MethodGet, "/monitors/"+strconv.FormatInt(monitorID, 10), nil)
+	req.SetPathValue("id", strconv.FormatInt(monitorID, 10))
+	rec := httptest.NewRecorder()
+	s.handleMonitorDetail(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	body := rec.Body.String()
+	tiles := regexp.MustCompile(`(?s)<article class="card stat-card uptime-tile[^"]*">.*?</article>`).FindAllString(body, -1)
+	if len(tiles) != 4 {
+		t.Fatalf("uptime tiles = %d, want 4", len(tiles))
+	}
+	for _, want := range []string{wantTiles[3].Percent, wantTiles[3].AvgLatency, strconv.Itoa(wantTiles[3].Checks) + " Checks"} {
+		if !strings.Contains(tiles[3], want) {
+			t.Errorf("365d tile missing %q: %s", want, tiles[3])
+		}
+	}
+	for _, want := range []string{wantTiles[0].Percent, wantTiles[0].AvgLatency, strconv.Itoa(wantTiles[0].Checks) + " Checks"} {
+		if !strings.Contains(tiles[0], want) {
+			t.Errorf("24h tile changed, missing %q: %s", want, tiles[0])
+		}
+	}
+	for _, want := range []string{`points="` + wantChart.Polyline + `"`, wantChart.StartLabel, wantChart.EndLabel} {
+		if !strings.Contains(body, want) {
+			t.Errorf("latency chart missing %q", want)
+		}
 	}
 }
 

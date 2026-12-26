@@ -88,7 +88,12 @@ func (s *Server) handleMonitorDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	rollups, err := appStore.ListMonitorHourlyRollupsForMonitorSince(r.Context(), monitorID, now.Truncate(24*time.Hour).AddDate(0, 0, -365))
+	hourlyRollups, err := appStore.ListMonitorHourlyRollupsForMonitorSince(r.Context(), monitorID, now.Truncate(24*time.Hour).AddDate(0, 0, -detailDayRange.Buckets))
+	if err != nil {
+		http.Error(w, "unable to load monitor history", http.StatusInternalServerError)
+		return
+	}
+	dailyRollups, err := appStore.ListMonitorDailyRollupsForMonitorSince(r.Context(), monitorID, now.Truncate(24*time.Hour).AddDate(0, 0, -365))
 	if err != nil {
 		http.Error(w, "unable to load monitor history", http.StatusInternalServerError)
 		return
@@ -101,14 +106,17 @@ func (s *Server) handleMonitorDetail(w http.ResponseWriter, r *http.Request) {
 	lang := s.requestLanguage(r)
 	translations := s.translationsForLanguage(lang)
 	curUser := s.currentUser(r)
-	views := buildMonitorViews([]monitor.Snapshot{*snapshot}, rollups, now, supportedTrendRanges[0], nil, appStore.MaintenanceSet(r.Context()))
+	views := buildMonitorViews([]monitor.Snapshot{*snapshot}, hourlyRollups, now, supportedTrendRanges[0], nil, appStore.MaintenanceSet(r.Context()))
 
 	s.applyHeartbeatURLs(r, views)
+	uptime := buildUptimeTiles(hourlyRollups, now, translations)
+	dailyUptime := buildUptimeTiles(dailyRollups, now, translations)
+	uptime[len(uptime)-1] = dailyUptime[len(dailyUptime)-1]
 	detail := &monitorDetailView{
 		Monitor:   views[0],
-		Uptime:    buildUptimeTiles(rollups, now, translations),
-		DayBars:   buildTrendPoints(rollups, now, detailDayRange),
-		Latency:   buildLatencyChart(aggregateDailyLatency(rollups)),
+		Uptime:    uptime,
+		DayBars:   buildTrendPoints(hourlyRollups, now, detailDayRange),
+		Latency:   buildLatencyChart(aggregateDailyLatency(dailyRollups)),
 		Incidents: buildIncidentViews(incidents, now),
 	}
 	s.addP95Latency(r.Context(), appStore, monitorID, detail.Uptime, now)
@@ -166,7 +174,7 @@ func percentileLatency(values []int, percentile int) (int, bool) {
 	return sorted[rank-1], true
 }
 
-// buildUptimeTiles sums the hourly rollups (oldest first) over the usual reporting windows.
+// buildUptimeTiles sums the rollups (oldest first) over the usual reporting windows.
 func buildUptimeTiles(rollups []store.MonitorHourlyRollup, now time.Time, translations map[string]string) []uptimeTileView {
 	windows := []struct {
 		key      string
