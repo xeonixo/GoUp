@@ -2,6 +2,7 @@ import { appBase, currentTrend } from './config.js';
 import { submitPost } from './requests.js';
 
 let draggedMonitorPayload = null;
+let draggedGroupName = null;
 
 export function bindDragDrop() {
   document.querySelectorAll('.service-cluster').forEach((cluster) => {
@@ -10,17 +11,19 @@ export function bindDragDrop() {
     }
     cluster.dataset.boundGroupDrag = '1';
     cluster.addEventListener('dragstart', (event) => {
-      cluster.dataset.draggedGroup = cluster.dataset.group || '';
+      draggedGroupName = cluster.dataset.group || '';
+      cluster.dataset.draggedGroup = draggedGroupName;
       cluster.classList.add('is-dragging');
       event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', cluster.dataset.draggedGroup || '');
+      event.dataTransfer.setData('text/plain', draggedGroupName);
     });
     cluster.addEventListener('dragend', () => {
+      draggedGroupName = null;
       cluster.classList.remove('is-dragging');
       document.querySelectorAll('.service-cluster.drop-target').forEach((item) => item.classList.remove('drop-target'));
     });
     cluster.addEventListener('dragover', (event) => {
-      const draggedGroup = event.dataTransfer.getData('text/plain') || '';
+      const draggedGroup = draggedGroupName || '';
       const targetGroup = cluster.dataset.group || '';
       if (!draggedGroup || draggedGroup === targetGroup) {
         return;
@@ -33,7 +36,7 @@ export function bindDragDrop() {
     });
     cluster.addEventListener('drop', (event) => {
       event.preventDefault();
-      const draggedGroup = event.dataTransfer.getData('text/plain') || '';
+      const draggedGroup = draggedGroupName || '';
       const targetGroup = cluster.dataset.group || '';
       cluster.classList.remove('drop-target');
       if (!draggedGroup || !targetGroup || draggedGroup === targetGroup) {
