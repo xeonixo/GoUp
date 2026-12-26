@@ -269,7 +269,7 @@ func readSMTPResponse(reader *bufio.Reader) (int, string, error) {
 func detectNonSMTPBanner(line string) string {
 	upper := strings.ToUpper(strings.TrimSpace(line))
 	if strings.HasPrefix(upper, "* OK") || strings.Contains(upper, "IMAP4") {
-		return fmt.Sprintf("target speaks IMAP instead of SMTP: %q (verwende bitte einen IMAP-Monitor)", line)
+		return fmt.Sprintf("target speaks IMAP instead of SMTP: %q (please use an IMAP monitor)", line)
 	}
 	return ""
 }

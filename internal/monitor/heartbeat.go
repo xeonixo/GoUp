@@ -7,10 +7,10 @@ import (
 
 // Messages of heartbeat results; the ping handler uses the same texts as the checker.
 const (
-	HeartbeatMessageReceived = "Heartbeat empfangen"
-	HeartbeatMessageNone     = "Noch kein Heartbeat empfangen"
-	HeartbeatMessageInWindow = "Heartbeat im erwarteten Zeitfenster"
-	HeartbeatMessageFailed   = "Job hat einen Fehler gemeldet"
+	HeartbeatMessageReceived = "Heartbeat received"
+	HeartbeatMessageNone     = "No heartbeat received yet"
+	HeartbeatMessageInWindow = "Heartbeat within the expected window"
+	HeartbeatMessageFailed   = "Job reported a failure"
 )
 
 // HeartbeatChecker evaluates push monitors: instead of probing a target it checks whether the
@@ -54,7 +54,7 @@ func (c HeartbeatChecker) Check(_ context.Context, item Monitor) Result {
 	switch {
 	case silence > deadline:
 		result.Status = StatusDown
-		result.Message = "Kein Heartbeat seit " + FormatOutageDuration(silence)
+		result.Message = "No heartbeat for " + FormatOutageDuration(silence)
 	case item.LastHeartbeatFailed:
 		result.Status = StatusDown
 		result.Message = HeartbeatMessageFailed
