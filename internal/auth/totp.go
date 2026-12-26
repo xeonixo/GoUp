@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // TOTP (RFC 6238) mandates HMAC-SHA1
+	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
 	"fmt"
@@ -39,7 +40,7 @@ func TOTPValidate(secret, code string) bool {
 	}
 	t := time.Now().Unix() / totpPeriod
 	for _, delta := range []int64{-1, 0, 1} {
-		if totpGenerate(secret, t+delta) == code {
+		if subtle.ConstantTimeCompare([]byte(totpGenerate(secret, t+delta)), []byte(code)) == 1 {
 			return true
 		}
 	}
