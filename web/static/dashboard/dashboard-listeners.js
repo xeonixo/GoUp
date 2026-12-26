@@ -36,9 +36,28 @@ export const bindGlobalDashboardListeners = () => {
       closeActionMenus();
     }
   });
+
+  const detailsQuery = window.matchMedia('(max-width: 768px)');
+  detailsQuery.addEventListener('change', () => {
+    document.querySelectorAll('.monitor-card-details').forEach((details) => {
+      details.open = !detailsQuery.matches;
+    });
+    saveDashboardState();
+  });
 };
 
 export const bindDynamicDashboardListeners = () => {
+  document.querySelectorAll('.monitor-card-details').forEach((details) => {
+    if (details.dataset.boundMonitorDetails === '1') {
+      return;
+    }
+    details.dataset.boundMonitorDetails = '1';
+    if (!window.matchMedia('(max-width: 768px)').matches) {
+      details.open = true;
+    }
+    details.addEventListener('toggle', saveDashboardState);
+  });
+
   document.querySelectorAll('.edit-monitor').forEach((button) => {
     if (button.dataset.boundEditMonitor === '1') {
       return;
@@ -95,12 +114,12 @@ export const bindDynamicDashboardListeners = () => {
     link.addEventListener('click', saveDashboardState);
   });
 
-  document.querySelectorAll('.service-cluster').forEach((cluster) => {
-    if (cluster.dataset.boundClusterToggle === '1') {
+  document.querySelectorAll('.service-toggle').forEach((toggle) => {
+    if (toggle.dataset.boundClusterToggle === '1') {
       return;
     }
-    cluster.dataset.boundClusterToggle = '1';
-    cluster.addEventListener('toggle', saveDashboardState);
+    toggle.dataset.boundClusterToggle = '1';
+    toggle.addEventListener('toggle', saveDashboardState);
   });
 
   document.querySelectorAll('.group-icon').forEach((image) => {
@@ -110,17 +129,6 @@ export const bindDynamicDashboardListeners = () => {
     image.dataset.boundGroupIconError = '1';
     image.addEventListener('error', () => {
       image.hidden = true;
-    });
-  });
-
-  document.querySelectorAll('.service-summary-trend').forEach((button) => {
-    if (button.dataset.boundServiceTrend === '1') {
-      return;
-    }
-    button.dataset.boundServiceTrend = '1';
-    button.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
     });
   });
 

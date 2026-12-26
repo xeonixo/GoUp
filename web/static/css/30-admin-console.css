@@ -1,4 +1,4 @@
-@media (max-width: 880px) {
+@media (width <= 768px) {
   .hero,
   .split-grid,
   .inline-grid {
@@ -7,7 +7,6 @@
   }
 
   .section-header,
-  .service-cluster-header,
   .trend-panel-header,
   .modal-header {
     flex-direction: row;
@@ -15,7 +14,6 @@
   }
 
   .section-header,
-  .service-cluster-header,
   .trend-panel-header {
     flex-direction: column;
     align-items: stretch;
@@ -39,17 +37,12 @@
     flex-wrap: wrap;
   }
 
-  .monitor-metrics {
-    grid-template-columns: 1fr;
-    min-height: 0;
-  }
-
   .state-events-toolbar {
     grid-template-columns: 1fr 1fr;
   }
 }
 
-@media (max-width: 640px) {
+@media (width <= 1024px) {
   .topbar-collapsible {
     top: 100%;
     left: 0;
@@ -60,7 +53,7 @@
     flex-direction: column;
     gap: 0.75rem;
     padding: 1rem;
-    background: rgba(var(--rgb-bg), 0.99);
+    background: var(--bg);
     border: none;
     border-bottom: 1px solid var(--border);
     box-shadow: 0 6px 20px rgba(var(--rgb-shadow), 0.38);
@@ -84,7 +77,7 @@
 
 }
 
-@media (max-width: 600px) {
+@media (width <= 768px) {
   .container {
     padding: 1rem 0.9rem 3rem;
   }
@@ -99,11 +92,6 @@
 
   .stat-card {
     padding: 0.72rem 0.75rem;
-  }
-
-  .stat-card h2 {
-    font-size: 0.78rem;
-    line-height: 1.15;
   }
 
   .stat-card .metric {
@@ -128,34 +116,27 @@
     padding: 0.62rem;
   }
 
-  .service-summary-top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.55rem;
-    align-items: start;
+  /* The status note moves to its own line below the title. */
+  .service-cluster-header {
+    flex-wrap: wrap;
+    row-gap: 0.1rem;
   }
 
-  .service-cluster-title {
-    grid-column: 1 / -1;
-    align-items: start;
-    gap: 0.55rem;
+  .service-title {
+    flex: 1;
   }
 
-  .service-title-copy span {
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
+  .service-cluster > .action-menu {
+    align-self: start;
   }
 
-  .service-summary-right {
-    grid-column: 1 / -1;
-    width: 100%;
-    justify-content: end;
-    align-items: start;
-    gap: 0.35rem;
+  .service-status-info {
+    order: 1;
+    flex: 1 0 100%;
+    padding-left: 1.4rem;
   }
 
-  .service-summary-right .status-pill {
+  .service-cluster-header .status-pill {
     min-width: 6.4rem;
     padding-inline: 0.52rem;
   }
@@ -179,10 +160,6 @@
   .monitor-card-header > :first-child {
     grid-column: 1 / -1;
     min-width: 0;
-  }
-
-  .monitor-card-header h5 {
-    font-size: 1rem;
   }
 
   .monitor-header-right {
@@ -228,11 +205,6 @@
     text-align: center;
   }
 
-  .service-summary-top {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
   .attention-panel-header {
     display: grid;
     gap: 0.2rem;
@@ -258,21 +230,6 @@
 
   .attention-item-meta {
     grid-column: 2;
-  }
-
-  .monitor-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
-  }
-
-  .monitor-metric {
-    min-height: 3.9rem;
-    padding: 0.58rem 0.62rem;
-  }
-
-  .monitor-diagnostics {
-    min-height: 3.7rem;
-    padding: 0.65rem;
   }
 
   .trend-detail-modal {
@@ -349,22 +306,16 @@
   .notification-events-card td {
     padding: 0.7rem 0.55rem;
   }
+}
 
-  .event-message-cell,
-  .notification-endpoint-cell,
-  .notification-result-cell,
-  .notification-error-cell {
-    max-width: 16rem;
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    word-break: break-word;
-  }
+.admin-section > :where(.stats-grid, .dashboard-activity-panel) {
+  margin-block: 0;
 }
 
 .admin-section {
   display: grid;
+  /* minmax(0, …): wide tables scroll in their wrapper instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.1rem;
 }
 

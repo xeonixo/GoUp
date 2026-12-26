@@ -139,43 +139,158 @@
       }
     });
 
-    // Mobile hamburger menu
+    const boardSearch = document.getElementById('board-search');
+    if (boardSearch instanceof HTMLInputElement && boardSearch.dataset.mobilePlaceholder) {
+      const mobileSearchQuery = window.matchMedia('(max-width: 430px)');
+      const desktopPlaceholder = boardSearch.placeholder;
+      const syncSearchPlaceholder = () => {
+        boardSearch.placeholder = mobileSearchQuery.matches ? boardSearch.dataset.mobilePlaceholder : desktopPlaceholder;
+      };
+      mobileSearchQuery.addEventListener('change', syncSearchPlaceholder);
+      syncSearchPlaceholder();
+    }
+
+    const sheetQuery = window.matchMedia('(max-width: 1024px)');
+    const compactNavQuery = window.matchMedia('(max-width: 768px)');
     const hamburger = document.getElementById('topbar-hamburger');
     const collapsible = document.getElementById('topbar-collapsible');
+    const backdrop = document.getElementById('topbar-sheet-backdrop');
+    const sheetClose = document.getElementById('topbar-sheet-close');
     if (hamburger && collapsible) {
       const menuOpenLabel = String(hamburger.getAttribute('data-menu-open-label') || hamburger.getAttribute('aria-label') || 'Open menu');
       const menuCloseLabel = String(hamburger.getAttribute('data-menu-close-label') || 'Close menu');
+      let returnFocus = null;
+      const sheetIsOpen = () => collapsible.classList.contains('is-open');
+      const focusableItems = () => Array.from(collapsible.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'))
+        .filter((element) => element.getClientRects().length > 0 && !element.closest('[hidden]'));
       const openMenu = () => {
+        if (!sheetQuery.matches) {
+          return;
+        }
+        returnFocus = document.activeElement;
         collapsible.classList.add('is-open');
+        collapsible.inert = false;
+        collapsible.setAttribute('aria-hidden', 'false');
+        collapsible.setAttribute('role', 'dialog');
+        collapsible.setAttribute('aria-modal', 'true');
+        collapsible.setAttribute('aria-labelledby', 'topbar-sheet-title');
         hamburger.setAttribute('aria-expanded', 'true');
         hamburger.setAttribute('aria-label', menuCloseLabel);
+        if (backdrop) {
+          backdrop.hidden = false;
+        }
+        document.body.classList.add('mobile-sheet-open');
+        if (sheetClose) {
+          requestAnimationFrame(() => {
+            if (sheetIsOpen()) {
+              sheetClose.focus();
+            }
+          });
+        }
       };
-      const closeMenu = () => {
+      const closeMenu = (restoreFocus = true) => {
         collapsible.classList.remove('is-open');
         hamburger.setAttribute('aria-expanded', 'false');
         hamburger.setAttribute('aria-label', menuOpenLabel);
+        document.body.classList.remove('mobile-sheet-open');
+        if (backdrop) {
+          backdrop.hidden = true;
+        }
+        collapsible.removeAttribute('role');
+        collapsible.removeAttribute('aria-modal');
+        collapsible.removeAttribute('aria-labelledby');
+        if (sheetQuery.matches) {
+          collapsible.setAttribute('aria-hidden', 'true');
+          collapsible.inert = true;
+        } else {
+          collapsible.removeAttribute('aria-hidden');
+          collapsible.inert = false;
+        }
+        if (restoreFocus && returnFocus instanceof HTMLElement && returnFocus.getClientRects().length > 0) {
+          returnFocus.focus();
+        }
       };
-      hamburger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (collapsible.classList.contains('is-open')) {
+      const movableNavs = Array.from(document.querySelectorAll('.admin-console-nav, .settings-nav')).map((nav) => ({
+        nav,
+        parent: nav.parentNode,
+        next: nav.nextSibling
+      }));
+      const syncNavPlacement = () => {
+        if (sheetIsOpen()) {
+          closeMenu(false);
+        }
+        movableNavs.forEach(({ nav, parent, next }) => {
+          if (compactNavQuery.matches) {
+            const anchor = collapsible.querySelector('.topbar-nav');
+            collapsible.insertBefore(nav, anchor);
+            nav.classList.add('is-sheet-nav');
+          } else if (nav.classList.contains('is-sheet-nav')) {
+            parent.insertBefore(nav, next && next.parentNode === parent ? next : null);
+            nav.classList.remove('is-sheet-nav');
+          }
+        });
+      };
+      const syncSheetMode = () => {
+        if (sheetQuery.matches) {
+          if (!sheetIsOpen()) {
+            collapsible.setAttribute('aria-hidden', 'true');
+            collapsible.inert = true;
+          }
+        } else {
+          closeMenu(false);
+        }
+      };
+      hamburger.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (sheetIsOpen()) {
           closeMenu();
         } else {
           openMenu();
         }
       });
-      document.addEventListener('click', (e) => {
-        if (collapsible.classList.contains('is-open') &&
-            !collapsible.contains(e.target) &&
-            !hamburger.contains(e.target)) {
+      sheetClose?.addEventListener('click', () => closeMenu());
+      backdrop?.addEventListener('click', () => closeMenu());
+      collapsible.addEventListener('click', (event) => {
+        if (sheetQuery.matches && event.target instanceof Element && event.target.closest('a[href]')) {
+          closeMenu(false);
+        }
+      });
+      document.addEventListener('click', (event) => {
+        if (sheetIsOpen() && event.target instanceof Element && !collapsible.contains(event.target) && !hamburger.contains(event.target)) {
           closeMenu();
         }
       });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && collapsible.classList.contains('is-open')) {
+      document.addEventListener('keydown', (event) => {
+        if (!sheetIsOpen()) {
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
           closeMenu();
-          hamburger.focus();
+          return;
+        }
+        if (event.key !== 'Tab') {
+          return;
+        }
+        const items = focusableItems();
+        if (items.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
         }
       });
+      sheetQuery.addEventListener('change', syncSheetMode);
+      compactNavQuery.addEventListener('change', syncNavPlacement);
+      syncNavPlacement();
+      syncSheetMode();
     }
   });
 
@@ -209,6 +324,31 @@
       }
     }
     window.location.reload();
+  });
+
+  // ── Dialogs ────────────────────────────────────────────────────────
+  // <button data-dialog-open="<dialog id>">; closing is native (method="dialog", Escape).
+  document.addEventListener('click', (event) => {
+    const trigger = event.target instanceof Element && event.target.closest('[data-dialog-open]');
+    if (trigger) {
+      const dialog = document.getElementById(trigger.dataset.dialogOpen);
+      if (!(dialog instanceof HTMLDialogElement) || dialog.open) {
+        return;
+      }
+      const popover = trigger.closest('[popover]');
+      const returnFocus = popover instanceof HTMLElement
+        ? Array.from(document.querySelectorAll('[popovertarget]')).find((element) => element.getAttribute('popovertarget') === popover.id) || trigger
+        : trigger;
+      if (popover instanceof HTMLElement && typeof popover.hidePopover === 'function') {
+        popover.hidePopover();
+      }
+      dialog.addEventListener('close', () => {
+        if (returnFocus instanceof HTMLElement && returnFocus.getClientRects().length > 0) {
+          returnFocus.focus();
+        }
+      }, { once: true });
+      dialog.showModal();
+    }
   });
 
   // ── Copy-to-clipboard buttons ──────────────────────────────────────

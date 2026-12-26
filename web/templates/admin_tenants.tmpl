@@ -16,9 +16,7 @@
   <table class="admin-table">
     <thead>
       <tr>
-        <th scope="col">{{index $.Translations "admin.tenants.id"}}</th>
-        <th scope="col">{{index $.Translations "admin.tenants.slug"}}</th>
-        <th scope="col">{{index $.Translations "common.name"}}</th>
+        <th scope="col">{{index $.Translations "admin.users.tenant"}}</th>
         <th scope="col">{{index $.Translations "admin.tenants.db_path"}}</th>
         <th scope="col">{{index $.Translations "common.status"}}</th>
         <th scope="col">{{index $.Translations "common.actions"}}</th>
@@ -28,36 +26,41 @@
       {{if .AdminTenants}}
       {{range .AdminTenants}}
       <tr>
-        <td>{{.ID}}</td>
-        <td><code>{{.Slug}}</code></td>
-        <td><strong>{{.Name}}</strong></td>
-        <td class="break-all">{{.DBPath}}</td>
-        <td>
+        <td><strong>{{.Name}}</strong><br><span class="muted compact"><code>{{.Slug}}</code> · {{index $.Translations "admin.tenants.id"}} {{.ID}}</span></td>
+        <td class="break-all" data-label="{{index $.Translations "admin.tenants.db_path"}}">{{.DBPath}}</td>
+        <td data-label="{{index $.Translations "common.status"}}">
           {{if .Active}}
           <span class="status-badge status-badge-success">{{index $.Translations "common.active"}}</span>
           {{else}}
           <span class="status-badge status-badge-muted">{{index $.Translations "common.inactive"}}</span>
           {{end}}
         </td>
-        <td class="admin-actions-inline">
-          <a href="/admin/tenants/{{.ID}}/edit" class="button button-secondary button-small">{{index $.Translations "common.edit"}}</a>
-          <a href="/admin/tenants/{{.ID}}/providers" class="button button-secondary button-small">{{index $.Translations "admin.nav.providers"}}</a>
-          <a href="/admin/tenants/{{.ID}}/local-users" class="button button-secondary button-small">{{index $.Translations "admin.tenants.local_users"}}</a>
-          <a href="/admin/tenants/{{.ID}}/remote-nodes" class="button button-secondary button-small">{{index $.Translations "admin.nav.remote_nodes"}}</a>
-          {{if .Active}}
-          <form method="POST" action="/admin/tenants/{{.ID}}/delete" class="inline-form" data-confirm="{{index $.Translations "admin.tenants.confirm_deactivate"}}">
-            <button type="submit" class="button button-danger button-small">{{index $.Translations "admin.tenants.deactivate"}}</button>
-          </form>
-          {{end}}
-          <form method="POST" action="/admin/tenants/{{.ID}}/purge" class="inline-form" data-confirm="{{index $.Translations "admin.tenants.confirm_purge"}}">
-            <button type="submit" class="button button-danger button-small">{{index $.Translations "admin.tenants.purge"}}</button>
-          </form>
+        <td class="table-actions">
+          <div class="admin-actions-inline">
+            <a href="/admin/tenants/{{.ID}}/edit" class="button button-secondary button-small admin-desktop-only">{{index $.Translations "common.edit"}}</a>
+            <button type="button" class="action-menu-trigger" popovertarget="tenant-menu-{{.ID}}" aria-label="{{index $.Translations "common.actions"}}: {{.Name}}">⋯</button>
+                          <div class="action-menu-list" id="tenant-menu-{{.ID}}" popover>
+              <a href="/admin/tenants/{{.ID}}/edit" class="action-menu-item admin-mobile-only">{{index $.Translations "common.edit"}}</a>
+              <a href="/admin/tenants/{{.ID}}/providers" class="action-menu-item">{{index $.Translations "admin.nav.providers"}}</a>
+              <a href="/admin/tenants/{{.ID}}/local-users" class="action-menu-item">{{index $.Translations "admin.tenants.local_users"}}</a>
+              <a href="/admin/tenants/{{.ID}}/remote-nodes" class="action-menu-item">{{index $.Translations "admin.nav.remote_nodes"}}</a>
+              <hr class="action-menu-separator">
+              {{if .Active}}
+              <form method="POST" action="/admin/tenants/{{.ID}}/delete" class="action-menu-form" data-confirm="{{index $.Translations "admin.tenants.confirm_deactivate"}}">
+                <button type="submit" class="action-menu-item action-menu-item-danger">{{index $.Translations "admin.tenants.deactivate"}}</button>
+              </form>
+              {{end}}
+              <form method="POST" action="/admin/tenants/{{.ID}}/purge" class="action-menu-form" data-confirm="{{index $.Translations "admin.tenants.confirm_purge"}}">
+                <button type="submit" class="action-menu-item action-menu-item-danger">{{index $.Translations "admin.tenants.purge"}}</button>
+              </form>
+            </div>
+          </div>
         </td>
       </tr>
       {{end}}
       {{else}}
       <tr>
-        <td colspan="6" class="muted admin-empty-row">{{index $.Translations "admin.tenants.no_tenants"}}</td>
+        <td colspan="4" class="muted admin-empty-row">{{index $.Translations "admin.tenants.no_tenants"}}</td>
       </tr>
       {{end}}
     </tbody>

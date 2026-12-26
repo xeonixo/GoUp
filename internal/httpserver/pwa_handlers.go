@@ -294,11 +294,15 @@ func (s *Server) applyNavBack(data *pageData, name string) {
 			set("/admin/tenants/"+strconv.FormatInt(tenantID, 10)+"/providers", "layout.back_up")
 		}
 	case "admin_local_user_form":
-		if tenantID > 0 {
+		if data.SettingsMode {
+			if base := pwaTenantBase(data); base != "" {
+				set(base+"settings/users", "layout.back_up")
+			}
+		} else if tenantID > 0 {
 			set("/admin/tenants/"+strconv.FormatInt(tenantID, 10)+"/local-users", "layout.back_up")
 		}
 	case "settings_users", "settings_profile", "settings_webhooks", "settings_providers", "settings_remote_nodes", "settings_status_page", "settings_maintenance", "settings_reports",
-		"state_events_history", "notification_events_history", "monitors_import":
+		"state_events_history", "notification_events_history", "monitors_import", "monitor_detail":
 		if base := pwaTenantBase(data); base != "" {
 			set(base, "layout.back_dashboard")
 		}

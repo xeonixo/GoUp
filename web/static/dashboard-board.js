@@ -85,11 +85,12 @@
       cluster.hidden = active && visibleInCluster === 0;
 
       // Open matching groups while filtering, and close them again once the filter is cleared.
-      if (active && visibleInCluster > 0 && !cluster.open) {
-        cluster.open = true;
+      const toggle = cluster.querySelector('.service-toggle');
+      if (active && visibleInCluster > 0 && !toggle.open) {
+        toggle.open = true;
         cluster.dataset.filterOpened = '1';
       } else if (!active && cluster.dataset.filterOpened === '1') {
-        cluster.open = false;
+        toggle.open = false;
         delete cluster.dataset.filterOpened;
       }
     });

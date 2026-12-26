@@ -35,8 +35,7 @@ export const setLatencyRangeButtonsState = (activeRange, disabled = false) => {
     const buttonRange = normalizeLatencyRange(button.dataset.range || '1h');
     const isActive = buttonRange === selected;
     button.classList.toggle('button-secondary', !isActive);
-    button.setAttribute('aria-selected', isActive ? 'true' : 'false');
-    button.tabIndex = isActive ? 0 : -1;
+    button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     button.disabled = disabled;
   });
 };

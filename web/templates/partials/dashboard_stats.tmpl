@@ -1,14 +1,14 @@
 {{define "dashboard_stats"}}<section id="dashboard-live-stats" class="stats-grid stats-grid-wide">
   <article class="card stat-card stat-card-primary">
-    <h2>{{index $.Translations "dashboard.stats.monitors_title"}}</h2>
+    <p class="stat-label">{{index $.Translations "dashboard.stats.monitors_title"}}</p>
     <div class="metric">{{.Stats.MonitorCount}}</div>
   </article>
   <article class="card stat-card">
-    <h2>{{index $.Translations "dashboard.stats.active_title"}}</h2>
+    <p class="stat-label">{{index $.Translations "dashboard.stats.active_title"}}</p>
     <div class="metric">{{.Stats.EnabledMonitorCount}}</div>
   </article>
   <article class="card stat-card {{if gt .Stats.OpenIncidentCount 0}}stat-card-incident{{end}}">
-    <h2>{{index $.Translations "dashboard.stats.incidents_title"}}</h2>
+    <p class="stat-label">{{index $.Translations "dashboard.stats.incidents_title"}}</p>
     <div class="metric {{if gt .Stats.OpenIncidentCount 0}}metric-danger{{end}}">{{.Stats.OpenIncidentCount}}</div>
   </article>
 

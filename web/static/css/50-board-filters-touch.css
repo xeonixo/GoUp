@@ -1,72 +1,82 @@
-@media (max-width: 720px) {
-  .remote-nodes-table-card {
-    overflow: visible;
-    border: 0;
-    background: transparent;
-  }
-
-  .remote-nodes-table {
-    min-width: 0;
-    border-collapse: separate;
-    border-spacing: 0;
-  }
-
-  .remote-nodes-table thead {
-    display: none;
-  }
-
-  .remote-nodes-table,
-  .remote-nodes-table tbody,
-  .remote-nodes-table tr,
-  .remote-nodes-table td {
+/* One mobile concept for every admin and settings table: each row becomes a card. Cells with a
+   data-label show "label: value"; cells without one (row title, actions, notes) use the full width. */
+@media (width <= 768px) {
+  .admin-table,
+  .admin-table tbody,
+  .admin-table tr,
+  .admin-table td {
     display: block;
     width: 100%;
   }
 
-  .remote-nodes-table tr {
-    margin-bottom: 0.8rem;
-    border: 1px solid rgba(var(--rgb-line), 0.38);
-    border-radius: 10px;
-    background: rgba(var(--rgb-surface), 0.92);
-    overflow: hidden;
-  }
-
-  .remote-nodes-table tr:last-child {
-    margin-bottom: 0;
-  }
-
-  .remote-nodes-table td {
-    display: grid;
-    grid-template-columns: minmax(7.5rem, 0.42fr) minmax(0, 1fr);
-    gap: 0.75rem;
-    align-items: start;
-    padding: 0.75rem 0.85rem;
-    border-bottom: 1px solid rgba(var(--rgb-line), 0.24);
-  }
-
-  .remote-nodes-table td::before {
-    content: attr(data-label);
-    color: var(--text-muted);
-    font-size: 0.78rem;
-    font-weight: 750;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-
-  .remote-nodes-table td:first-child {
-    grid-template-columns: 1fr;
-    background: rgba(var(--rgb-bg), 0.34);
-  }
-
-  .remote-nodes-table td:first-child::before,
-  .remote-nodes-table .admin-empty-row::before {
+  .admin-table thead {
     display: none;
   }
 
-  .remote-nodes-table .remote-node-log-cell,
-  .remote-nodes-table .remote-node-actions,
-  .remote-nodes-table .admin-empty-row {
-    grid-template-columns: 1fr;
+  .admin-table td {
+    padding: 0.6rem 0.85rem;
+    border-bottom: 0;
+  }
+
+  .admin-table td + td {
+    border-top: 1px solid rgba(var(--rgb-line), 0.2);
+  }
+
+  .admin-table td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(6.5rem, 0.42fr) minmax(0, 1fr);
+    column-gap: 0.75rem;
+    align-items: baseline;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-table td[data-label]::before {
+    content: attr(data-label);
+    grid-row: 1 / span 9;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+    word-break: normal;
+  }
+
+  .admin-table td[data-label] > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .admin-table td:first-child:not([data-label], [colspan]) {
+    background: rgba(var(--rgb-bg), 0.6);
+  }
+
+  .admin-table tbody tr:hover {
+    background: transparent;
+  }
+
+  .admin-table .admin-actions-inline > :not(.action-menu-trigger, .action-menu-list) {
+    flex: 1 1 auto;
+  }
+
+  .admin-table .admin-actions-inline form .button {
+    width: 100%;
+  }
+
+  /* Inside a panel a rule separates the rows; a table on its own dissolves into separate cards. */
+  .admin-table tr + tr {
+    border-top: 1px solid rgba(var(--rgb-line), 0.42);
+  }
+
+  .table-card:has(> .admin-table:first-child) {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .table-card > .admin-table:first-child tbody tr {
+    margin-bottom: 0.75rem;
+    border: 1px solid rgba(var(--rgb-line), 0.28);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+    overflow: hidden;
   }
 
   .remote-node-log {
@@ -79,14 +89,10 @@
     white-space: normal;
   }
 
-  .remote-node-actions {
-    align-items: stretch;
-  }
-
   .remote-node-env-card,
   .remote-node-card,
   .remote-node-empty {
-    border-radius: 9px;
+    border-radius: var(--radius-control);
   }
 
   .remote-node-env-card {
@@ -108,13 +114,12 @@
   }
 
   .remote-node-card {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "title"
       "meta"
       "protocol"
       "actions";
-    gap: 0.75rem;
   }
 
   .remote-node-card-header {
@@ -132,7 +137,7 @@
   }
 }
 
-@media (max-width: 440px) {
+@media (width <= 430px) {
   .remote-node-meta-grid {
     grid-template-columns: 1fr;
   }
@@ -155,12 +160,10 @@
 .board-search {
   flex: 1 1 260px;
   min-width: 0;
-  min-height: 2.5rem;
 }
 
 .board-status-filter {
   display: inline-flex;
-  gap: 0.35rem;
 }
 
 .board-node-filter {
@@ -171,7 +174,6 @@
 }
 
 .board-node-filter select {
-  min-height: 2.5rem;
   width: 100%;
 }
 
@@ -208,11 +210,11 @@
   transform: translateX(-50%);
   max-width: calc(100vw - 2rem);
   padding: 0.65rem 1rem;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
   background: rgba(var(--rgb-surface), 0.98);
   color: var(--text);
-  box-shadow: 0 10px 24px rgba(var(--rgb-shadow), 0.38);
+  box-shadow: var(--shadow-pop);
   z-index: 50;
 }
 
@@ -223,7 +225,7 @@
 /* ── monitor modal: advanced fields ───────────────────────────────── */
 .modal-advanced {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 0.6rem 0.8rem;
 }
 
@@ -264,7 +266,7 @@
   }
 }
 
-@media (max-width: 600px) {
+@media (width <= 768px) {
   .monitor-modal {
     width: 100vw;
     max-width: 100vw;
@@ -296,7 +298,7 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0.15rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   color: var(--text-muted);
   font-size: 0.78rem;
@@ -317,7 +319,7 @@
 
 .action-menu-chip {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text);
   padding: 0.2rem 0.45rem;
@@ -360,9 +362,9 @@
   margin: 0 0 0.75rem;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   background: rgba(var(--rgb-surface), 0.98);
-  box-shadow: 0 10px 24px rgba(var(--rgb-shadow), 0.38);
+  box-shadow: var(--shadow-pop);
 }
 
 .bulk-bar[hidden] {
@@ -387,7 +389,7 @@
   }
 }
 
-@media (max-width: 600px) {
+@media (width <= 768px) {
   .bulk-actions {
     margin-left: 0;
     width: 100%;

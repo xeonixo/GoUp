@@ -29,16 +29,16 @@
             {{range .ImportRows}}
             {{$i := .Index}}
             <tr>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_skip"}}">
                 <input type="checkbox" name="skip_{{$i}}" id="skip_{{$i}}">
               </td>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_name"}}">
                 <input type="text" name="name_{{$i}}" value="{{.Name}}" required class="input-compact">
               </td>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_group"}}">
                 <input type="text" name="group_{{$i}}" value="{{.Group}}" class="input-compact">
               </td>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_kind"}}">
                 <span class="status-badge">{{.Kind}}</span>
                 <input type="hidden" name="kind_{{$i}}"                   value="{{.Kind}}">
                 <input type="hidden" name="tls_mode_{{$i}}"               value="{{.TLSMode}}">
@@ -62,16 +62,16 @@
                 <input type="hidden" name="executor_kind_{{$i}}"          value="{{.ExecutorKind}}">
                 <input type="hidden" name="executor_ref_{{$i}}"           value="{{.ExecutorRef}}">
               </td>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_target"}}">
                 <input type="text" name="target_{{$i}}" value="{{.Target}}" required class="input-compact">
               </td>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_interval"}}">
                 <input type="number" name="interval_seconds_{{$i}}" value="{{.IntervalSeconds}}" min="15" class="input-narrow">
               </td>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_timeout"}}">
                 <input type="number" name="timeout_seconds_{{$i}}" value="{{.TimeoutSeconds}}" min="1" class="input-narrow">
               </td>
-              <td>
+              <td data-label="{{index $.Translations "monitors.import.col_enabled"}}">
                 <input type="checkbox" name="enabled_{{$i}}" {{if .Enabled}}checked{{end}}>
               </td>
             </tr>

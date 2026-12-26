@@ -29,50 +29,77 @@
         <img class="brand-logo" src="/assets/logo_goup.svg" alt="GoUp Logo">
       </a>
       {{if .ControlPlaneAdmin}}
-      <span class="subtitle">{{index $.Translations "layout.control_plane"}}</span>
+      <span class="subtitle topbar-subtitle">{{index $.Translations "layout.control_plane"}}</span>
       {{else if and .User .User.TenantSlug}}
-      <span class="subtitle">{{index $.Translations "layout.tenant_prefix"}} {{if .User.TenantName}}{{.User.TenantName}}{{else}}{{.User.TenantSlug}}{{end}}</span>
+      <span class="subtitle topbar-subtitle"><span class="subtitle-prefix">{{index $.Translations "layout.tenant_prefix"}}</span> {{if .User.TenantName}}{{.User.TenantName}}{{else}}{{.User.TenantSlug}}{{end}}</span>
       {{end}}
     </div>
-    <button class="topbar-refresh button button-secondary topbar-icon-link" id="topbar-refresh" type="button" data-action="refresh" aria-label="{{index $.Translations "layout.refresh_aria"}}" title="{{index $.Translations "layout.refresh_title"}}">
-      <span aria-hidden="true">↻</span>
-      <span class="sr-only">{{index $.Translations "layout.refresh_title"}}</span>
-    </button>
+    {{block "topbar_primary" .}}{{end}}
     <button class="topbar-hamburger" id="topbar-hamburger" type="button" aria-label="{{index $.Translations "layout.menu_open_aria"}}" data-menu-open-label="{{index $.Translations "layout.menu_open_aria"}}" data-menu-close-label="{{index $.Translations "layout.menu_close_aria"}}" aria-expanded="false" aria-controls="topbar-collapsible">
       <span class="hamburger-line"></span>
       <span class="hamburger-line"></span>
       <span class="hamburger-line"></span>
     </button>
-    <div class="topbar-collapsible" id="topbar-collapsible">
-      {{block "topbar_actions" .}}{{end}}
-      <nav class="topbar-nav">
+    <div class="topbar-sheet-backdrop" id="topbar-sheet-backdrop" aria-hidden="true" hidden></div>
+    <div class="topbar-collapsible" id="topbar-collapsible" aria-label="{{index $.Translations "layout.menu_title"}}">
+      <div class="sheet-header">
+        <strong id="topbar-sheet-title">{{index $.Translations "layout.menu_title"}}</strong>
+        <button class="sheet-close" id="topbar-sheet-close" type="button" aria-label="{{index $.Translations "layout.menu_close_aria"}}">
+          {{template "icon_close"}}
+          <span>{{index $.Translations "layout.menu_close_aria"}}</span>
+        </button>
+      </div>
+      {{if .ControlPlaneAdmin}}
+      <div class="sheet-tenant-card">
+        {{template "icon_tenant"}}
+        <div><span class="sheet-context-label">{{index $.Translations "layout.control_plane"}}</span><strong class="sheet-tenant-name">{{index $.Translations "layout.admin_access"}}</strong></div>
+      </div>
+      {{else if and .User .User.TenantSlug}}
+      <div class="sheet-tenant-card">
+        {{template "icon_tenant"}}
+        <div><span class="sheet-context-label">{{index $.Translations "layout.tenant_prefix"}}</span><strong class="sheet-tenant-name">{{if .User.TenantName}}{{.User.TenantName}}{{else}}{{.User.TenantSlug}}{{end}}</strong></div>
+      </div>
+      {{end}}
+      <div class="sheet-actions">
+        <p class="sheet-section-label">{{index $.Translations "common.actions"}}</p>
+        {{block "topbar_actions" .}}{{end}}
+        <button class="topbar-refresh button button-secondary topbar-icon-link sheet-action-row" id="topbar-refresh" type="button" data-action="refresh" aria-label="{{index $.Translations "layout.refresh_aria"}}" title="{{index $.Translations "layout.refresh_title"}}">
+          {{template "icon_refresh"}}
+          <span class="sheet-action-label">{{index $.Translations "layout.refresh_title"}}</span>
+        </button>
+      </div>
+      <nav class="topbar-nav" aria-label="{{index $.Translations "layout.menu_navigation"}}">
+        <p class="sheet-section-label">{{index $.Translations "layout.menu_navigation"}}</p>
         {{if .ControlPlaneAdmin}}
-        <span class="user-pill">{{index $.Translations "layout.admin_access"}}</span>
-        <a class="button button-secondary topbar-icon-link" href="/admin/security" aria-label="{{index $.Translations "admin.security.title"}}" title="{{index $.Translations "admin.security.title"}}">
-          <span aria-hidden="true">⚙️</span>
-          <span class="sr-only">{{index $.Translations "admin.security.title"}}</span>
+        <span class="user-pill sheet-context-row">{{template "icon_user"}}<span>{{index $.Translations "layout.admin_access"}}</span></span>
+        <a class="button button-secondary topbar-icon-link sheet-action-row" href="/admin/security" aria-label="{{index $.Translations "admin.security.title"}}" title="{{index $.Translations "admin.security.title"}}">
+          {{template "icon_settings"}}
+          <span class="sheet-action-label">{{index $.Translations "admin.security.title"}}</span>
         </a>
         <form method="POST" action="/admin/access?logout=1" class="inline-form">
-          <button type="submit" class="button button-secondary topbar-icon-link" aria-label="{{index $.Translations "layout.logout_aria"}}" title="{{index $.Translations "layout.logout_title"}}">
-            <span aria-hidden="true">⎋</span>
-            <span class="sr-only">{{index $.Translations "layout.logout_title"}}</span>
+          <button type="submit" class="button button-secondary topbar-icon-link sheet-action-row" aria-label="{{index $.Translations "layout.logout_aria"}}" title="{{index $.Translations "layout.logout_title"}}">
+            {{template "icon_logout"}}
+            <span class="sheet-action-label">{{index $.Translations "layout.logout_title"}}</span>
           </button>
         </form>
         {{else if .User}}
-        <span class="user-pill">{{if .User.Name}}{{.User.Name}}{{else}}{{.User.Email}}{{end}}</span>
-        <a class="button button-secondary topbar-icon-link" href="{{.AppBase}}settings/profile" aria-label="{{index $.Translations "layout.settings_aria"}}" title="{{index $.Translations "layout.settings_title"}}">
-          <span aria-hidden="true">⚙️</span>
-          <span class="sr-only">{{index $.Translations "layout.settings_title"}}</span>
+        <span class="user-pill sheet-context-row">{{template "icon_user"}}<span>{{if .User.Name}}{{.User.Name}}{{else}}{{.User.Email}}{{end}}</span></span>
+        <a class="button button-secondary topbar-icon-link sheet-action-row" href="{{.AppBase}}settings/profile" aria-label="{{index $.Translations "layout.settings_aria"}}" title="{{index $.Translations "layout.settings_title"}}">
+          {{template "icon_settings"}}
+          <span class="sheet-action-label">{{index $.Translations "layout.settings_title"}}</span>
         </a>
         <form method="POST" action="{{if .AppBase}}{{.AppBase}}auth/logout{{else}}/auth/logout{{end}}" class="inline-form">
-          <button type="submit" class="button button-secondary topbar-icon-link" aria-label="{{index $.Translations "layout.logout_aria"}}" title="{{index $.Translations "layout.logout_title"}}">
-            <span aria-hidden="true">⎋</span>
-            <span class="sr-only">{{index $.Translations "layout.logout_title"}}</span>
+          <button type="submit" class="button button-secondary topbar-icon-link sheet-action-row" aria-label="{{index $.Translations "layout.logout_aria"}}" title="{{index $.Translations "layout.logout_title"}}">
+            {{template "icon_logout"}}
+            <span class="sheet-action-label">{{index $.Translations "layout.logout_title"}}</span>
           </button>
         </form>
         {{end}}
         {{if .Version}}
-        <a class="app-version-link" href="https://github.com/xeonixo/goup/releases/tag/{{.Version}}" target="_blank" rel="noopener noreferrer">{{.Version}}</a>
+        <a class="app-version-link sheet-action-row" href="https://github.com/xeonixo/goup/releases/tag/{{.Version}}" target="_blank" rel="noopener noreferrer" aria-label="{{index $.Translations "layout.version_label"}}: {{.Version}}">
+          {{template "icon_version"}}
+          <span>{{index $.Translations "layout.version_label"}} {{.Version}}</span>
+        </a>
         {{end}}
       </nav>
     </div>
@@ -91,3 +118,25 @@
 </body>
 </html>
 {{end}}
+
+{{define "icon_refresh"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>{{end}}
+{{define "icon_settings"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>{{end}}
+{{define "icon_logout"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/></svg>{{end}}
+{{define "icon_close"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>{{end}}
+{{define "icon_tenant"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5l8-3v19M12 8h8v13M2 21h20M7 7h2M7 11h2M7 15h2M15 11h2M15 15h2"/></svg>{{end}}
+{{define "icon_user"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>{{end}}
+{{define "icon_version"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>{{end}}
+{{define "icon_export"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>{{end}}
+{{define "icon_import"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 13v7h14v-7"/></svg>{{end}}
+{{define "icon_chevron"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>{{end}}
+{{define "icon_details"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>{{end}}
+{{define "icon_nav_general"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg>{{end}}
+{{define "icon_nav_tenants"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L3 8l9 5 9-5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>{{end}}
+{{define "icon_nav_providers"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 4h4v4M14 7l3 3"/></svg>{{end}}
+{{define "icon_nav_users"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5c3 0 4 5 1 6M17 14c3 0 4 2 4 5"/></svg>{{end}}
+{{define "icon_nav_nodes"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="6"/><rect x="4" y="14" width="16" height="6"/><path d="M8 7h.01M8 17h.01M12 7h5M12 17h5"/></svg>{{end}}
+{{define "icon_nav_system"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg>{{end}}
+{{define "icon_nav_webhooks"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 1 0-10h4a5 5 0 0 1 0 10h-4zM14 11a5 5 0 0 1 0 10h-4a5 5 0 0 1 0-10h4zM8 7l8 10"/></svg>{{end}}
+{{define "icon_nav_status"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 3 7-9M16 5h4v4"/></svg>{{end}}
+{{define "icon_nav_maintenance"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a5 5 0 0 0-7 7L3 17l4 4 4-4a5 5 0 0 0 7-7l-4 4-4-4 4-4z"/></svg>{{end}}
+{{define "icon_nav_reports"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>{{end}}

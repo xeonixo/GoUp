@@ -10,10 +10,10 @@
   flex-direction: column;
   gap: 0.75rem;
   padding: 0.95rem;
-  background: rgba(var(--rgb-bg), 0.98);
+  background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 10px 24px rgba(var(--rgb-shadow), 0.38);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-pop);
   z-index: 29;
 }
 
@@ -32,10 +32,10 @@
   padding: 0.44rem 0.5rem;
   margin-left: 0;
   flex-shrink: 0;
-  border-radius: 10px;
-  background: var(--primary-solid);
-  color: var(--on-primary);
-  border: 1px solid rgba(var(--rgb-accent), 0.35);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
   cursor: pointer;
 }
 
@@ -61,10 +61,6 @@
   text-align: center;
   justify-content: center;
   min-width: 0;
-}
-
-.topbar-collapsible #open-create-monitor {
-  width: 100%;
 }
 
 .topbar-collapsible .topbar-nav {
@@ -122,7 +118,7 @@
 }
 
 .topbar-hamburger:hover {
-  filter: brightness(1.06);
+  background: rgba(var(--rgb-raised), 0.85);
 }
 
 .hamburger-line {
@@ -148,7 +144,7 @@
 }
 
 /* Wide screens: show the topbar actions inline instead of behind the hamburger. */
-@media (min-width: 1280px) {
+@media (width >= 1025px) {
   .topbar-hamburger {
     display: none;
   }
@@ -182,10 +178,6 @@
 
   .topbar-collapsible .topbar-trend-range .button {
     min-width: 3rem;
-  }
-
-  .topbar-collapsible #open-create-monitor {
-    width: auto;
   }
 
   .topbar-collapsible .topbar-nav {
@@ -243,11 +235,39 @@
   width: 92px;
   height: auto;
   display: block;
+  filter: var(--logo-filter);
 }
 
 .subtitle {
   color: var(--text-muted);
   margin-left: 0.75rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#open-create-monitor {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Phones: the tenant name and the primary action share the bar with the menu button. */
+@media (width <= 430px) {
+  .subtitle-prefix {
+    display: none;
+  }
+
+  #open-create-monitor {
+    width: var(--control-h);
+    padding: 0;
+    font-size: 0;
+  }
+
+  #open-create-monitor::before {
+    content: "+" / "";
+    font-size: 1.4rem;
+  }
 }
 
 .container {
@@ -264,12 +284,10 @@
   display: inline-block;
   margin-bottom: 0.65rem;
   padding: 0.3rem 0.55rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid rgba(var(--rgb-accent), 0.35);
   color: var(--primary);
   font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .stats-grid {
@@ -283,9 +301,9 @@
 }
 
 .card {
-  background: rgba(var(--rgb-surface), 0.96);
+  background: var(--surface);
   border: 1px solid rgba(var(--rgb-line), 0.28);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   padding: 1rem;
   box-shadow: none;
 }
@@ -295,13 +313,11 @@
   padding: 0.65rem 0.8rem;
 }
 
-.stat-card h2 {
+.stat-label {
+  margin: 0 0 0.2rem;
+  color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  margin-bottom: 0.2rem;
 }
 
 .stat-card .metric {
@@ -309,12 +325,8 @@
   line-height: 1.2;
 }
 
-.stat-card-primary {
-  background: rgba(var(--rgb-raised), 0.96);
-}
-
-.stat-card-soft {
-  background: rgba(var(--rgb-raised), 0.96);
+.stat-card > :last-child {
+  margin-bottom: 0;
 }
 
 .stat-card-incident {
@@ -327,6 +339,11 @@
 
 .stack > :last-child {
   margin-bottom: 0;
+}
+
+/* Form rows breathe. Grid stacks space themselves with gap and reset this. */
+.stack > :where(:not([type="hidden"])) + :where(.form-group, .form-actions, .admin-form-grid, .inline-grid) {
+  margin-top: 1rem;
 }
 
 .narrow {
@@ -344,7 +361,6 @@
 
 .login-card {
   width: min(560px, 100%);
-  background: linear-gradient(170deg, rgba(var(--rgb-grad-e), 0.96), rgba(var(--rgb-surface), 0.96));
   margin-top: 0;
   padding: 1.35rem 1.2rem 1.1rem;
 }
@@ -368,17 +384,16 @@
   max-width: 100%;
   height: auto;
   display: block;
+  filter: var(--logo-filter);
 }
 
 .login-card h1 {
   margin: 0;
   font-size: 1.55rem;
   line-height: 1.2;
-  letter-spacing: 0.01em;
 }
 
 .login-card .eyebrow {
   margin-bottom: 0.45rem;
   font-size: 0.78rem;
-  letter-spacing: 0.06em;
 }

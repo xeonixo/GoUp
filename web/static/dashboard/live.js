@@ -2,7 +2,7 @@
 
 import { appBase, currentTrend } from './config.js';
 import { hasOpenDialog } from './dom-utils.js';
-import { liveConnectionIndicator, topbarElement, topbarHamburgerButton } from './dom.js';
+import { liveConnectionIndicator } from './dom.js';
 import { tr } from './i18n.js';
 import { applyLiveSnapshot } from './snapshot.js';
 import { S } from './state.js';
@@ -175,11 +175,6 @@ export const connectLiveUpdates = () => {
 };
 
 export function initLive() {
-  if (liveConnectionIndicator instanceof HTMLElement && topbarElement instanceof HTMLElement && topbarHamburgerButton instanceof HTMLElement) {
-    liveConnectionIndicator.classList.add('topbar-live-right');
-    topbarElement.insertBefore(liveConnectionIndicator, topbarHamburgerButton);
-  }
-
   window.addEventListener('beforeunload', () => {
     S.liveUpdatesEnabled = false;
     setLiveConnectionState('disconnected');

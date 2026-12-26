@@ -12,9 +12,7 @@
   {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
   
   <form method="POST" action="{{.FormAction}}" class="admin-form admin-panel card stack">
-    <div class="form-group">
-      <input type="hidden" id="id" name="id" value="{{if .IsEdit}}{{.AdminTenant.ID}}{{end}}">
-    </div>
+    <input type="hidden" id="id" name="id" value="{{if .IsEdit}}{{.AdminTenant.ID}}{{end}}">
 
     <div class="form-group">
       <label for="slug">{{index $.Translations "admin.tenant_form.slug_label"}} *</label>

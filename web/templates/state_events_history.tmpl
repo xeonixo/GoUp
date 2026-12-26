@@ -1,9 +1,5 @@
 {{define "content"}}
 <div class="admin-section">
-  <nav class="admin-nav card">
-    <a href="{{$.AppBase}}" class="admin-nav-link">{{index $.Translations "settings.nav.dashboard"}}</a>
-  </nav>
-
   <div class="admin-header">
     <div>
       <h1>{{index $.Translations "dashboard.state_events.history_title"}}</h1>
@@ -14,7 +10,7 @@
   <section class="card stack">
     {{if .StateEvents}}
     <div class="table-wrap">
-      <table>
+      <table class="admin-table">
         <thead>
           <tr>
             <th scope="col">{{index $.Translations "dashboard.state_events.time"}}</th>
@@ -29,11 +25,11 @@
           {{range .StateEvents}}
           <tr>
             <td><time class="client-time" datetime="{{.WhenRaw}}" data-format="datetime">{{.When}}</time></td>
-            <td>{{if .Group}}{{.Group}}{{else}}—{{end}}</td>
-            <td>{{.Monitor}}</td>
-            <td><span class="status-pill {{.FromClass}}">{{.From}}</span></td>
-            <td><span class="status-pill {{.ToClass}}">{{.To}}</span></td>
-            <td class="break-all" title="{{.Message}}"><span class="event-message-cell">{{.Message}}</span></td>
+            <td data-label="{{index $.Translations "dashboard.state_events.group"}}">{{if .Group}}{{.Group}}{{else}}—{{end}}</td>
+            <td data-label="{{index $.Translations "dashboard.state_events.monitor"}}">{{.Monitor}}</td>
+            <td data-label="{{index $.Translations "dashboard.state_events.from"}}"><span class="status-pill {{.FromClass}}">{{.From}}</span></td>
+            <td data-label="{{index $.Translations "dashboard.state_events.to"}}"><span class="status-pill {{.ToClass}}">{{.To}}</span></td>
+            <td data-label="{{index $.Translations "dashboard.state_events.details"}}" class="break-all" title="{{.Message}}"><span class="event-message-cell">{{.Message}}</span></td>
           </tr>
           {{end}}
         </tbody>

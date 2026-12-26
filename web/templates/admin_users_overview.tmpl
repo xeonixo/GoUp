@@ -30,18 +30,20 @@
         {{range .AdminUserRows}}
         <tr>
           <td><strong>{{.TenantName}}</strong></td>
-          <td>{{if .LoginName}}{{.LoginName}}{{else}}—{{end}}</td>
-          <td>
+          <td data-label="{{index $.Translations "field.login"}}">{{if .LoginName}}{{.LoginName}}{{else}}—{{end}}</td>
+          <td data-label="{{index $.Translations "common.type"}}">
             {{if .HasLocalCredentials}}<span class="status-badge">LOCAL</span>{{end}}
             {{if .HasOIDCIdentity}}<span class="status-badge">OIDC</span>{{end}}
             {{if and (not .HasLocalCredentials) (not .HasOIDCIdentity)}}<span class="status-badge status-badge-muted">UNK</span>{{end}}
           </td>
-          <td>{{.DisplayName}}</td>
-          <td>{{.Email}}</td>
-          <td><span class="status-badge">{{.Role}}</span></td>
-          <td>{{if .LastLoginAtRaw}}<span class="js-local-datetime" data-utc="{{.LastLoginAtRaw}}">{{.LastLoginAt}}</span>{{else}}—{{end}}</td>
-          <td class="admin-actions-inline">
-            <a href="/admin/tenants/{{.TenantID}}/local-users" class="button button-secondary button-small">{{index $.Translations "admin.users.open_tenant"}}</a>
+          <td data-label="{{index $.Translations "common.name"}}">{{.DisplayName}}</td>
+          <td class="break-all" data-label="{{index $.Translations "field.email"}}">{{.Email}}</td>
+          <td data-label="{{index $.Translations "admin.users.role"}}"><span class="status-badge">{{.Role}}</span></td>
+          <td data-label="{{index $.Translations "admin.users.last_login"}}">{{if .LastLoginAtRaw}}<span class="js-local-datetime" data-utc="{{.LastLoginAtRaw}}">{{.LastLoginAt}}</span>{{else}}—{{end}}</td>
+          <td class="table-actions">
+            <div class="admin-actions-inline">
+              <a href="/admin/tenants/{{.TenantID}}/local-users" class="button button-secondary button-small">{{index $.Translations "admin.users.open_tenant"}}</a>
+            </div>
           </td>
         </tr>
         {{end}}

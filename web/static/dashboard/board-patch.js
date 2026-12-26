@@ -5,137 +5,59 @@ const patchServiceCluster = (currentCluster, nextCluster) => {
     return false;
   }
 
-  const wasOpen = currentCluster.open;
   let changed = false;
-
-  const currentSummary = currentCluster.querySelector(':scope > .service-cluster-header');
-  const nextSummary = nextCluster.querySelector(':scope > .service-cluster-header');
-  if (currentSummary && nextSummary) {
-    const patchAttr = (currentElement, nextElement, attributeName) => {
-      const currentValue = currentElement.getAttribute(attributeName) || '';
-      const nextValue = nextElement.getAttribute(attributeName) || '';
-      if (currentValue !== nextValue) {
-        if (nextValue === '') {
-          currentElement.removeAttribute(attributeName);
-        } else {
-          currentElement.setAttribute(attributeName, nextValue);
-        }
-        return true;
-      }
+  const patchAttr = (currentElement, nextElement, attributeName) => {
+    const currentValue = currentElement.getAttribute(attributeName) || '';
+    const nextValue = nextElement.getAttribute(attributeName) || '';
+    if (currentValue === nextValue) {
       return false;
-    };
-
-    const currentCount = currentSummary.querySelector('.service-summary-right .service-count');
-    const nextCount = nextSummary.querySelector('.service-summary-right .service-count');
-    if (currentCount && nextCount) {
-      if (currentCount.textContent !== nextCount.textContent) {
-        currentCount.textContent = nextCount.textContent;
-        changed = true;
-      }
-      if (patchAttr(currentCount, nextCount, 'aria-label')) {
-        changed = true;
-      }
     }
-
-    const currentStatus = currentSummary.querySelector('.service-summary-right .status-pill');
-    const nextStatus = nextSummary.querySelector('.service-summary-right .status-pill');
-    if (currentStatus && nextStatus) {
-      if (currentStatus.textContent !== nextStatus.textContent) {
-        currentStatus.textContent = nextStatus.textContent;
-        changed = true;
-      }
-      if (currentStatus.className !== nextStatus.className) {
-        currentStatus.className = nextStatus.className;
-        changed = true;
-      }
+    if (nextValue === '') {
+      currentElement.removeAttribute(attributeName);
+    } else {
+      currentElement.setAttribute(attributeName, nextValue);
     }
+    return true;
+  };
 
-    const currentSettings = currentSummary.querySelector('.group-settings');
-    const nextSettings = nextSummary.querySelector('.group-settings');
-    if (currentSettings && nextSettings) {
-      if (patchAttr(currentSettings, nextSettings, 'data-icon-slug')) {
-        changed = true;
-      }
-    }
+  // The header holds no controls, so it is replaced as a whole. Compare with the last server version:
+  // the live one differs as soon as a broken icon was hidden.
+  const currentSummary = currentCluster.querySelector('.service-cluster-header');
+  const nextSummary = nextCluster.querySelector('.service-cluster-header');
+  if (currentSummary && nextSummary && currentSummary.serverHTML !== nextSummary.innerHTML) {
+    currentSummary.serverHTML = nextSummary.innerHTML;
+    currentSummary.innerHTML = nextSummary.innerHTML;
+    changed = true;
+  }
 
-    const currentTitle = currentSummary.querySelector('.service-cluster-title h4');
-    const nextTitle = nextSummary.querySelector('.service-cluster-title h4');
-    if (currentTitle && nextTitle && currentTitle.textContent !== nextTitle.textContent) {
-      currentTitle.textContent = nextTitle.textContent;
-      changed = true;
-    }
-
-    const currentIcon = currentSummary.querySelector('.service-cluster-title .group-icon');
-    const nextIcon = nextSummary.querySelector('.service-cluster-title .group-icon');
-    const currentTitleWrapper = currentSummary.querySelector('.service-cluster-title');
-    if (currentIcon && nextIcon) {
-      if (currentIcon.getAttribute('src') !== nextIcon.getAttribute('src')) {
-        currentIcon.setAttribute('src', nextIcon.getAttribute('src') || '');
-        changed = true;
-      }
-      if (currentIcon.getAttribute('alt') !== nextIcon.getAttribute('alt')) {
-        currentIcon.setAttribute('alt', nextIcon.getAttribute('alt') || '');
-        changed = true;
-      }
-    } else if (!currentIcon && nextIcon && currentTitleWrapper) {
-      currentTitleWrapper.insertBefore(nextIcon.cloneNode(true), currentTitleWrapper.firstChild || null);
-      changed = true;
-    } else if (currentIcon && !nextIcon) {
-      currentIcon.remove();
-      changed = true;
-    }
-
-    const currentTrendTrigger = currentSummary.querySelector('.service-summary-trend');
-    const nextTrendTrigger = nextSummary.querySelector('.service-summary-trend');
-    if (currentTrendTrigger && nextTrendTrigger) {
-      ['data-monitor-name', 'data-monitor-kind', 'data-target', 'data-status', 'data-uptime', 'data-trend-label', 'data-last-check', 'data-last-message', 'data-executor', 'aria-label'].forEach((attributeName) => {
-        if (patchAttr(currentTrendTrigger, nextTrendTrigger, attributeName)) {
-          changed = true;
-        }
-      });
-
-      const currentTrendBars = currentTrendTrigger.querySelector('.trend-bars');
-      const nextTrendBars = nextTrendTrigger.querySelector('.trend-bars');
-      if (currentTrendBars && nextTrendBars && currentTrendBars.innerHTML !== nextTrendBars.innerHTML) {
-        currentTrendBars.innerHTML = nextTrendBars.innerHTML;
-        changed = true;
-      }
-    } else if (!currentTrendTrigger && nextTrendTrigger) {
-      const summaryBody = currentSummary.querySelector('.service-summary');
-      if (summaryBody) {
-        summaryBody.appendChild(nextTrendTrigger.cloneNode(true));
-        changed = true;
-      }
-    } else if (currentTrendTrigger && !nextTrendTrigger) {
-      currentTrendTrigger.remove();
-      changed = true;
-    }
-
-    const currentMuted = currentSummary.querySelector('.service-summary > p.muted.compact');
-    const nextMuted = nextSummary.querySelector('.service-summary > p.muted.compact');
-    if (currentMuted && nextMuted) {
-      if (currentMuted.textContent !== nextMuted.textContent) {
-        currentMuted.textContent = nextMuted.textContent;
-        changed = true;
-      }
-    } else if (!currentMuted && nextMuted) {
-      const summaryBody = currentSummary.querySelector('.service-summary');
-      if (summaryBody) {
-        summaryBody.appendChild(nextMuted.cloneNode(true));
-        changed = true;
-      }
-    } else if (currentMuted && !nextMuted) {
-      currentMuted.remove();
-      changed = true;
-    }
-  } else if (currentSummary?.innerHTML !== nextSummary?.innerHTML) {
-    if (currentSummary && nextSummary) {
-      currentSummary.innerHTML = nextSummary.innerHTML;
-      changed = true;
-    }
+  const currentSettings = currentCluster.querySelector('.group-settings');
+  const nextSettings = nextCluster.querySelector('.group-settings');
+  if (currentSettings && nextSettings && patchAttr(currentSettings, nextSettings, 'data-icon-slug')) {
+    changed = true;
   }
 
   const currentGrid = currentCluster.querySelector(':scope > .monitor-grid');
+  // Either the trend button or the "no monitors" note sits between the header and the grid.
+  const currentTrend = currentCluster.querySelector(':scope > .service-summary-trend, :scope > p');
+  const nextTrend = nextCluster.querySelector(':scope > .service-summary-trend, :scope > p');
+  if (currentTrend?.matches('button') && nextTrend?.matches('button')) {
+    ['data-monitor-name', 'data-monitor-kind', 'data-target', 'data-status', 'data-uptime', 'data-trend-label', 'data-last-check', 'data-last-message', 'data-executor', 'aria-label'].forEach((attributeName) => {
+      if (patchAttr(currentTrend, nextTrend, attributeName)) {
+        changed = true;
+      }
+    });
+
+    const currentTrendBars = currentTrend.querySelector('.trend-bars');
+    const nextTrendBars = nextTrend.querySelector('.trend-bars');
+    if (currentTrendBars && nextTrendBars && currentTrendBars.innerHTML !== nextTrendBars.innerHTML) {
+      currentTrendBars.innerHTML = nextTrendBars.innerHTML;
+      changed = true;
+    }
+  } else if (currentTrend && nextTrend && currentTrend.outerHTML !== nextTrend.outerHTML) {
+    currentTrend.replaceWith(nextTrend.cloneNode(true));
+    changed = true;
+  }
+
   const nextGrid = nextCluster.querySelector(':scope > .monitor-grid');
   if (currentGrid && nextGrid) {
     if (patchMonitorGrid(currentGrid, nextGrid)) {
@@ -146,7 +68,6 @@ const patchServiceCluster = (currentCluster, nextCluster) => {
     return true;
   }
 
-  currentCluster.open = wasOpen;
   return changed;
 };
 

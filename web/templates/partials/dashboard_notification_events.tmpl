@@ -8,7 +8,7 @@
   </summary>
   {{if .Events}}
   <div class="table-wrap">
-    <table>
+    <table class="admin-table">
       <thead>
         <tr>
           <th scope="col">{{index $.Translations "dashboard.notification_events.time"}}</th>
@@ -24,12 +24,12 @@
         {{range .Events}}
         <tr>
           <td><time class="client-time" datetime="{{.WhenRaw}}" data-format="datetime">{{.When}}</time></td>
-          <td>{{.Monitor}}</td>
-          <td>{{.EventType}}</td>
-          <td title="{{.Endpoint}}"><span class="notification-endpoint-cell">{{.Endpoint}}</span></td>
-          <td title="{{.Result}}"><span class="notification-result-cell">{{.Result}}</span></td>
-          <td class="break-all" title="{{.Error}}"><span class="notification-error-cell">{{.Error}}</span></td>
-          <td>{{if .DeliveredAtRaw}}<time class="client-time" datetime="{{.DeliveredAtRaw}}" data-format="datetime">{{.DeliveredAt}}</time>{{else}}—{{end}}</td>
+          <td data-label="{{index $.Translations "dashboard.notification_events.monitor"}}">{{.Monitor}}</td>
+          <td data-label="{{index $.Translations "dashboard.notification_events.event"}}">{{.EventType}}</td>
+          <td data-label="{{index $.Translations "dashboard.notification_events.endpoint"}}" title="{{.Endpoint}}"><span class="notification-endpoint-cell">{{.Endpoint}}</span></td>
+          <td data-label="{{index $.Translations "dashboard.notification_events.result"}}" title="{{.Result}}"><span class="notification-result-cell">{{.Result}}</span></td>
+          <td data-label="{{index $.Translations "dashboard.notification_events.error"}}" class="break-all" title="{{.Error}}"><span class="notification-error-cell">{{.Error}}</span></td>
+          <td data-label="{{index $.Translations "dashboard.notification_events.delivered"}}">{{if .DeliveredAtRaw}}<time class="client-time" datetime="{{.DeliveredAtRaw}}" data-format="datetime">{{.DeliveredAt}}</time>{{else}}—{{end}}</td>
         </tr>
         {{end}}
       </tbody>

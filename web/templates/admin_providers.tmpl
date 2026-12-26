@@ -9,6 +9,10 @@
     <div>
       <h1>{{index $.Translations "admin.nav.providers"}} · {{.AdminTenant.Name}}</h1>
     </div>
+    <div class="admin-actions-inline">
+      <a href="/admin/tenants/{{.AdminTenant.ID}}/local-users" class="button button-secondary">{{index $.Translations "admin.tenants.local_users"}}</a>
+      <a href="/admin/tenants/{{.AdminTenant.ID}}/providers/new" class="button">+ {{index $.Translations "admin.providers.new_provider"}}</a>
+    </div>
   </div>
 
   <div class="card table-card admin-table-card">
@@ -27,24 +31,39 @@
       {{range .AdminProviders}}
       <tr>
         <td><code>{{.ProviderKey}}</code></td>
-        <td><span class="status-badge">{{.Kind}}</span></td>
-        <td>{{.DisplayName}}</td>
-        <td>
+        <td data-label="{{index $.Translations "common.type"}}"><span class="status-badge">{{.Kind}}</span></td>
+        <td data-label="{{index $.Translations "common.name"}}">{{.DisplayName}}</td>
+        <td data-label="{{index $.Translations "common.status"}}">
           {{if .Enabled}}
           <span class="status-badge status-badge-success">{{index $.Translations "common.active"}}</span>
           {{else}}
           <span class="status-badge status-badge-muted">{{index $.Translations "common.inactive"}}</span>
           {{end}}
         </td>
-        <td class="admin-actions-inline">
-          {{if ne .Kind "local"}}
-          <a href="/admin/tenants/{{$.AdminTenant.ID}}/providers/{{.ProviderKey}}/edit" class="button button-secondary button-small">{{index $.Translations "common.edit"}}</a>
-          {{end}}
-          {{if .Enabled}}
-          <form method="POST" action="/admin/tenants/{{$.AdminTenant.ID}}/providers/{{.ProviderKey}}/delete" class="inline-form" data-confirm="{{index $.Translations "admin.providers.confirm_deactivate"}}">
-            <button type="submit" class="button button-danger button-small">{{index $.Translations "admin.providers.deactivate"}}</button>
-          </form>
-          {{end}}
+        <td class="table-actions">
+          <div class="admin-actions-inline admin-desktop-only">
+            {{if ne .Kind "local"}}
+            <a href="/admin/tenants/{{$.AdminTenant.ID}}/providers/{{.ProviderKey}}/edit" class="button button-secondary button-small">{{index $.Translations "common.edit"}}</a>
+            {{end}}
+            {{if .Enabled}}
+            <form method="POST" action="/admin/tenants/{{$.AdminTenant.ID}}/providers/{{.ProviderKey}}/delete" class="inline-form" data-confirm="{{index $.Translations "admin.providers.confirm_deactivate"}}">
+              <button type="submit" class="button button-danger button-small">{{index $.Translations "admin.providers.deactivate"}}</button>
+            </form>
+            {{end}}
+          </div>
+          <div class="admin-actions-inline admin-mobile-only">
+            <button type="button" class="action-menu-trigger" popovertarget="admin-provider-menu-{{.ProviderKey}}" aria-label="{{index $.Translations "common.actions"}}: {{.DisplayName}}">⋯</button>
+            <div class="action-menu-list admin-mobile-only" id="admin-provider-menu-{{.ProviderKey}}" popover>
+              {{if ne .Kind "local"}}
+              <a href="/admin/tenants/{{$.AdminTenant.ID}}/providers/{{.ProviderKey}}/edit" class="action-menu-item">{{index $.Translations "common.edit"}}</a>
+              {{end}}
+              {{if .Enabled}}
+              <form method="POST" action="/admin/tenants/{{$.AdminTenant.ID}}/providers/{{.ProviderKey}}/delete" class="action-menu-form" data-confirm="{{index $.Translations "admin.providers.confirm_deactivate"}}">
+                <button type="submit" class="action-menu-item action-menu-item-danger">{{index $.Translations "admin.providers.deactivate"}}</button>
+              </form>
+              {{end}}
+            </div>
+          </div>
         </td>
       </tr>
       {{end}}
@@ -55,11 +74,6 @@
       {{end}}
     </tbody>
   </table>
-  </div>
-
-  <div class="admin-actions">
-    <a href="/admin/tenants/{{.AdminTenant.ID}}/providers/new" class="button">+ {{index $.Translations "admin.providers.new_provider"}}</a>
-    <a href="/admin/tenants/{{.AdminTenant.ID}}/local-users" class="button button-secondary">{{index $.Translations "admin.tenants.local_users"}}</a>
   </div>
 </div>
 {{end}}

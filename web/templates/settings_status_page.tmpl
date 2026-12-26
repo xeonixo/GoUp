@@ -1,17 +1,7 @@
 {{define "content"}}
 {{$sp := .StatusAdmin}}
 <div class="admin-section settings-section">
-  <nav class="admin-nav settings-nav" aria-label="{{index $.Translations "layout.settings_title"}}">
-    <a href="{{$.AppBase}}" class="admin-nav-link">{{index $.Translations "settings.nav.dashboard"}}</a>
-    <a href="{{$.AppBase}}settings/profile" class="admin-nav-link">{{index $.Translations "settings.nav.profile"}}</a>
-    <a href="{{$.AppBase}}settings/users" class="admin-nav-link">{{index $.Translations "settings.nav.users"}}</a>
-    <a href="{{$.AppBase}}settings/webhooks" class="admin-nav-link">{{index $.Translations "settings.nav.webhooks"}}</a>
-    <a href="{{$.AppBase}}settings/providers" class="admin-nav-link">{{index $.Translations "settings.nav.oidc_providers"}}</a>
-    <a href="{{$.AppBase}}settings/remote-nodes" class="admin-nav-link">{{index $.Translations "settings.nav.remote_nodes"}}</a>
-    <a href="{{$.AppBase}}settings/status-page" class="admin-nav-link is-active">{{index $.Translations "settings.nav.status_page"}}</a>
-    <a href="{{$.AppBase}}settings/maintenance" class="admin-nav-link">{{index $.Translations "settings.nav.maintenance"}}</a>
-    <a href="{{$.AppBase}}settings/reports" class="admin-nav-link">{{index $.Translations "settings.nav.reports"}}</a>
-  </nav>
+  {{template "settings_nav" .}}
 
   {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
   {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
@@ -118,14 +108,14 @@
   <section class="card stack settings-panel">
     <h2>{{index $.Translations "settings.status_page.public_url"}}</h2>
     <div class="status-url-row">
-      <input type="text" id="status-public-url" readonly value="{{$sp.PublicURL}}">
+      <input type="text" id="status-public-url" aria-label="{{index $.Translations "settings.status_page.public_url"}}" readonly value="{{$sp.PublicURL}}">
       <button type="button" class="button button-secondary" data-action="copy" data-copy-target="status-public-url" data-copied-label="{{index $.Translations "settings.status_page.copied"}}">{{index $.Translations "settings.status_page.copy_url"}}</button>
       <a class="button button-secondary" href="{{$sp.PublicURL}}" target="_blank" rel="noopener noreferrer">{{index $.Translations "settings.status_page.open"}}</a>
     </div>
     {{if $sp.CustomDomainURL}}
     <p class="muted compact">{{index $.Translations "settings.status_page.custom_domain_url"}}</p>
     <div class="status-url-row">
-      <input type="text" id="status-custom-domain-url" readonly value="{{$sp.CustomDomainURL}}">
+      <input type="text" id="status-custom-domain-url" aria-label="{{index $.Translations "settings.status_page.custom_domain_url"}}" readonly value="{{$sp.CustomDomainURL}}">
       <button type="button" class="button button-secondary" data-action="copy" data-copy-target="status-custom-domain-url" data-copied-label="{{index $.Translations "settings.status_page.copied"}}">{{index $.Translations "settings.status_page.copy_url"}}</button>
       <a class="button button-secondary" href="{{$sp.CustomDomainURL}}" target="_blank" rel="noopener noreferrer">{{index $.Translations "settings.status_page.open"}}</a>
     </div>
@@ -137,7 +127,7 @@
     <div class="notice warning stack">
       <strong>{{index $.Translations "settings.status_page.access_token_once"}}</strong>
       <div class="status-url-row">
-        <input type="text" id="status-new-access-token" readonly value="{{$sp.NewAccessToken}}" autocomplete="off">
+        <input type="text" id="status-new-access-token" aria-label="{{index $.Translations "settings.status_page.access_token_once"}}" readonly value="{{$sp.NewAccessToken}}" autocomplete="off">
         <button type="button" class="button button-secondary" data-action="copy" data-copy-target="status-new-access-token" data-copied-label="{{index $.Translations "settings.status_page.copied"}}">{{index $.Translations "settings.status_page.copy_token"}}</button>
       </div>
     </div>
@@ -152,7 +142,7 @@
     <div class="notice warning stack">
       <strong>{{index $.Translations "settings.status_page.token_once"}}</strong>
       <div class="status-url-row">
-        <input type="text" id="status-new-token" readonly value="{{$sp.NewToken}}" autocomplete="off">
+        <input type="text" id="status-new-token" aria-label="{{index $.Translations "settings.status_page.token_once"}}" readonly value="{{$sp.NewToken}}" autocomplete="off">
         <button type="button" class="button button-secondary" data-action="copy" data-copy-target="status-new-token" data-copied-label="{{index $.Translations "settings.status_page.copied"}}">{{index $.Translations "settings.status_page.copy_token"}}</button>
       </div>
     </div>
@@ -198,16 +188,29 @@
           {{range $sp.Tokens}}
           <tr>
             <td>{{.Name}} <span class="muted">· {{.Scope}}</span></td>
-            <td>{{.CreatedAt}}{{if .CreatedBy}} <span class="muted">· {{.CreatedBy}}</span>{{end}}</td>
-            <td>{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}<span class="muted">{{index $.Translations "settings.status_page.token_never_expires"}}</span>{{end}}</td>
-            <td>{{if .LastUsed}}{{.LastUsed}}{{else}}<span class="muted">{{index $.Translations "settings.status_page.token_never"}}</span>{{end}}</td>
+            <td data-label="{{index $.Translations "settings.status_page.token_created_at"}}">{{.CreatedAt}}{{if .CreatedBy}} <span class="muted">· {{.CreatedBy}}</span>{{end}}</td>
+            <td data-label="{{index $.Translations "settings.status_page.token_expires_at"}}">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}<span class="muted">{{index $.Translations "settings.status_page.token_never_expires"}}</span>{{end}}</td>
+            <td data-label="{{index $.Translations "settings.status_page.token_last_used"}}">{{if .LastUsed}}{{.LastUsed}}{{else}}<span class="muted">{{index $.Translations "settings.status_page.token_never"}}</span>{{end}}</td>
             <td class="table-actions">
-              <form method="POST" action="{{$.AppBase}}settings/status-page/tokens/{{.ID}}/rotate" class="inline-form" data-confirm="{{index $.Translations "settings.status_page.token_rotate_confirm"}}">
-                <button type="submit" class="button button-secondary button-small">{{index $.Translations "settings.status_page.token_rotate"}}</button>
-              </form>
-              <form method="POST" action="{{$.AppBase}}settings/status-page/tokens/{{.ID}}/revoke" class="inline-form" data-confirm="{{index $.Translations "settings.status_page.token_revoke_confirm"}}">
-                <button type="submit" class="button button-secondary button-small">{{index $.Translations "settings.status_page.token_revoke"}}</button>
-              </form>
+              <div class="admin-actions-inline admin-desktop-only">
+                <form method="POST" action="{{$.AppBase}}settings/status-page/tokens/{{.ID}}/rotate" class="inline-form" data-confirm="{{index $.Translations "settings.status_page.token_rotate_confirm"}}">
+                  <button type="submit" class="button button-secondary button-small">{{index $.Translations "settings.status_page.token_rotate"}}</button>
+                </form>
+                <form method="POST" action="{{$.AppBase}}settings/status-page/tokens/{{.ID}}/revoke" class="inline-form" data-confirm="{{index $.Translations "settings.status_page.token_revoke_confirm"}}">
+                  <button type="submit" class="button button-secondary button-small">{{index $.Translations "settings.status_page.token_revoke"}}</button>
+                </form>
+              </div>
+              <div class="admin-actions-inline admin-mobile-only">
+                <button type="button" class="action-menu-trigger" popovertarget="status-token-menu-{{.ID}}" aria-label="{{index $.Translations "common.actions"}}: {{.Name}}">⋯</button>
+                <div class="action-menu-list admin-mobile-only" id="status-token-menu-{{.ID}}" popover>
+                  <form method="POST" action="{{$.AppBase}}settings/status-page/tokens/{{.ID}}/rotate" class="action-menu-form" data-confirm="{{index $.Translations "settings.status_page.token_rotate_confirm"}}">
+                    <button type="submit" class="action-menu-item">{{index $.Translations "settings.status_page.token_rotate"}}</button>
+                  </form>
+                  <form method="POST" action="{{$.AppBase}}settings/status-page/tokens/{{.ID}}/revoke" class="action-menu-form" data-confirm="{{index $.Translations "settings.status_page.token_revoke_confirm"}}">
+                    <button type="submit" class="action-menu-item action-menu-item-danger">{{index $.Translations "settings.status_page.token_revoke"}}</button>
+                  </form>
+                </div>
+              </div>
             </td>
           </tr>
           {{end}}
@@ -219,7 +222,7 @@
     {{end}}
 
     <h3>{{index $.Translations "settings.status_page.scrape_title"}}</h3>
-    <p class="muted compact">{{index $.Translations "settings.status_page.scrape_hint"}} <code>{{$sp.MetricsURL}}</code></p>
+    <p class="muted compact">{{index $.Translations "settings.status_page.scrape_hint"}} <code class="break-all">{{$sp.MetricsURL}}</code></p>
   </section>
 </div>
 {{end}}

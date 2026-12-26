@@ -74,7 +74,7 @@
 .login-divider span {
   position: relative;
   padding: 0 0.65rem;
-  background: rgba(var(--rgb-raised-4), 0.96);
+  background: var(--surface);
 }
 
 .no-tenant-shell {
@@ -98,7 +98,7 @@
 .metric {
   font-size: 1.7rem;
   font-weight: 700;
-  color: var(--primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .metric-danger {
@@ -106,7 +106,7 @@
 }
 
 .notice {
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   padding: 0.75rem 0.9rem;
   border: 1px solid var(--border);
   background: var(--surface-muted);
@@ -134,24 +134,32 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  padding: 0.62rem 0.85rem;
+  min-height: var(--control-h);
+  border-radius: var(--radius-control);
+  padding: 0.4rem 0.9rem;
   background: var(--primary-solid);
   color: var(--on-primary);
   text-decoration: none;
-  font-weight: 700;
+  font: inherit;
+  font-weight: 600;
   font-size: 0.95rem;
   line-height: 1.2;
-  border: 1px solid rgba(var(--rgb-accent), 0.35);
+  border: 1px solid transparent;
+  cursor: pointer;
 }
 
 .button:hover {
-  transform: none;
-  filter: brightness(1.04);
+  filter: brightness(1.06);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  filter: none;
 }
 
 .button-secondary {
-  background: rgba(var(--rgb-bg), 0.6);
+  background: transparent;
   color: var(--text);
   border: 1px solid var(--border);
 }
@@ -171,7 +179,7 @@
 }
 
 .break-all {
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .form-grid label,
@@ -179,6 +187,15 @@
 .form-grid select,
 .form-grid button {
   width: 100%;
+}
+
+.form-grid label:not(.checkbox-row) {
+  display: block;
+}
+
+.form-grid > * + :not(.modal-header),
+.form-grid label > label {
+  margin-top: 0.85rem;
 }
 
 .form-grid label span {
@@ -205,22 +222,40 @@
   max-width: 160px;
 }
 
-input {
+/* :where() keeps element-level specificity so .input-compact and friends still win. */
+input:where(:not([type="checkbox"], [type="radio"])),
+select,
+textarea {
   font: inherit;
-  border: 1px solid var(--border);
-  background: rgba(var(--rgb-bg-deep), 0.9);
+  font-weight: 400;
+  min-height: var(--control-h);
+  border: 1px solid var(--field-border);
+  background: var(--field-bg);
   color: var(--text);
-  border-radius: 12px;
-  padding: 0.8rem 0.9rem;
+  border-radius: var(--radius-control);
+  padding: 0.45rem 0.75rem;
 }
 
-select {
-  font: inherit;
-  border: 1px solid var(--border);
-  background: rgba(var(--rgb-bg-deep), 0.9);
-  color: var(--text);
-  border-radius: 12px;
-  padding: 0.8rem 0.9rem;
+input:where([readonly], :disabled),
+select:where(:disabled),
+textarea:where([readonly], :disabled) {
+  border-color: var(--border);
+  background: var(--surface-muted);
+}
+
+textarea {
+  resize: vertical;
+  width: 100%;
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--primary-solid);
 }
 
 button {
@@ -235,8 +270,9 @@ button {
 }
 
 .button-small {
-  padding: 0.55rem 0.8rem;
-  font-size: 0.92rem;
+  min-height: var(--control-h-small);
+  padding: 0.3rem 0.7rem;
+  font-size: 0.875rem;
 }
 
 .compact {
@@ -245,8 +281,46 @@ button {
 
 .trend-range-toggle {
   display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+}
+
+/* Full-height buttons next to segmented controls and search fields. */
+.topbar-dashboard-actions > .button,
+.board-toolbar > .button {
+  min-height: var(--control-h);
+}
+
+/* Segmented control: one choice out of a few. JS marks the unselected options
+   with .button-secondary. */
+.trend-range-toggle,
+.board-status-filter,
+.trend-detail-latency-ranges {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: rgba(var(--rgb-inset), 0.6);
+}
+
+.trend-range-toggle .button,
+.board-status-filter .button,
+.trend-detail-latency-ranges .button {
+  border-color: transparent;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: var(--segment-on);
+  color: var(--text);
+}
+
+.trend-range-toggle .button-secondary,
+.board-status-filter .button-secondary,
+.trend-detail-latency-ranges .button-secondary {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.trend-range-toggle .button-secondary:hover,
+.board-status-filter .button-secondary:hover,
+.trend-detail-latency-ranges .button-secondary:hover {
+  color: var(--text);
 }
 
 .attention-panel {
@@ -256,9 +330,6 @@ button {
   gap: 1rem;
   align-items: start;
   padding: 1rem 1.05rem;
-  border-radius: 8px;
-  border-color: rgba(var(--rgb-line), 0.42);
-  background: rgba(var(--rgb-inset), 0.72);
 }
 
 .attention-panel-header {
@@ -332,7 +403,6 @@ button {
   display: grid;
   gap: 0.75rem;
   padding: 0.75rem;
-  border-radius: 8px;
 }
 
 .monitor-group {
@@ -352,15 +422,28 @@ button {
   gap: 0.55rem;
 }
 
+/* Title row (a <details> that only holds its summary), group menu, trend strip and cards are siblings,
+   so no control sits inside the clickable summary. */
 .service-cluster {
-  overflow: visible;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 0.45rem;
   padding: 0.68rem 0.78rem;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid rgba(var(--rgb-line-2), 0.35);
   background: rgba(var(--rgb-bg-deep), 0.36);
 }
 
-.service-cluster[open] {
+.service-cluster > :not(.service-toggle, .action-menu) {
+  grid-column: 1 / -1;
+}
+
+.service-toggle:not([open]) ~ .monitor-grid {
+  display: none;
+}
+
+.service-cluster:has(> .service-toggle[open]) {
   background: rgba(var(--rgb-inset), 0.68);
   border-color: rgba(var(--rgb-line), 0.42);
 }
@@ -370,7 +453,27 @@ button {
 }
 
 .service-cluster-header {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--control-h-small);
+  border-radius: var(--radius-control);
   cursor: pointer;
   list-style: none;
+}
+
+.service-cluster-header::before {
+  content: "";
+  flex-shrink: 0;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin: 0 0.15rem 0 0.1rem;
+  border: solid var(--text-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.12s ease;
+}
+
+.service-toggle[open] > .service-cluster-header::before {
+  transform: translateY(-2px) rotate(45deg);
 }

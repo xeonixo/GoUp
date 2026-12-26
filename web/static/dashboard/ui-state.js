@@ -3,8 +3,9 @@ import { appBase, dashboardStateOwner } from './config.js';
 const dashboardStateScope = `${appBase || '/'}:${dashboardStateOwner}:${window.location.pathname}`;
 const dashboardStateScrollKey = `goup.dashboard.scrollY:${dashboardStateScope}`;
 const dashboardStateGroupsKey = `goup.dashboard.openGroups:${dashboardStateScope}`;
+const dashboardStateDetailsKey = `goup.dashboard.openMonitorDetails:${dashboardStateScope}`;
 
-export const currentOpenGroups = () => Array.from(document.querySelectorAll('.service-cluster[open]'))
+export const currentOpenGroups = () => Array.from(document.querySelectorAll('.service-toggle[open]'))
   .map((element) => element.dataset.group || '')
   .filter(Boolean);
 
@@ -12,10 +13,10 @@ export const restoreOpenGroups = (groups) => {
   if (!Array.isArray(groups) || groups.length === 0) {
     return;
   }
-  document.querySelectorAll('.service-cluster').forEach((cluster) => {
-    const group = cluster.dataset.group || '';
+  document.querySelectorAll('.service-toggle').forEach((toggle) => {
+    const group = toggle.dataset.group || '';
     if (groups.includes(group)) {
-      cluster.open = true;
+      toggle.open = true;
     }
   });
 };
@@ -74,7 +75,7 @@ export const restoreOpenActionMenus = (keys) => {
       }
       const serviceCluster = Array.from(document.querySelectorAll('.service-cluster'))
         .find((node) => (node.dataset.group || '') === groupName);
-      const menu = serviceCluster ? serviceCluster.querySelector('.service-summary-right .action-menu') : null;
+      const menu = serviceCluster ? serviceCluster.querySelector(':scope > .action-menu') : null;
       if (menu instanceof HTMLDetailsElement) {
         menu.open = true;
       }
@@ -82,13 +83,23 @@ export const restoreOpenActionMenus = (keys) => {
   });
 };
 
+export const currentOpenMonitorDetails = () => Array.from(document.querySelectorAll('.monitor-card-details[open]'))
+  .map((details) => details.dataset.monitorDetails || '')
+  .filter(Boolean);
+
+export const restoreOpenMonitorDetails = (monitorIDs) => {
+  const mobile = window.matchMedia('(max-width: 768px)').matches;
+  const openIDs = Array.isArray(monitorIDs) ? monitorIDs : [];
+  document.querySelectorAll('.monitor-card-details').forEach((details) => {
+    details.open = mobile ? openIDs.includes(details.dataset.monitorDetails || '') : true;
+  });
+};
+
 export const saveDashboardState = () => {
   try {
     sessionStorage.setItem(dashboardStateScrollKey, String(window.scrollY || window.pageYOffset || 0));
-    const openGroups = Array.from(document.querySelectorAll('.service-cluster[open]'))
-      .map((element) => element.dataset.group || '')
-      .filter(Boolean);
-    localStorage.setItem(dashboardStateGroupsKey, JSON.stringify(openGroups));
+    localStorage.setItem(dashboardStateGroupsKey, JSON.stringify(currentOpenGroups()));
+    localStorage.setItem(dashboardStateDetailsKey, JSON.stringify(currentOpenMonitorDetails()));
   } catch (_) {
   }
 };
@@ -99,11 +110,17 @@ export const restoreDashboardState = () => {
     if (openGroupsRaw) {
       const openGroups = JSON.parse(openGroupsRaw);
       if (Array.isArray(openGroups)) {
-        document.querySelectorAll('.service-cluster').forEach((cluster) => {
-          const group = cluster.dataset.group || '';
-          cluster.open = openGroups.includes(group);
+        document.querySelectorAll('.service-toggle').forEach((toggle) => {
+          const group = toggle.dataset.group || '';
+          toggle.open = openGroups.includes(group);
         });
       }
+    }
+    const openDetailsRaw = localStorage.getItem(dashboardStateDetailsKey);
+    if (openDetailsRaw) {
+      restoreOpenMonitorDetails(JSON.parse(openDetailsRaw));
+    } else {
+      restoreOpenMonitorDetails([]);
     }
     const scrollRaw = sessionStorage.getItem(dashboardStateScrollKey);
     if (scrollRaw) {

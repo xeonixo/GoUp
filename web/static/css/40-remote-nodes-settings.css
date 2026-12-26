@@ -23,7 +23,7 @@
   max-width: 100%;
   padding: 0.18rem 0.42rem;
   border: 1px solid rgba(var(--rgb-line), 0.34);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: rgba(var(--rgb-bg-deep), 0.64);
   color: var(--text-soft);
   overflow-wrap: anywhere;
@@ -42,7 +42,7 @@
   gap: 0.22rem;
   padding: 0.62rem 0.7rem;
   border: 1px solid rgba(var(--rgb-line), 0.28);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: rgba(var(--rgb-bg-deep), 0.34);
 }
 
@@ -51,9 +51,7 @@
   margin: 0;
   color: var(--text-muted);
   font-size: 0.78rem;
-  font-weight: 750;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-weight: 600;
 }
 
 .remote-node-meta strong {
@@ -85,17 +83,27 @@
   align-self: center;
 }
 
+/* Not enough room for three columns next to the sidebar. */
+@media (width <= 1024px) {
+  .remote-node-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title actions"
+      "meta meta"
+      "protocol protocol";
+  }
+}
+
 .remote-node-empty {
   padding: 1rem;
   border: 1px dashed rgba(var(--rgb-muted), 0.28);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: rgba(var(--rgb-surface), 0.56);
   text-align: center;
 }
 
 .admin-form {
-  max-width: 920px;
-  background: linear-gradient(180deg, rgba(var(--rgb-raised), 0.78), rgba(var(--rgb-surface), 0.96));
+  max-width: var(--form-width);
 }
 
 .admin-panel {
@@ -118,7 +126,7 @@
 .admin-form label span,
 .admin-form > label {
   color: var(--text-dim);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .form-actions {
@@ -134,7 +142,7 @@
 .status-badge {
   display: inline-flex;
   align-items: center;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.2rem 0.6rem;
   font-size: 0.78rem;
   line-height: 1.2;
@@ -161,6 +169,12 @@
   background: rgba(var(--rgb-warn), 0.12);
 }
 
+.status-badge-danger {
+  color: var(--danger);
+  border-color: rgba(var(--rgb-bad), 0.35);
+  background: rgba(var(--rgb-bad), 0.12);
+}
+
 .remote-node-meta code {
   font-size: 0.85em;
   word-break: break-all;
@@ -177,7 +191,7 @@
 }
 
 .settings-grid {
-  max-width: 920px;
+  max-width: var(--form-width);
 }
 
 .settings-section {
@@ -192,34 +206,24 @@
 
 .settings-nav {
   position: sticky;
-  top: calc(3.1rem + 0.65rem);
   z-index: 20;
   grid-column: 1;
   grid-row: 1 / span 20;
   display: grid;
   align-items: stretch;
-  padding: 0.35rem;
-  border: 1px solid rgba(var(--rgb-line), 0.32);
-  border-radius: 12px;
-  background: rgba(var(--rgb-bg), 0.94);
+  padding: 0;
 }
 
 .settings-nav .admin-nav-link {
   min-height: 2.35rem;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   font-weight: 600;
   white-space: nowrap;
   justify-content: flex-start;
 }
 
-.settings-nav .admin-nav-link.is-active {
-  color: var(--on-primary);
-  border-color: rgba(var(--rgb-accent), 0.65);
-  background: var(--primary);
-}
-
 .settings-header {
-  width: min(100%, 980px);
+  width: min(100%, var(--form-width));
   padding-bottom: 0.75rem;
   border-bottom: 1px solid rgba(var(--rgb-line), 0.38);
 }
@@ -231,14 +235,19 @@
 .settings-panel-grid {
   display: grid;
   gap: 1rem;
-  width: min(100%, 980px);
+  width: min(100%, var(--form-width));
 }
 
 .settings-panel {
-  width: min(100%, 980px);
-  max-width: 980px;
-  border-radius: 12px;
-  background: rgba(var(--rgb-surface), 0.96);
+  width: min(100%, var(--form-width));
+  max-width: var(--form-width);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.monitor-modal > .settings-panel {
+  margin-top: 0.85rem;
+  padding: 0;
 }
 
 .settings-panel .inline-grid {
@@ -250,9 +259,21 @@
   gap: 0.4rem;
 }
 
+.settings-panel > * + :where(label, fieldset) {
+  margin-top: 0.9rem;
+}
+
+.settings-panel > * + h3 {
+  margin-top: 1.6rem;
+}
+
+.settings-panel small {
+  font-weight: 400;
+}
+
 .settings-panel .toggle-row,
 .settings-panel .checkbox-row {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.55rem;
   width: fit-content;
@@ -310,14 +331,14 @@
   display: grid;
   gap: 0.9rem;
   padding: 1rem;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px solid rgba(var(--rgb-line), 0.28);
   background: rgba(var(--rgb-bg), 0.36);
 }
 
 .settings-empty-state {
   padding: 1rem;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 1px dashed rgba(var(--rgb-muted), 0.25);
   background: rgba(var(--rgb-bg), 0.22);
 }
@@ -339,51 +360,20 @@
 }
 
 .settings-table-card {
-  width: min(100%, 980px);
-  max-width: 980px;
-  border-radius: 12px;
-  background: rgba(var(--rgb-surface), 0.9);
+  width: min(100%, var(--form-width));
   overflow-x: auto;
 }
 
-.settings-table-card .admin-table {
-  min-width: 760px;
-  border-collapse: separate;
-  border-spacing: 0;
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
 }
 
-.settings-table-card .admin-table th,
-.settings-table-card .admin-table td {
-  padding: 0.95rem 1rem;
-}
-
-.settings-table-card .admin-table thead th {
-  background: rgba(var(--rgb-bg), 0.36);
-  color: var(--text-dim);
-  font-size: 0.78rem;
-  letter-spacing: 0.06em;
-  border-bottom-color: rgba(var(--rgb-line), 0.44);
-}
-
-.settings-table-card .admin-table tbody tr:nth-child(odd) {
-  background: transparent;
-}
-
-.settings-table-card .admin-table tbody tr:hover {
-  background: rgba(var(--rgb-accent), 0.07);
-}
-
-.settings-table-card .admin-table td {
-  vertical-align: top;
-  border-bottom-color: rgba(var(--rgb-line), 0.28);
-}
-
-.settings-table-card .admin-actions-inline {
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.settings-table-card .button-small {
-  min-height: 2rem;
-  border-radius: 8px;
+.checkbox-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
 }

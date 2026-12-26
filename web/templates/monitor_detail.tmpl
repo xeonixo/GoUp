@@ -3,10 +3,6 @@
 <div class="admin-section monitor-detail">
   {{if $.Notice}}<div class="notice success">{{$.Notice}}</div>{{end}}
   {{if $.Error}}<div class="notice error">{{$.Error}}</div>{{end}}
-  <nav class="admin-nav card">
-    <a href="{{$.AppBase}}" class="admin-nav-link">← {{index $.Translations "settings.nav.dashboard"}}</a>
-  </nav>
-
   <div class="admin-header monitor-detail-header">
     <div>
       <h1>{{.Monitor.Name}}</h1>
@@ -20,7 +16,7 @@
 
   {{if .Monitor.HeartbeatURL}}
   <section class="card stack heartbeat-info">
-    <h3>{{index $.Translations "monitor_detail.heartbeat_title"}}</h3>
+    <h2>{{index $.Translations "monitor_detail.heartbeat_title"}}</h2>
     <p class="muted compact">{{index $.Translations "monitor_detail.heartbeat_intro"}}</p>
     <label>
       <span>{{index $.Translations "dashboard.modal.heartbeat_url_label"}}</span>
@@ -47,7 +43,7 @@
   <section class="stats-grid monitor-detail-uptime">
     {{range .Uptime}}
     <article class="card stat-card uptime-tile {{.Class}}">
-      <h2>{{index $.Translations "monitor_detail.uptime"}} · {{.Label}}</h2>
+      <p class="stat-label">{{index $.Translations "monitor_detail.uptime"}} · {{.Label}}</p>
       <div class="metric">{{.Percent}}</div>
       <p class="muted compact">Ø {{.AvgLatency}}{{if .P95Latency}} · P95 {{.P95Latency}}{{end}} · {{.Checks}} Checks</p>
     </article>
@@ -55,14 +51,14 @@
   </section>
 
   <section class="card stack">
-    <h3>{{index $.Translations "monitor_detail.last_90_days"}}</h3>
+    <h2>{{index $.Translations "monitor_detail.last_90_days"}}</h2>
     <div class="trend-bars trend-bars-large detail-day-bars">
       {{range .DayBars}}<span class="trend-bar {{.Class}}" title="{{.Label}}"></span>{{end}}
     </div>
   </section>
 
   <section class="card stack">
-    <h3>{{index $.Translations "monitor_detail.latency_365"}}</h3>
+    <h2>{{index $.Translations "monitor_detail.latency_365"}}</h2>
     {{if .Latency.HasData}}
     <div class="detail-latency-chart">
       <div class="detail-latency-axis-y" aria-hidden="true"><span>{{.Latency.MaxLabel}}</span><span>{{.Latency.MidLabel}}</span><span>0 ms</span></div>
@@ -77,7 +73,7 @@
   </section>
 
   <section class="card stack">
-    <h3>{{index $.Translations "monitor_detail.details"}}</h3>
+    <h2>{{index $.Translations "monitor_detail.details"}}</h2>
     <dl class="detail-facts">
       <dt>{{index $.Translations "monitor_detail.last_check"}}</dt><dd>{{if .Monitor.LastCheckedAt}}{{.Monitor.LastCheckedAt}}{{else}}—{{end}}</dd>
       <dt>{{index $.Translations "monitor_detail.last_result"}}</dt><dd class="break-all">{{if .Monitor.LastMessage}}{{.Monitor.LastMessage}}{{else}}—{{end}}</dd>
@@ -88,10 +84,10 @@
   </section>
 
   <section class="card stack">
-    <h3>{{index $.Translations "monitor_detail.incidents"}}</h3>
+    <h2>{{index $.Translations "monitor_detail.incidents"}}</h2>
     {{if .Incidents}}
     <div class="table-wrap">
-      <table>
+      <table class="admin-table">
         <thead><tr>
           <th scope="col">{{index $.Translations "monitor_detail.incident_start"}}</th>
           <th scope="col">{{index $.Translations "monitor_detail.incident_end"}}</th>
@@ -102,9 +98,9 @@
           {{range .Incidents}}
           <tr>
             <td>{{.Started}}</td>
-            <td>{{if .Open}}<span class="status-pill status-DOWN">{{index $.Translations "monitor_detail.incident_open"}}</span>{{else}}{{.Resolved}}{{end}}</td>
-            <td>{{.Duration}}</td>
-            <td class="break-all"><span class="event-message-cell">{{.Cause}}</span></td>
+            <td data-label="{{index $.Translations "monitor_detail.incident_end"}}">{{if .Open}}<span class="status-pill status-DOWN">{{index $.Translations "monitor_detail.incident_open"}}</span>{{else}}{{.Resolved}}{{end}}</td>
+            <td data-label="{{index $.Translations "monitor_detail.incident_duration"}}">{{.Duration}}</td>
+            <td data-label="{{index $.Translations "monitor_detail.incident_cause"}}" class="break-all"><span class="event-message-cell">{{.Cause}}</span></td>
           </tr>
           {{end}}
         </tbody>

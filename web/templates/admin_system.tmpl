@@ -6,7 +6,7 @@
   <div class="admin-header admin-page-header">
     <div>
       <h1>{{index $.Translations "admin.system.title"}}</h1>
-      <p class="muted">{{index $.Translations "admin.system.generated_at"}} <span class="js-relative-age" data-utc="{{$v.GeneratedAt}}">{{$v.GeneratedAt}}</span></p>
+      <p class="muted compact">{{index $.Translations "admin.system.generated_at"}} <span class="js-relative-age" data-utc="{{$v.GeneratedAt}}">{{$v.GeneratedAt}}</span></p>
     </div>
     <a href="/admin/system" class="button button-secondary">{{index $.Translations "admin.system.refresh"}}</a>
   </div>
@@ -34,7 +34,7 @@
       <div><dt>{{index $.Translations "admin.system.data_dir"}}</dt><dd class="break-all"><code>{{$v.Storage.DataDir}}</code></dd></div>
       <div><dt>{{index $.Translations "admin.system.free_space"}}</dt><dd>{{if $v.Storage.FreeKnown}}{{$v.Storage.FreeSpace}}{{else}}—{{end}}</dd></div>
     </dl>
-    <div class="admin-actions row" style="gap:0.75rem;flex-wrap:wrap;margin-top:0.75rem">
+    <div class="form-actions">
       <form method="post" action="/admin/system/backup" class="inline-form">
         <button type="submit" class="button button-secondary">{{index $.Translations "admin.system.backup_button"}}</button>
       </form>
@@ -48,7 +48,7 @@
       </form>
     </div>
     <p class="muted compact">{{index $.Translations "admin.system.rotate_vapid_hint"}}</p>
-    <div class="system-table-wrap">
+    <div class="table-wrap">
       <table class="admin-table system-table">
         <thead>
           <tr>
@@ -65,16 +65,16 @@
           {{range $v.Storage.Files}}
           <tr>
             <td><strong>{{.Label}}</strong></td>
-            <td class="break-all"><code>{{.RelPath}}</code></td>
+            <td class="break-all" data-label="{{index $.Translations "admin.system.path"}}"><code>{{.RelPath}}</code></td>
             {{if .Missing}}
             <td colspan="5"><span class="status-badge status-badge-danger">{{index $.Translations "admin.system.file_missing"}}</span></td>
             {{else}}
-            <td>{{.Size}}{{if .LargeDB}} <span class="status-badge status-badge-warn">&gt; 1 GB</span>{{end}}</td>
-            <td>{{.WAL}}{{if .LargeWAL}} <span class="status-badge status-badge-warn">&gt; 256 MB</span>{{end}}</td>
-            <td>{{.SHM}}</td>
-            <td>{{if .RetentionRaw}}<span class="js-relative-age" data-utc="{{.RetentionRaw}}">{{.RetentionRaw}}</span>{{else}}—{{end}}</td>
+            <td data-label="{{index $.Translations "admin.system.db_size"}}">{{.Size}}{{if .LargeDB}} <span class="status-badge status-badge-warning">&gt; 1 GB</span>{{end}}</td>
+            <td data-label="WAL">{{.WAL}}{{if .LargeWAL}} <span class="status-badge status-badge-warning">&gt; 256 MB</span>{{end}}</td>
+            <td data-label="SHM">{{.SHM}}</td>
+            <td data-label="{{index $.Translations "admin.system.last_retention"}}">{{if .RetentionRaw}}<span class="js-relative-age" data-utc="{{.RetentionRaw}}">{{.RetentionRaw}}</span>{{else}}—{{end}}</td>
             {{end}}
-            {{if not .Missing}}<td>{{if .RollupRaw}}<span class="js-relative-age" data-utc="{{.RollupRaw}}">{{.RollupRaw}}</span>{{else}}—{{end}}</td>{{end}}
+            {{if not .Missing}}<td data-label="{{index $.Translations "admin.system.last_rollup_prune"}}">{{if .RollupRaw}}<span class="js-relative-age" data-utc="{{.RollupRaw}}">{{.RollupRaw}}</span>{{else}}—{{end}}</td>{{end}}
           </tr>
           {{end}}
         </tbody>
@@ -84,7 +84,7 @@
 
   <section class="card stack system-card">
     <h2>{{index $.Translations "admin.system.checks"}}</h2>
-    <div class="system-table-wrap">
+    <div class="table-wrap">
       <table class="admin-table system-table">
         <thead>
           <tr>
@@ -109,16 +109,16 @@
             {{else if not .Active}}
             <td colspan="9" class="muted">{{index $.Translations "admin.system.inactive"}}</td>
             {{else}}
-            <td>{{.EnabledMonitor}}</td>
+            <td data-label="{{index $.Translations "admin.system.monitors"}}">{{.EnabledMonitor}}</td>
             {{if .HasRunner}}
-            <td>{{.Workers}}</td>
-            <td>{{.ChecksLast5Min}}</td>
-            <td>{{.Running}}</td>
-            <td>{{if .Backlog}}<span class="status-badge status-badge-warn">{{.Backlog}}</span>{{else}}0{{end}}</td>
-            <td>{{.LastLoop}}</td>
-            <td>{{.AvgCheck}}</td>
-            <td>{{.RetryQueue}}</td>
-            <td>{{if .OldestRetryRaw}}<span class="js-relative-age" data-utc="{{.OldestRetryRaw}}">{{.OldestRetryRaw}}</span>{{else}}—{{end}}</td>
+            <td data-label="{{index $.Translations "admin.system.workers"}}">{{.Workers}}</td>
+            <td data-label="{{index $.Translations "admin.system.checks_5m"}}">{{.ChecksLast5Min}}</td>
+            <td data-label="{{index $.Translations "admin.system.running"}}">{{.Running}}</td>
+            <td data-label="{{index $.Translations "admin.system.backlog"}}">{{if .Backlog}}<span class="status-badge status-badge-warning">{{.Backlog}}</span>{{else}}0{{end}}</td>
+            <td data-label="{{index $.Translations "admin.system.last_loop"}}">{{.LastLoop}}</td>
+            <td data-label="{{index $.Translations "admin.system.avg_check"}}">{{.AvgCheck}}</td>
+            <td data-label="{{index $.Translations "admin.system.retry_queue"}}">{{.RetryQueue}}</td>
+            <td data-label="{{index $.Translations "admin.system.oldest_retry"}}">{{if .OldestRetryRaw}}<span class="js-relative-age" data-utc="{{.OldestRetryRaw}}">{{.OldestRetryRaw}}</span>{{else}}—{{end}}</td>
             {{else}}
             <td colspan="8" class="muted">{{index $.Translations "admin.system.no_runner"}}</td>
             {{end}}
@@ -132,7 +132,7 @@
 
   <section class="card stack system-card">
     <h2>{{index $.Translations "admin.system.notifications"}}</h2>
-    <div class="system-table-wrap">
+    <div class="table-wrap">
       <table class="admin-table system-table">
         <thead>
           <tr>
@@ -146,9 +146,9 @@
           {{range $v.Tenants}}{{if and .Active (not .Err)}}
           <tr>
             <td><strong>{{.Name}}</strong></td>
-            <td><span class="status-badge status-badge-success">{{.Delivered24h}}</span></td>
-            <td>{{if .Failed24h}}<span class="status-badge status-badge-danger">{{.Failed24h}}</span>{{else}}0{{end}}</td>
-            <td>{{.Suppressed24h}}</td>
+            <td data-label="{{index $.Translations "admin.system.delivered"}}"><span class="status-badge status-badge-success">{{.Delivered24h}}</span></td>
+            <td data-label="{{index $.Translations "admin.system.failed"}}">{{if .Failed24h}}<span class="status-badge status-badge-danger">{{.Failed24h}}</span>{{else}}0{{end}}</td>
+            <td data-label="{{index $.Translations "admin.system.suppressed"}}">{{.Suppressed24h}}</td>
           </tr>
           {{end}}{{end}}
         </tbody>
@@ -157,7 +157,7 @@
 
     <h3>{{index $.Translations "admin.system.last_failures"}}</h3>
     {{if $v.Failures}}
-    <div class="system-table-wrap">
+    <div class="table-wrap">
       <table class="admin-table system-table">
         <thead>
           <tr>
@@ -172,10 +172,10 @@
           {{range $v.Failures}}
           <tr>
             <td><span class="js-relative-age" data-utc="{{.TimeRaw}}">{{.TimeRaw}}</span></td>
-            <td>{{.Tenant}}</td>
-            <td>{{.Monitor}}</td>
-            <td>{{.Endpoint}}</td>
-            <td class="break-all system-error">{{.Error}}</td>
+            <td data-label="{{index $.Translations "admin.users.tenant"}}">{{.Tenant}}</td>
+            <td data-label="{{index $.Translations "admin.system.monitor"}}">{{.Monitor}}</td>
+            <td data-label="{{index $.Translations "admin.system.endpoint"}}">{{.Endpoint}}</td>
+            <td class="break-all system-error" data-label="{{index $.Translations "admin.system.error"}}">{{.Error}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -193,7 +193,7 @@
       <div><dt>{{index $.Translations "admin.system.total"}}</dt><dd>{{$v.RemoteNodes.Total}}</dd></div>
       <div><dt>{{index $.Translations "admin.system.online"}}</dt><dd><span class="status-badge status-badge-success">{{$v.RemoteNodes.Online}}</span></dd></div>
       <div><dt>{{index $.Translations "admin.system.offline"}}</dt><dd>{{if $v.RemoteNodes.Offline}}<span class="status-badge status-badge-danger">{{$v.RemoteNodes.Offline}}</span>{{else}}0{{end}}</dd></div>
-      <div><dt>{{index $.Translations "admin.system.outdated"}}</dt><dd>{{if $v.RemoteNodes.Outdated}}<a href="/admin/remote-nodes" class="status-badge status-badge-warn" title="{{index $.Translations "admin.system.outdated_hint"}}">{{$v.RemoteNodes.Outdated}}</a>{{else}}0{{end}}</dd></div>
+      <div><dt>{{index $.Translations "admin.system.outdated"}}</dt><dd>{{if $v.RemoteNodes.Outdated}}<a href="/admin/remote-nodes" class="status-badge status-badge-warning" title="{{index $.Translations "admin.system.outdated_hint"}}">{{$v.RemoteNodes.Outdated}}</a>{{else}}0{{end}}</dd></div>
     </dl>
   </section>
 </div>

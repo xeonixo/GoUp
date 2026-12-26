@@ -30,14 +30,16 @@
         {{range .AdminRemoteNodeRows}}
         <tr>
           <td><strong>{{.TenantName}}</strong></td>
-          <td>{{.Name}}</td>
-          <td class="break-all"><code>{{.NodeID}}</code></td>
-          <td>{{if .Online}}<span class="status-badge status-badge-success">ONLINE</span>{{else}}<span class="status-badge status-badge-muted">OFFLINE</span>{{end}}</td>
-          <td>{{if .LastSeenAtRaw}}<span class="js-relative-age" data-utc="{{.LastSeenAtRaw}}">{{.LastSeenAt}}</span>{{else}}—{{end}}</td>
-          <td>{{if .AgentVersion}}<code>{{.AgentVersion}}</code>{{if .VersionOutdated}} <span class="status-badge status-badge-warning" title="{{printf (index $.Translations "admin.remote_nodes.version_outdated_title") .ServerVersion .AgentVersion}}">{{index $.Translations "admin.remote_nodes.version_outdated"}}</span>{{end}}{{else}}—{{end}}</td>
-          <td>{{.HeartbeatWindow}}</td>
-          <td class="admin-actions-inline">
-            <a href="/admin/tenants/{{.TenantID}}/remote-nodes" class="button button-secondary button-small">{{index $.Translations "admin.users.open_tenant"}}</a>
+          <td data-label="{{index $.Translations "admin.remote_nodes.name_label"}}">{{.Name}}</td>
+          <td class="break-all" data-label="{{index $.Translations "admin.remote_nodes.node_id_label"}}"><code>{{.NodeID}}</code></td>
+          <td data-label="{{index $.Translations "admin.remote_nodes.status_label"}}">{{if .Online}}<span class="status-badge status-badge-success">ONLINE</span>{{else}}<span class="status-badge status-badge-muted">OFFLINE</span>{{end}}</td>
+          <td data-label="{{index $.Translations "admin.remote_nodes.last_seen_label"}}">{{if .LastSeenAtRaw}}<span class="js-relative-age" data-utc="{{.LastSeenAtRaw}}">{{.LastSeenAt}}</span>{{else}}—{{end}}</td>
+          <td data-label="{{index $.Translations "admin.remote_nodes.version_label"}}">{{if .AgentVersion}}<code>{{.AgentVersion}}</code>{{if .VersionOutdated}} <span class="status-badge status-badge-warning" title="{{printf (index $.Translations "admin.remote_nodes.version_outdated_title") .ServerVersion .AgentVersion}}">{{index $.Translations "admin.remote_nodes.version_outdated"}}</span>{{end}}{{else}}—{{end}}</td>
+          <td data-label="{{index $.Translations "admin.remote_nodes.timeout_label"}}">{{.HeartbeatWindow}}</td>
+          <td class="table-actions">
+            <div class="admin-actions-inline">
+              <a href="/admin/tenants/{{.TenantID}}/remote-nodes" class="button button-secondary button-small">{{index $.Translations "admin.users.open_tenant"}}</a>
+            </div>
           </td>
         </tr>
         {{end}}

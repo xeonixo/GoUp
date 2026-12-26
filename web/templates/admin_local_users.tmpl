@@ -32,23 +32,36 @@
       {{if .AdminTenantUsers}}
       {{range .AdminTenantUsers}}
       <tr>
-        <td>{{if .LoginName}}{{.LoginName}}{{else}}—{{end}}</td>
-        <td>
+        <td data-label="{{index $.Translations "admin.local_users.login_label"}}">{{if .LoginName}}{{.LoginName}}{{else}}—{{end}}</td>
+        <td data-label="{{index $.Translations "admin.local_users.type_label"}}">
           {{if .HasLocalCredentials}}<span class="status-badge">LOCAL</span>{{end}}
           {{if .HasOIDCIdentity}}<span class="status-badge">OIDC</span>{{end}}
           {{if and (not .HasLocalCredentials) (not .HasOIDCIdentity)}}<span class="status-badge status-badge-muted">UNK</span>{{end}}
         </td>
-        <td>{{.DisplayName}}</td>
-        <td>{{.Email}}</td>
-        <td><span class="status-badge">{{.Role}}</span></td>
-        <td>{{if .LastLoginAt}}<span class="js-local-datetime" data-utc="{{.LastLoginAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.LastLoginAt}}</span>{{else}}—{{end}}</td>
-        <td class="admin-actions-inline">
-          {{if .HasLocalCredentials}}
-          <a href="/admin/tenants/{{$.AdminTenant.ID}}/local-users/{{.UserID}}/edit" class="button button-secondary button-small">{{index $.Translations "admin.local_users.edit_button"}}</a>
-          {{end}}
-          <form method="POST" action="/admin/tenants/{{$.AdminTenant.ID}}/users/{{.UserID}}/remove" class="inline-form" data-confirm="{{index $.Translations "admin.local_users.remove_confirm"}}">
-            <button type="submit" class="button button-danger button-small">{{index $.Translations "admin.local_users.remove_button"}}</button>
-          </form>
+        <td data-label="{{index $.Translations "admin.local_users.name_label"}}">{{.DisplayName}}</td>
+        <td class="break-all" data-label="{{index $.Translations "admin.local_users.email_label"}}">{{.Email}}</td>
+        <td data-label="{{index $.Translations "admin.local_users.role_label"}}"><span class="status-badge">{{.Role}}</span></td>
+        <td data-label="{{index $.Translations "field.last_login"}}">{{if .LastLoginAt}}<span class="js-local-datetime" data-utc="{{.LastLoginAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.LastLoginAt}}</span>{{else}}—{{end}}</td>
+        <td class="table-actions">
+          <div class="admin-actions-inline admin-desktop-only">
+            {{if .HasLocalCredentials}}
+            <a href="/admin/tenants/{{$.AdminTenant.ID}}/local-users/{{.UserID}}/edit" class="button button-secondary button-small">{{index $.Translations "admin.local_users.edit_button"}}</a>
+            {{end}}
+            <form method="POST" action="/admin/tenants/{{$.AdminTenant.ID}}/users/{{.UserID}}/remove" class="inline-form" data-confirm="{{index $.Translations "admin.local_users.remove_confirm"}}">
+              <button type="submit" class="button button-danger button-small">{{index $.Translations "admin.local_users.remove_button"}}</button>
+            </form>
+          </div>
+          <div class="admin-actions-inline admin-mobile-only">
+            <button type="button" class="action-menu-trigger" popovertarget="admin-local-user-menu-{{.UserID}}" aria-label="{{index $.Translations "common.actions"}}: {{.DisplayName}}">⋯</button>
+            <div class="action-menu-list admin-mobile-only" id="admin-local-user-menu-{{.UserID}}" popover>
+              {{if .HasLocalCredentials}}
+              <a href="/admin/tenants/{{$.AdminTenant.ID}}/local-users/{{.UserID}}/edit" class="action-menu-item">{{index $.Translations "admin.local_users.edit_button"}}</a>
+              {{end}}
+              <form method="POST" action="/admin/tenants/{{$.AdminTenant.ID}}/users/{{.UserID}}/remove" class="action-menu-form" data-confirm="{{index $.Translations "admin.local_users.remove_confirm"}}">
+                <button type="submit" class="action-menu-item action-menu-item-danger">{{index $.Translations "admin.local_users.remove_button"}}</button>
+              </form>
+            </div>
+          </div>
         </td>
       </tr>
       {{end}}
@@ -62,9 +75,11 @@
   </div>
 
   {{if .BlockedTenantUsers}}
-  <div class="card table-card">
-    <h2>{{index $.Translations "settings.users.blocked_title"}}</h2>
-    <p class="muted">{{index $.Translations "settings.users.blocked_hint"}}</p>
+  <div class="card table-card admin-table-card">
+    <div class="table-card-header-pad">
+      <h2>{{index $.Translations "settings.users.blocked_title"}}</h2>
+      <p class="muted compact">{{index $.Translations "settings.users.blocked_hint"}}</p>
+    </div>
     <table class="admin-table">
       <thead>
         <tr>
@@ -77,10 +92,10 @@
         {{range .BlockedTenantUsers}}
         <tr>
           <td>{{.DisplayName}}</td>
-          <td>{{.Email}}</td>
-          <td class="admin-actions-inline">
+          <td data-label="{{index $.Translations "settings.users.table_email"}}">{{.Email}}</td>
+          <td class="table-actions">
             <form method="POST" action="/admin/tenants/{{$.AdminTenant.ID}}/users/{{.UserID}}/unblock" class="admin-actions-inline">
-              <select name="role">
+              <select name="role" aria-label="{{index $.Translations "settings.users.table_role"}}">
                 <option value="viewer" selected>viewer</option>
                 <option value="operator">operator</option>
                 <option value="admin">admin</option>

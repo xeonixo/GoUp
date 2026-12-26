@@ -80,7 +80,7 @@ func boardClustersByGroup(boardNode *html.Node) (map[string]string, []string) {
 		if node == nil {
 			return
 		}
-		if node.Type == html.ElementNode && strings.EqualFold(node.Data, "details") && htmlHasClass(node, "service-cluster") {
+		if node.Type == html.ElementNode && htmlHasClass(node, "service-cluster") {
 			group := htmlAttr(node, "data-group")
 			if group != "" {
 				var buf bytes.Buffer

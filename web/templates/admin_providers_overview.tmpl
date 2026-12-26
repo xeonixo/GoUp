@@ -28,12 +28,14 @@
         {{range .AdminProviderRows}}
         <tr>
           <td><strong>{{.TenantName}}</strong></td>
-          <td><code>{{.ProviderKey}}</code></td>
-          <td><span class="status-badge">{{.Kind}}</span></td>
-          <td>{{.DisplayName}}</td>
-          <td>{{if .Enabled}}<span class="status-badge status-badge-success">{{index $.Translations "common.active"}}</span>{{else}}<span class="status-badge status-badge-muted">{{index $.Translations "common.inactive"}}</span>{{end}}</td>
-          <td class="admin-actions-inline">
-            <a href="/admin/tenants/{{.TenantID}}/providers" class="button button-secondary button-small">{{index $.Translations "admin.users.open_tenant"}}</a>
+          <td data-label="{{index $.Translations "admin.providers.provider_key"}}"><code>{{.ProviderKey}}</code></td>
+          <td data-label="{{index $.Translations "admin.providers.type_label"}}"><span class="status-badge">{{.Kind}}</span></td>
+          <td data-label="{{index $.Translations "admin.providers.name_label"}}">{{.DisplayName}}</td>
+          <td data-label="{{index $.Translations "common.status"}}">{{if .Enabled}}<span class="status-badge status-badge-success">{{index $.Translations "common.active"}}</span>{{else}}<span class="status-badge status-badge-muted">{{index $.Translations "common.inactive"}}</span>{{end}}</td>
+          <td class="table-actions">
+            <div class="admin-actions-inline">
+              <a href="/admin/tenants/{{.TenantID}}/providers" class="button button-secondary button-small">{{index $.Translations "admin.users.open_tenant"}}</a>
+            </div>
           </td>
         </tr>
         {{end}}

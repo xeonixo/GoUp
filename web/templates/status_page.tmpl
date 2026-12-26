@@ -17,7 +17,7 @@
   </div>
 
   {{range $sp.MaintenanceNotices}}
-  <div class="notice warning">
+  <div class="notice status-maintenance">
     <strong>{{index $.Translations "status_page.maintenance"}}:</strong> {{.Title}} <span class="muted">{{.StartsAt}} – {{.EndsAt}}</span>
   </div>
   {{end}}

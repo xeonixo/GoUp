@@ -1,28 +1,8 @@
-.service-summary {
-  display: grid;
-  gap: 0.45rem;
-}
-
-.service-summary-top {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.service-summary-right {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
 .service-summary-trend {
   border: 0;
   background: transparent;
   padding: 0;
-  width: 100%;
   min-width: 0;
-  flex-shrink: 0;
 }
 
 .service-summary-trend .trend-bars {
@@ -30,28 +10,23 @@
   height: 0.7rem;
   opacity: 0.9;
   padding: 0.1rem;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
 }
 
 .service-summary-trend .trend-bar {
   height: 100%;
 }
 
-.service-cluster-title {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
+.service-title {
   min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.service-status-info {
   flex: 1;
-}
-
-.service-title-copy {
-  display: grid;
-  gap: 0.12rem;
   min-width: 0;
-}
-
-.service-title-copy span {
   color: var(--text-muted);
   font-size: 0.83rem;
   white-space: nowrap;
@@ -62,25 +37,19 @@
 .group-icon {
   width: 1.9rem;
   height: 1.9rem;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   object-fit: contain;
   background: rgba(var(--rgb-hi), 0.06);
   padding: 0.18rem;
-  border: 1px solid rgba(var(--rgb-accent), 0.22);
-  box-shadow: none;
+  border: 1px solid rgba(var(--rgb-line), 0.28);
 }
 
 .service-cluster-header::-webkit-details-marker {
   display: none;
 }
 
-.service-cluster-header h4,
-.monitor-card-header h5 {
-  margin: 0;
-}
-
 .service-cluster .monitor-grid {
-  margin-top: 1rem;
+  margin-top: 0.35rem;
 }
 
 .service-cluster.is-dragging,
@@ -95,21 +64,21 @@
 }
 
 .service-count {
+  flex-shrink: 0;
+  margin-left: auto;
   min-width: 1.5rem;
   height: 1.5rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
-  border: 1px solid rgba(var(--rgb-accent), 0.22);
-  background: rgba(var(--rgb-accent), 0.08);
-  color: var(--primary);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--rgb-muted), 0.14);
+  color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 700;
 }
 
 .dashboard-activity-panel {
-  border-radius: 8px;
   margin-top: 0.85rem;
 }
 
@@ -136,7 +105,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid rgba(var(--rgb-line), 0.45);
   color: var(--text-muted);
   transition: transform 0.2s ease;
@@ -159,8 +128,7 @@
   gap: 0.8rem;
   min-height: 100%;
   padding: 0.95rem;
-  border-radius: 8px;
-  background: linear-gradient(180deg, rgba(var(--rgb-grad-a), 0.9), rgba(var(--rgb-grad-d), 0.86));
+  border-radius: var(--radius-control);
 }
 
 .monitor-card:hover {
@@ -275,8 +243,7 @@ button.monitor-cycle-indicator:disabled {
   height: 100%;
 }
 
-.monitor-card-header h4,
-.monitor-card-header h5 {
+.monitor-card-header h3 {
   margin: 0 0 0.25rem;
   font-size: 1rem;
 }
@@ -287,9 +254,9 @@ button.monitor-cycle-indicator:disabled {
 }
 
 .monitor-card-body {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.7rem;
-  align-content: start;
 }
 
 .info-row {
@@ -302,34 +269,17 @@ button.monitor-cycle-indicator:disabled {
   gap: 0.65rem;
 }
 
-.monitor-target-row {
-  padding-bottom: 0.65rem;
-  border-bottom: 1px solid rgba(var(--rgb-line-soft), 0.58);
-}
-
 .monitor-diagnostics {
   display: grid;
-  gap: 0.2rem;
-  min-height: 4.1rem;
-  padding: 0.72rem 0.78rem;
-  border-radius: 8px;
-  border: 1px solid rgba(var(--rgb-line), 0.36);
-  background: rgba(var(--rgb-bg-deep-2), 0.38);
+  gap: 0.25rem;
 }
 
-.monitor-diagnostics.status-UP {
-  border-color: rgba(var(--rgb-ok-2), 0.2);
-  background: rgba(var(--rgb-ok-strong), 0.08);
+.monitor-diagnostics.status-DOWN strong {
+  color: var(--danger);
 }
 
-.monitor-diagnostics.status-DOWN {
-  border-color: rgba(var(--rgb-bad), 0.3);
-  background: rgba(var(--rgb-bad-bg), 0.16);
-}
-
-.monitor-diagnostics.status-DEGRADED {
-  border-color: rgba(var(--rgb-warn), 0.26);
-  background: rgba(var(--rgb-warn-bg), 0.14);
+.monitor-diagnostics.status-DEGRADED strong {
+  color: var(--warning);
 }
 
 .monitor-diagnostics strong {
@@ -341,20 +291,14 @@ button.monitor-cycle-indicator:disabled {
   -webkit-box-orient: vertical;
 }
 
+/* Flat figures under one rule; the bottom edge lines up across a row of cards. */
 .monitor-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: minmax(4.35rem, auto);
-  gap: 0.55rem;
-  min-height: calc(4.35rem * 2 + 0.55rem);
-}
-
-.monitor-metric {
-  padding: 0.62rem 0.72rem;
-  border-radius: 8px;
-  background: rgba(var(--rgb-hi), 0.04);
-  border: 1px solid rgba(var(--rgb-line-soft), 0.5);
-  min-height: 4.35rem;
+  gap: 0.7rem 1rem;
+  margin-top: auto;
+  padding-top: 0.8rem;
+  border-top: 1px solid rgba(var(--rgb-line-soft), 0.58);
 }
 
 .monitor-metric strong {

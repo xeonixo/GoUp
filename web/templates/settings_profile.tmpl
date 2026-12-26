@@ -1,23 +1,7 @@
 {{define "content"}}
 {{$hasMatrix := or .ProfileNotify.MatrixEnabled .ProfileNotify.MatrixHomeserver .ProfileNotify.MatrixRoomID}}
 <div class="admin-section settings-section">
-  <nav class="admin-nav settings-nav" aria-label="{{index $.Translations "layout.settings_title"}}">
-    <a href="{{$.AppBase}}" class="admin-nav-link">{{index $.Translations "settings.nav.dashboard"}}</a>
-    <a href="{{$.AppBase}}settings/profile" class="admin-nav-link is-active">{{index $.Translations "settings.nav.profile"}}</a>
-    {{if or .IsAdmin .CanWrite}}
-    {{if .IsAdmin}}
-    <a href="{{$.AppBase}}settings/users" class="admin-nav-link">{{index $.Translations "settings.nav.users"}}</a>
-    <a href="{{$.AppBase}}settings/webhooks" class="admin-nav-link">{{index $.Translations "settings.nav.webhooks"}}</a>
-    <a href="{{$.AppBase}}settings/providers" class="admin-nav-link">{{index $.Translations "settings.nav.oidc_providers"}}</a>
-    <a href="{{$.AppBase}}settings/remote-nodes" class="admin-nav-link">{{index $.Translations "settings.nav.remote_nodes"}}</a>
-    <a href="{{$.AppBase}}settings/status-page" class="admin-nav-link">{{index $.Translations "settings.nav.status_page"}}</a>
-    {{end}}
-    {{if .CanWrite}}
-    <a href="{{$.AppBase}}settings/maintenance" class="admin-nav-link">{{index $.Translations "settings.nav.maintenance"}}</a>
-    <a href="{{$.AppBase}}settings/reports" class="admin-nav-link">{{index $.Translations "settings.nav.reports"}}</a>
-    {{end}}
-    {{end}}
-  </nav>
+  {{template "settings_nav" .}}
 
   {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
   {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
@@ -105,7 +89,7 @@
               <span class="status-badge {{if .ProfileNotify.MatrixEnabled}}status-badge-success{{else}}status-badge-muted{{end}}">{{if .ProfileNotify.MatrixEnabled}}{{index $.Translations "settings.notifications.status.active"}}{{else}}{{index $.Translations "settings.notifications.status.draft"}}{{end}}</span>
               <form method="POST" action="{{$.AppBase}}settings/profile/notifiers/delete" class="inline-form" data-confirm="{{index $.Translations "settings.notifications.matrix.remove_confirm"}}">
                 <input type="hidden" name="kind" value="matrix">
-                <button type="submit" class="button button-secondary button-small">{{index $.Translations "settings.notifications.matrix.remove"}}</button>
+                <button type="submit" class="button button-danger button-small">{{index $.Translations "settings.notifications.matrix.remove"}}</button>
               </form>
             </div>
           </div>
@@ -190,7 +174,7 @@
         <div class="push-device-head">
           <strong>{{if .Label}}{{.Label}}{{else}}?{{end}}</strong>
           <span class="status-badge status-badge-success push-this-device" data-push-this-device hidden>{{index $.Translations "settings.push.this_device"}}</span>
-          <button type="button" class="button button-secondary button-small" data-push-remove>{{index $.Translations "settings.push.button.remove"}}</button>
+          <button type="button" class="button button-danger button-small" data-push-remove>{{index $.Translations "settings.push.button.remove"}}</button>
         </div>
         <p class="muted compact">
           {{index $.Translations "settings.push.registered"}}: {{.Created}} ·

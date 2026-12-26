@@ -1,8 +1,20 @@
 /* Theme tokens. Naming: --bg, --surface-*, --text-*, --primary, --border, --success, --warning, --danger are
    semantic colors; --rgb-<name> hold "r, g, b" channels for use as rgba(var(--rgb-<name>), alpha).
+   --radius-*, --control-h, --topbar-h, --form-width and --shadow-pop are theme independent.
+   Color rule: saturated color is reserved for status and for things that can be clicked.
    Default = dark. Light via prefers-color-scheme or [data-theme="light"]; [data-theme="dark"] forces dark. */
 :root {
   color-scheme: light dark;
+  /* Shape: panels hold content, controls are operated, chips annotate text. */
+  --radius-panel: 12px;
+  --radius-control: 8px;
+  --radius-chip: 5px;
+  --radius-pill: 999px;
+  --control-h: 2.4rem;
+  --control-h-small: 2rem;
+  --topbar-h: 3.4rem;
+  --form-width: 60rem;
+  --shadow-pop: 0 12px 28px rgba(var(--rgb-shadow), 0.32);
   --bg: #0b1020;
   --surface: #11172a;
   --surface-elevated: #18233d;
@@ -22,6 +34,11 @@
   --warn-text: #f5e7b4;
   --bad-text: #f7c8cf;
   --star: #facc15;
+  --on-danger: #3b0711;
+  --field-bg: #090e1c;
+  --segment-on: #2a3a63;
+  --field-border: #5a6a94;
+  --logo-filter: none;
   --rgb-accent: 125, 211, 252;
   --rgb-accent-raised: 20, 41, 66;
   --rgb-bad: 253, 164, 175;
@@ -74,9 +91,9 @@
     --text-muted: #475569;
     --primary: #0369a1;
     --border: #cbd5e1;
-    --success: #15803d;
+    --success: #166534;
     --danger: #be123c;
-    --warning: #a16207;
+    --warning: #854d0e;
     --primary-solid: #0369a1;
     --on-primary: #ffffff;
     --text-soft: #1e293b;
@@ -85,6 +102,11 @@
     --warn-text: #713f12;
     --bad-text: #881337;
     --star: #b45309;
+    --on-danger: #ffffff;
+    --field-bg: #ffffff;
+    --segment-on: #ffffff;
+    --field-border: #7c8ba1;
+    --logo-filter: brightness(0.62) saturate(1.5);
     --rgb-accent: 3, 105, 161;
     --rgb-accent-raised: 224, 238, 250;
     --rgb-bad: 190, 18, 60;
@@ -137,9 +159,9 @@
   --text-muted: #475569;
   --primary: #0369a1;
   --border: #cbd5e1;
-  --success: #15803d;
+  --success: #166534;
   --danger: #be123c;
-  --warning: #a16207;
+  --warning: #854d0e;
   --primary-solid: #0369a1;
   --on-primary: #ffffff;
   --text-soft: #1e293b;
@@ -148,6 +170,11 @@
   --warn-text: #713f12;
   --bad-text: #881337;
   --star: #b45309;
+  --on-danger: #ffffff;
+  --field-bg: #ffffff;
+  --segment-on: #ffffff;
+  --field-border: #7c8ba1;
+  --logo-filter: brightness(0.62) saturate(1.5);
   --rgb-accent: 3, 105, 161;
   --rgb-accent-raised: 224, 238, 250;
   --rgb-bad: 190, 18, 60;
@@ -210,7 +237,6 @@ body {
   line-height: 1.45;
   min-height: 100vh;
   background: var(--bg);
-  background-attachment: fixed;
   color: var(--text);
 }
 
@@ -221,7 +247,7 @@ a,
 .monitor-card,
 .trend-bar,
 .group-icon {
-  transition: all 0.2s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 :focus-visible {
@@ -252,10 +278,10 @@ h3 {
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
+  min-height: calc(var(--topbar-h) + env(safe-area-inset-top));
   padding: 0.45rem 0.9rem;
   border-bottom: 1px solid var(--border);
-  background: rgba(var(--rgb-bg), 0.98);
-  backdrop-filter: none;
+  background: var(--bg);
   position: sticky;
   top: 0;
   z-index: 30;
@@ -265,6 +291,7 @@ h3 {
   display: flex;
   align-items: center;
   gap: 0.2rem;
+  min-width: 0;
   margin-right: auto;
 }
 
@@ -284,17 +311,17 @@ h3 {
   align-items: center;
   gap: 0.45rem;
   padding: 0.36rem 0.62rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid rgba(var(--rgb-muted), 0.28);
   background: rgba(var(--rgb-surface-elev), 0.82);
   color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
 .live-connection-dot {
+  flex-shrink: 0;
   width: 0.52rem;
   height: 0.52rem;
   border-radius: 50%;
@@ -304,9 +331,8 @@ h3 {
 }
 
 .live-connection-indicator.is-connected {
-  color: var(--ok-text);
-  border-color: rgba(var(--rgb-ok), 0.45);
-  background: rgba(var(--rgb-ok-bg), 0.65);
+  border-color: transparent;
+  background: transparent;
 }
 
 .live-connection-indicator.is-connected .live-connection-dot {
@@ -350,6 +376,23 @@ h3 {
   align-items: center;
   justify-content: center;
   line-height: 1;
+}
+
+.topbar-icon-link:not(:hover) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex-shrink: 0;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .sr-only {

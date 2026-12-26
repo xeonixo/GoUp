@@ -105,6 +105,7 @@ type pageData struct {
 	SystemView                        *systemPageView
 	AdminNavActive                    string
 	AdminNavScoped                    bool
+	SettingsNavActive                 string
 	MaintenanceAdm                    *maintenanceAdminView
 	SLAReport                         *slaReportView
 }
@@ -138,6 +139,7 @@ func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
 	data.Notice = localizeFlashMessage(data.Translations, data.Notice)
 	data.Version = version.Version
 	applyAdminNav(&data, name)
+	applySettingsNav(&data, name)
 	data.AssetVersion = assetVersion()
 	s.applyPWAPageData(&data, name)
 	s.applyNavBack(&data, name)

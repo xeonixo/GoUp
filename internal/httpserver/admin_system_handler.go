@@ -35,6 +35,32 @@ func applyAdminNav(data *pageData, name string) {
 	}
 }
 
+// settingsNavPages maps tenant settings templates to their highlighted navigation entry.
+var settingsNavPages = map[string]string{
+	"settings_profile":       "profile",
+	"settings_users":         "users",
+	"admin_local_user_form":  "users",
+	"settings_webhooks":      "webhooks",
+	"settings_providers":     "providers",
+	"settings_provider_form": "providers",
+	"settings_remote_nodes":  "remote_nodes",
+	"settings_status_page":   "status_page",
+	"settings_maintenance":   "maintenance",
+	"settings_reports":       "reports",
+}
+
+// applySettingsNav selects the active entry and role-dependent link set of the settings navigation
+// partial, so handlers cannot forget to pass the roles.
+func applySettingsNav(data *pageData, name string) {
+	active, ok := settingsNavPages[name]
+	if !ok {
+		return
+	}
+	data.SettingsNavActive = active
+	data.IsAdmin = sessionIsAdmin(data.User)
+	data.CanWrite = sessionCanWrite(data.User)
+}
+
 func (s *Server) handleAdminSystem(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

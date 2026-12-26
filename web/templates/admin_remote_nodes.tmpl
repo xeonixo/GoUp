@@ -91,13 +91,24 @@
             {{end}}
           </div>
         </section>
-        <div class="admin-actions-inline remote-node-actions">
+        <div class="admin-actions-inline remote-node-actions admin-desktop-only">
           <form method="post" action="/admin/tenants/{{$.AdminTenant.ID}}/remote-nodes/{{.NodeID}}/rotate-bootstrap" class="inline-form" data-confirm="{{index $.Translations "admin.remote_nodes.rotate_bootstrap_confirm"}}">
             <button class="button button-secondary button-small" type="submit">{{index $.Translations "admin.remote_nodes.rotate_bootstrap_button"}}</button>
           </form>
           <form method="post" action="/admin/tenants/{{$.AdminTenant.ID}}/remote-nodes/{{.NodeID}}/delete" class="inline-form" data-confirm="{{index $.Translations "admin.remote_nodes.delete_with_reassign_confirm"}}">
             <button class="button button-danger button-small" type="submit">{{index $.Translations "admin.remote_nodes.delete_button"}}</button>
           </form>
+        </div>
+        <div class="admin-actions-inline remote-node-actions admin-mobile-only">
+          <button type="button" class="action-menu-trigger" popovertarget="admin-remote-node-menu-{{.NodeID}}" aria-label="{{index $.Translations "common.actions"}}: {{.NodeID}}">⋯</button>
+          <div class="action-menu-list admin-mobile-only" id="admin-remote-node-menu-{{.NodeID}}" popover>
+            <form method="post" action="/admin/tenants/{{$.AdminTenant.ID}}/remote-nodes/{{.NodeID}}/rotate-bootstrap" class="action-menu-form" data-confirm="{{index $.Translations "admin.remote_nodes.rotate_bootstrap_confirm"}}">
+              <button class="action-menu-item" type="submit">{{index $.Translations "admin.remote_nodes.rotate_bootstrap_button"}}</button>
+            </form>
+            <form method="post" action="/admin/tenants/{{$.AdminTenant.ID}}/remote-nodes/{{.NodeID}}/delete" class="action-menu-form" data-confirm="{{index $.Translations "admin.remote_nodes.delete_with_reassign_confirm"}}">
+              <button class="action-menu-item action-menu-item-danger" type="submit">{{index $.Translations "admin.remote_nodes.delete_button"}}</button>
+            </form>
+          </div>
         </div>
       </div>
     </article>

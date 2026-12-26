@@ -48,7 +48,7 @@
   z-index: 4;
   max-width: 220px;
   padding: 0.25rem 0.4rem;
-  border-radius: 0.45rem;
+  border-radius: var(--radius-control);
   border: 1px solid rgba(var(--rgb-line-soft), 0.95);
   background: rgba(var(--rgb-surface), 0.95);
   color: var(--text);
@@ -96,7 +96,7 @@
   right: 0.35rem;
   z-index: 3;
   padding: 0.08rem 0.28rem;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-chip);
   border: 1px solid rgba(var(--rgb-warn), 0.8);
   background: rgba(var(--rgb-bg), 0.8);
   color: rgba(var(--rgb-warn), 0.98);
@@ -117,7 +117,7 @@ table {
 th,
 td {
   text-align: left;
-  padding: 0.9rem 0.75rem;
+  padding: 0.7rem 0.75rem;
   border-top: 1px solid rgba(var(--rgb-line-soft), 0.75);
   vertical-align: top;
 }
@@ -133,15 +133,13 @@ th {
   align-items: center;
   justify-content: center;
   padding: 0.28rem 0.75rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 0.78rem;
   font-weight: 700;
-  letter-spacing: 0.05em;
   min-width: 7.2rem;
   text-align: center;
   flex-shrink: 0;
   border: 1px solid rgba(var(--rgb-muted), 0.25);
-  text-transform: uppercase;
 }
 
 .action-menu {
@@ -149,7 +147,6 @@ th {
   margin-left: auto;
 }
 
-.service-summary-top .action-menu,
 .monitor-header-right .action-menu {
   margin-left: 0;
 }
@@ -161,15 +158,16 @@ th {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: rgba(var(--rgb-bg-deep), 0.78);
-  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
   user-select: none;
 }
 
 .action-menu-trigger:hover {
+  color: var(--text);
   border-color: rgba(var(--rgb-accent), 0.48);
   background: rgba(var(--rgb-raised), 0.86);
 }
@@ -193,9 +191,35 @@ th {
   display: grid;
   gap: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: rgba(var(--rgb-bg), 0.98);
-  box-shadow: 0 8px 18px rgba(var(--rgb-shadow), 0.25);
+  border-radius: var(--radius-panel);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-pop);
+}
+
+/* The same menu as a native popover: it lives in the top layer, so scrolling tables cannot clip it.
+   Browsers without anchor positioning show it centered. */
+.action-menu-list[popover]:not(:popover-open) {
+  display: none;
+}
+
+.action-menu-list[popover] {
+  color: var(--text);
+}
+
+@supports (position-area: bottom) {
+  .action-menu-list[popover] {
+    inset: auto;
+    margin: 0.4rem 0;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-block;
+  }
+}
+
+.action-menu-separator {
+  width: 100%;
+  margin: 0.25rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 
 .notification-events-card {
@@ -267,7 +291,7 @@ th {
   color: var(--text);
   text-align: left;
   text-decoration: none;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 0.5rem 0.6rem;
   font: inherit;
   cursor: pointer;
@@ -291,15 +315,30 @@ th {
 }
 
 .status-pill.status-UP {
-  background: rgba(var(--rgb-ok), 0.16);
+  /* Healthy is quiet, broken is loud: UP is text only, DOWN is the one solid pill. */
+  background: transparent;
   color: var(--success);
-  border-color: rgba(var(--rgb-ok), 0.34);
+  border-color: transparent;
 }
 
 .status-pill.status-DOWN {
-  background: rgba(var(--rgb-bad), 0.15);
+  background: var(--danger);
+  color: var(--on-danger);
+  border-color: transparent;
+}
+
+/* Tables list the past: plain colored text, the solid pill means down right now. */
+td .status-pill[class*="status-"],
+td .history-status-badge[class*="status-"] {
+  min-width: 0;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+td .status-pill.status-DOWN,
+td .history-status-badge.status-DOWN {
   color: var(--danger);
-  border-color: rgba(var(--rgb-bad), 0.34);
 }
 
 .status-pill.status-DEGRADED {

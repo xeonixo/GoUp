@@ -7,7 +7,8 @@ import { reformatLiveContent } from './formatting.js';
 import { applyKindRules } from './monitor-kind-rules.js';
 import { S } from './state.js';
 import {
-  currentOpenActionMenus, currentOpenGroups, restoreOpenActionMenus, restoreOpenGroups
+  currentOpenActionMenus, currentOpenGroups, currentOpenMonitorDetails,
+  restoreOpenActionMenus, restoreOpenGroups, restoreOpenMonitorDetails
 } from './ui-state.js';
 
 const liveSnapshotHashes = {
@@ -46,6 +47,7 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
 
   const openGroupsBeforeUpdate = currentOpenGroups();
   const openActionMenusBeforeUpdate = currentOpenActionMenus();
+  const openMonitorDetailsBeforeUpdate = currentOpenMonitorDetails();
 
   const parts = Array.isArray(requestedParts)
     ? requestedParts
@@ -126,6 +128,7 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
   if (boardReplaced) {
     restoreOpenGroups(openGroupsBeforeUpdate);
     restoreOpenActionMenus(openActionMenusBeforeUpdate);
+    restoreOpenMonitorDetails(openMonitorDetailsBeforeUpdate);
   }
 
   applyKindRules();
