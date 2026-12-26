@@ -153,13 +153,74 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
-  margin: 1rem 0 0.75rem;
+  gap: 8px;
+  margin: 16px 0 12px;
+}
+
+.board-search-field {
+  position: relative;
+  display: flex;
+  flex: 0 1 360px;
+  min-width: 200px;
+}
+
+.board-search-field .icon {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
 }
 
 .board-search {
-  flex: 1 1 260px;
+  width: 100%;
   min-width: 0;
+  padding-left: 36px;
+}
+
+/* "/" focuses the search; only worth hinting where there is a keyboard. */
+.board-search-field kbd {
+  display: none;
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  min-width: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font: 0.75rem/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-align: center;
+  pointer-events: none;
+}
+
+@media (pointer: fine) and (width >= 769px) {
+  .board-search-field kbd {
+    display: block;
+  }
+
+  .board-search {
+    padding-right: 36px;
+  }
+
+  .board-search:focus ~ kbd,
+  .board-search:not(:placeholder-shown) ~ kbd {
+    display: none;
+  }
+
+  /* 30px segments + 2px padding + border = the 36px of every other control. */
+  .board-toolbar .trend-range-toggle .button,
+  .board-toolbar .board-status-filter .button {
+    min-height: calc(var(--control-h) - 6px);
+  }
+}
+
+.board-trend-range {
+  margin-left: auto;
 }
 
 .board-status-filter {
@@ -198,10 +259,6 @@
 }
 
 /* Cards and groups set their own display, which would otherwise override [hidden]. */
-.monitor-card[hidden],
-.service-cluster[hidden] {
-  display: none !important;
-}
 
 .board-toast {
   position: fixed;
@@ -246,16 +303,7 @@
     height: 2.75rem;
   }
 
-  button.monitor-cycle-indicator {
-    position: relative;
-  }
-
   /* Invisible hit area around the small check-now ring. */
-  button.monitor-cycle-indicator::after {
-    content: '';
-    position: absolute;
-    inset: -0.85rem;
-  }
 
   .action-menu-item {
     min-height: 2.75rem;
@@ -390,9 +438,9 @@
 }
 
 @media (width <= 768px) {
+  /* One wrapping bar: the form's buttons flow with the count and "select visible". */
   .bulk-actions {
-    margin-left: 0;
-    width: 100%;
+    display: contents;
   }
 }
 

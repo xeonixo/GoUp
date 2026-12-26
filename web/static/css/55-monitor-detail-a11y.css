@@ -1,133 +1,262 @@
-.monitor-detail-header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.75rem;
+.monitor-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
 }
 
-.monitor-detail-status {
+.monitor-detail h2 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.monitor-detail p {
+  margin: 0;
+}
+
+.monitor-detail-header {
+  display: grid;
+  gap: 4px;
+}
+
+.monitor-detail-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
+  gap: 8px 16px;
 }
 
-.monitor-detail-status .status-pill {
-  min-width: 0;
+.monitor-detail-title h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
-.monitor-detail-status .status-UP {
-  padding-inline: 0;
-}
-
-.monitor-detail-status .muted-badge {
+.monitor-detail-title .muted-badge {
   white-space: normal;
 }
 
+.monitor-detail-title .muted-badge .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.monitor-detail-since {
+  color: var(--danger);
+}
+
 .monitor-detail-uptime {
-  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--border);
 }
 
-.monitor-detail {
-  grid-template-columns: minmax(0, 1fr);
+/* No boxes: the tiles keep the card classes, the hairlines separate them. */
+.monitor-detail-uptime .uptime-tile {
+  min-width: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
-.uptime-good .metric {
-  color: var(--success);
+.monitor-detail-uptime .uptime-tile:first-child {
+  padding-left: 0;
+}
+
+.monitor-detail-uptime .uptime-tile + .uptime-tile {
+  border-left: 1px solid var(--border);
+}
+
+.uptime-tile p {
+  font-size: 12px;
+}
+
+.uptime-tile .stat-label {
+  color: var(--text-muted);
+}
+
+.uptime-tile .metric {
+  margin: 4px 0;
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .uptime-warn .metric {
-  color: var(--star);
+  color: var(--warning);
 }
 
 .uptime-bad .metric {
   color: var(--danger);
 }
 
-.monitor-card-header .muted-badge {
-  margin-top: 0.35rem;
+.detail-days {
+  position: relative;
+}
+
+.detail-days .lc-tooltip {
+  top: auto;
+  bottom: calc(100% + 6px);
+  min-width: 0;
+}
+
+.detail-days .lc-tooltip[hidden] {
+  display: none;
 }
 
 .detail-day-bars {
   display: grid;
-  height: auto;
+  height: 32px;
   grid-template-columns: repeat(90, minmax(0, 1fr));
   gap: 2px;
   min-width: 0;
-}
-
-@media (width <= 768px) {
-  .detail-day-bars {
-    gap: 1px;
-  }
+  touch-action: pan-y;
 }
 
 .detail-day-bars .trend-bar {
-  height: 2rem;
   min-width: 0;
 }
 
+.detail-latency .latency-plot {
+  height: 300px;
+}
+
 .detail-latency-chart {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.5rem;
+  width: 100%;
   height: 180px;
 }
 
-.detail-latency-chart svg {
-  width: 100%;
-  height: 100%;
-  border-left: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+.detail-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 40px;
 }
 
-.detail-latency-line {
-  stroke: var(--primary-solid);
-  stroke-width: 2;
+.detail-incidents table {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
-.detail-latency-axis-y {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  text-align: right;
+.detail-incidents th,
+.detail-incidents td {
+  padding: 10px 0 10px 16px;
 }
 
-.detail-latency-axis-x {
-  display: flex;
-  justify-content: space-between;
-  padding-left: 3.5rem;
+.detail-incidents th:first-child,
+.detail-incidents td:first-child {
+  padding-left: 0;
+}
+
+.detail-incidents th {
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.incident-cause {
+  overflow-wrap: anywhere;
 }
 
 .detail-facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.4rem 1rem;
+  grid-template-columns: max-content minmax(0, 1fr);
   margin: 0;
+  font-size: 13px;
+}
+
+.detail-facts dt,
+.detail-facts dd {
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
 }
 
 .detail-facts dt {
+  padding-right: 16px;
   color: var(--text-muted);
 }
 
-.detail-facts dd {
+.heartbeat-info {
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+}
+
+.heartbeat-info h2 {
   margin: 0;
 }
 
-@media (width <= 768px) {
-  .detail-facts {
-    grid-template-columns: 1fr;
+.heartbeat-copy-field {
+  width: 100%;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+@media (width <= 900px) {
+  .detail-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
   }
 
-  .detail-facts dd {
-    margin-bottom: 0.4rem;
+  .monitor-detail-uptime {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .detail-latency-axis-x {
-    padding-left: 0;
+  .monitor-detail-uptime .uptime-tile {
+    padding: 12px 0;
+  }
+
+  .monitor-detail-uptime .uptime-tile:nth-child(even) {
+    padding-left: 16px;
+  }
+
+  .monitor-detail-uptime .uptime-tile:nth-child(odd) {
+    border-left: 0;
+  }
+
+  .monitor-detail-uptime .uptime-tile:nth-child(n+3) {
+    border-top: 1px solid var(--border);
+  }
+}
+
+@media (width <= 600px) {
+  .detail-day-bars {
+    gap: 1px;
+  }
+
+  .detail-latency .latency-plot {
+    height: 220px;
+  }
+
+  /* Incidents stack: cause on its own line, figures below it. */
+  .detail-incidents thead {
+    display: none;
+  }
+
+  .detail-incidents tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .detail-incidents td {
+    padding: 0;
+    border: 0;
+    color: var(--text-muted);
+  }
+
+  .detail-incidents .incident-cause {
+    flex-basis: 100%;
+    color: var(--text);
   }
 }
 
@@ -171,69 +300,84 @@ main:focus {
   outline: none;
 }
 
-/* Status glyphs: shape in addition to color (colorblind friendly). */
-.status-pill::before,
-.history-status-badge::before {
-  margin-right: 0.38em;
-  font-weight: 900;
-  line-height: 1;
+/* Status: an 8px shape plus a sentence-case word; only degraded and down tint the text.
+   The server keeps sending uppercase labels. inline-block, so ::first-letter applies. */
+.status-pill,
+.history-status-badge {
+  --dot: var(--text-muted);
+  display: inline-block;
+  position: relative;
+  padding-left: 16px;
+  text-transform: lowercase;
+  white-space: nowrap;
 }
 
-.status-pill.status-UP::before,
-.history-status-badge.status-UP::before {
-  content: "\2713";
+.status-pill::first-letter,
+.history-status-badge::first-letter {
+  text-transform: uppercase;
+}
+
+.status-pill::before,
+.history-status-badge::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dot);
+}
+
+.status-pill.status-UP,
+.history-status-badge.status-UP {
+  --dot: var(--success);
+}
+
+.status-pill.status-DEGRADED,
+.history-status-badge.status-DEGRADED {
+  --dot: var(--warning);
 }
 
 .status-pill.status-DEGRADED::before,
 .history-status-badge.status-DEGRADED::before {
-  content: "\25B2";
-  font-size: 0.85em;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.status-pill.status-DOWN,
+.history-status-badge.status-DOWN {
+  --dot: var(--danger);
 }
 
 .status-pill.status-DOWN::before,
 .history-status-badge.status-DOWN::before {
-  content: "\2715";
+  border-radius: 1px;
 }
 
 .status-pill.status-UNKNOWN::before,
 .history-status-badge.status-UNKNOWN::before {
-  content: "?";
+  border: 2px solid var(--dot);
+  background: transparent;
 }
 
 .status-pill.status-PAUSED::before,
 .history-status-badge.status-PAUSED::before {
-  content: "\23F8\FE0E";
+  box-sizing: border-box;
+  border: solid var(--dot);
+  border-width: 0 3px;
+  border-radius: 0;
+  background: transparent;
+}
+
+.status-pill.status-MAINTENANCE,
+.history-status-badge.status-MAINTENANCE {
+  --dot: var(--primary);
 }
 
 .attention-item.status-DOWN .attention-status-dot {
   border-radius: 2px;
   transform: rotate(45deg);
-}
-
-.live-connection-text::before {
-  margin-right: 0.35em;
-  font-weight: 900;
-}
-
-.live-connection-indicator.is-connected .live-connection-text::before {
-  content: "\2713";
-}
-
-.live-connection-indicator.is-connecting .live-connection-text::before {
-  content: "\2026";
-}
-
-.live-connection-indicator.is-disconnected .live-connection-text::before {
-  content: "\2715";
-}
-
-/* Non-color cue for day/trend bars. */
-.trend-degraded {
-  background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgba(var(--rgb-shadow), 0.28) 3px 5px);
-}
-
-.trend-down {
-  background-image: repeating-linear-gradient(90deg, transparent 0 2px, rgba(var(--rgb-shadow), 0.4) 2px 4px);
 }
 
 /* Loading skeleton */
@@ -242,8 +386,7 @@ main:focus {
   to { background-position: -200% 0; }
 }
 
-.skeleton,
-.trend-detail-latency-chart.is-loading .trend-detail-latency-plot {
+.skeleton {
   background-color: rgba(var(--rgb-muted), 0.14);
   background-image: linear-gradient(90deg, transparent 0%, rgba(var(--rgb-muted), 0.22) 50%, transparent 100%);
   background-size: 200% 100%;
@@ -254,10 +397,6 @@ main:focus {
   display: block;
   border-radius: var(--radius-control);
   min-height: 1rem;
-}
-
-.trend-detail-latency-chart.is-loading .trend-detail-latency-plot > * {
-  visibility: hidden;
 }
 
 /* Tables on narrow screens */
@@ -384,16 +523,4 @@ main:focus {
 .board-toast {
   bottom: calc(1.2rem + env(safe-area-inset-bottom));
   max-width: calc(100vw - 2rem - env(safe-area-inset-left) - env(safe-area-inset-right));
-}
-
-/* Heartbeat (push) monitors: read-only URL and curl snippets with copy buttons. */
-.heartbeat-info {
-  gap: 0.5rem;
-}
-
-.heartbeat-copy-field {
-  width: 100%;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.82rem;
-  text-overflow: ellipsis;
 }

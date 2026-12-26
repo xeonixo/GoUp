@@ -4,7 +4,7 @@ import { manualCheckInFlight } from './state.js';
 export const formatters = {
   datetime: new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' }),
   minute: new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }),
-  hour: new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' }),
+  hour: new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
   date: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }),
   month: new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' })
 };
@@ -123,6 +123,22 @@ export const updateMonitorCycleIndicators = (root = document) => {
   });
 };
 
+const uiLang = document.documentElement.lang || undefined;
+
+// "since 21:34 · 3 h 12 m"; the date is added once the incident is older than today.
+const formatSince = (date, template = '{time}') => {
+  const options = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  if (date.toDateString() !== new Date().toDateString()) {
+    Object.assign(options, { day: 'numeric', month: 'short' });
+  }
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+  const [day, hour, minute] = uiLang === 'de' ? ['T', 'Std.', 'Min.'] : ['d', 'h', 'm'];
+  const parts = minutes >= 1440
+    ? [`${Math.floor(minutes / 1440)} ${day}`, `${Math.floor((minutes % 1440) / 60)} ${hour}`]
+    : [minutes >= 60 ? `${Math.floor(minutes / 60)} ${hour}` : '', `${minutes % 60} ${minute}`];
+  return `${template.replace('{time}', date.toLocaleString(uiLang, options))} · ${parts.filter(Boolean).join(' ')}`;
+};
+
 export const formatClientTimes = (root = document) => {
   root.querySelectorAll('.client-time').forEach((element) => {
     const value = element.getAttribute('datetime');
@@ -134,6 +150,16 @@ export const formatClientTimes = (root = document) => {
       return;
     }
     const format = element.dataset.format || 'datetime';
+    if (format === 'clock') {
+      element.textContent = date.toLocaleTimeString(uiLang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      element.title = date.toLocaleString(uiLang);
+      return;
+    }
+    if (format === 'since') {
+      element.textContent = formatSince(date, element.dataset.since);
+      element.title = date.toLocaleString(uiLang);
+      return;
+    }
     if (format === 'relative-age') {
       element.textContent = formatElapsedCompact(date);
       element.title = formatters.datetime.format(date);
@@ -150,7 +176,8 @@ const formatTrendBars = (root = document) => {
     const bucket = element.dataset.bucket;
     const label = element.dataset.label || '';
     const format = element.dataset.format || 'hour';
-    if (!bucket) {
+    // The board has its own tooltip; a native title would cover it.
+    if (!bucket || element.closest('.dashboard-board')) {
       return;
     }
     const date = new Date(bucket);

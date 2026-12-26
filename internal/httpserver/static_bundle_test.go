@@ -16,7 +16,7 @@ func TestStylesheetBundle(t *testing.T) {
 	if css == "" {
 		t.Fatal("stylesheet bundle is empty")
 	}
-	first, middle, last := "--bg: #0b1020;", ".table-actions {", ".admin-mobile-only {"
+	first, middle, last := "--bg: #141415;", ".table-actions {", ".admin-mobile-only {"
 	for _, want := range []string{first, middle, last} {
 		if !strings.Contains(css, want) {
 			t.Errorf("bundle lacks marker %q", want)

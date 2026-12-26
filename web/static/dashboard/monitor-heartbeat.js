@@ -14,7 +14,6 @@ const curlFailField = byId('monitor-heartbeat-curl-fail');
 const regenerateButton = byId('monitor-heartbeat-regenerate');
 const hintField = byId('monitor-heartbeat-hint');
 const timeoutRow = byId('monitor-timeout')?.closest('label');
-const certWarningRow = byId('monitor-cert-warning-days')?.closest('label');
 const executorRow = byId('monitor-executor-row');
 const executorField = byId('monitor-executor');
 const executorOfflineHint = byId('monitor-executor-offline-hint');
@@ -42,7 +41,6 @@ export const syncHeartbeatRows = (isHeartbeat) => {
   if (graceField) graceField.required = isHeartbeat;
   if (hintField) hintField.hidden = !isHeartbeat;
   if (timeoutRow) timeoutRow.hidden = isHeartbeat;
-  if (certWarningRow) certWarningRow.hidden = isHeartbeat;
   if (executorRow) executorRow.hidden = isHeartbeat;
   if (isHeartbeat && executorField) executorField.value = 'local';
   if (intervalLabel) {

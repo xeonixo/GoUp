@@ -50,19 +50,6 @@
   align-self: flex-start;
 }
 
-.topbar-collapsible .topbar-trend-range {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0.4rem;
-  width: 100%;
-}
-
-.topbar-collapsible .topbar-trend-range .button {
-  text-align: center;
-  justify-content: center;
-  min-width: 0;
-}
-
 .topbar-collapsible .topbar-nav {
   display: flex;
   flex-direction: column;
@@ -143,10 +130,20 @@
   transform: translateY(-7px) rotate(-45deg);
 }
 
-/* Wide screens: show the topbar actions inline instead of behind the hamburger. */
+/* Wide screens: one 56px line, actions inline instead of behind the hamburger. */
 @media (width >= 1025px) {
-  .topbar-hamburger {
-    display: none;
+  header.topbar {
+    flex-wrap: nowrap;
+    gap: 16px;
+    padding: env(safe-area-inset-top) max(1.1rem, env(safe-area-inset-right)) 0 max(1.1rem, env(safe-area-inset-left));
+  }
+
+  .topbar-hamburger,
+  .topbar-sheet-backdrop,
+  .sheet-header,
+  .sheet-tenant-card,
+  .sheet-section-label {
+    display: none !important;
   }
 
   .topbar-collapsible,
@@ -155,54 +152,64 @@
     position: static;
     flex-direction: row;
     align-items: center;
-    gap: 0.7rem;
+    gap: 12px;
     min-width: 0;
     max-width: none;
     padding: 0;
     background: none;
-    border: none;
+    border: 0;
     border-radius: 0;
     box-shadow: none;
+  }
+
+  .topbar-collapsible .sheet-actions {
+    display: contents;
   }
 
   .topbar-collapsible .topbar-dashboard-actions {
     flex-direction: row;
     align-items: center;
+    gap: 4px;
     width: auto;
   }
 
-  .topbar-collapsible .topbar-trend-range {
-    display: inline-flex;
-    width: auto;
-  }
-
-  .topbar-collapsible .topbar-trend-range .button {
-    min-width: 3rem;
+  .topbar-collapsible .live-connection-indicator {
+    align-self: center;
+    margin-right: 8px;
   }
 
   .topbar-collapsible .topbar-nav {
     flex-direction: row;
     align-items: center;
+    gap: 4px;
     width: auto;
-    padding-top: 0;
-    border-top: none;
-    padding-left: 0.7rem;
+    padding: 0 0 0 12px;
+    border-top: 0;
     border-left: 1px solid var(--border);
   }
 
   .topbar-collapsible .user-pill {
     margin: 0;
-    padding: 0 0.2rem;
-    font-size: 0.9rem;
+    padding: 0 8px 0 0;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    font-weight: 500;
   }
 
   .topbar-collapsible .topbar-icon-link {
-    width: auto;
     justify-content: center;
-    min-height: 2.2rem;
-    padding: 0.35rem 0.55rem;
+    width: var(--control-h);
+    min-width: var(--control-h);
+    min-height: var(--control-h);
+    padding: 0;
+    color: var(--text-muted);
   }
 
+  .topbar-collapsible .topbar-icon-link:hover {
+    color: var(--text);
+  }
+
+  .topbar-collapsible .topbar-icon-link .sheet-action-label,
   .topbar-collapsible .topbar-icon-link .sr-only {
     position: absolute;
     width: 1px;
@@ -213,8 +220,21 @@
     white-space: nowrap;
   }
 
+  .topbar-collapsible .user-pill .icon,
+  .topbar-collapsible .app-version-link .icon {
+    display: none;
+  }
+
+  .topbar-collapsible .inline-form {
+    margin: 0;
+  }
+
+  .topbar-collapsible .app-version-link {
+    margin: 0 0 0 8px;
+    font-size: 0.75rem;
+  }
+
   /* Inline actions never wrap; below the breakpoint they move into the menu. */
-  .topbar-collapsible .button,
   .topbar-collapsible .user-pill,
   .topbar-main .subtitle {
     white-space: nowrap;
@@ -247,6 +267,18 @@
   white-space: nowrap;
 }
 
+#open-create-monitor,
+.js-open-create {
+  gap: 6px;
+}
+
+#open-create-monitor .icon,
+.js-open-create .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+
 #open-create-monitor {
   flex-shrink: 0;
   white-space: nowrap;
@@ -261,12 +293,10 @@
   #open-create-monitor {
     width: var(--control-h);
     padding: 0;
-    font-size: 0;
   }
 
-  #open-create-monitor::before {
-    content: "+" / "";
-    font-size: 1.4rem;
+  #open-create-monitor span {
+    display: none;
   }
 }
 
@@ -294,10 +324,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 1rem;
-}
-
-.stats-grid-wide {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .card {

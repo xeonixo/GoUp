@@ -1,6 +1,6 @@
 {{define "dashboard_group_modal"}}{{if .CanWrite}}
-<dialog id="group-modal" class="monitor-modal group-modal" aria-modal="true" aria-labelledby="group-modal-title">
-  <form method="post" action="{{$.AppBase}}groups/save" class="stack" id="group-form" enctype="multipart/form-data">
+<dialog id="group-modal" class="monitor-modal framed group-modal" aria-modal="true" aria-labelledby="group-modal-title">
+  <form method="post" action="{{$.AppBase}}groups/save" class="group-form" id="group-form" enctype="multipart/form-data">
     <input type="hidden" name="group" id="group-name-field">
     <input type="hidden" name="trend" value="{{.TrendValue}}">
     <input type="hidden" name="icon_slug" id="group-icon-slug">
@@ -11,9 +11,10 @@
         <h2 id="group-modal-title">{{index $.Translations "dashboard.group_modal.title"}}</h2>
         <p class="muted compact">{{index $.Translations "dashboard.group_modal.subtitle"}}</p>
       </div>
-      <button class="modal-close-button" type="button" id="group-cancel" aria-label="{{index $.Translations "dashboard.group_modal.close_aria"}}">×</button>
+      <button class="modal-close-button" type="button" id="group-cancel" aria-label="{{index $.Translations "dashboard.group_modal.close_aria"}}">{{template "icon_close"}}</button>
     </div>
 
+    <div class="dialog-body">
     <label>
       <span>{{index $.Translations "dashboard.group_modal.name_label"}}</span>
       <input type="text" name="new_name" id="group-new-name-field" required autocomplete="off" spellcheck="false">
@@ -49,8 +50,9 @@
     <p class="muted compact">{{index $.Translations "dashboard.group_modal.upload_hint"}}</p>
 
     <p class="muted compact" id="group-icon-selection">{{index $.Translations "dashboard.group_modal.no_icon_selected"}}</p>
+    </div>
 
-    <div class="modal-actions">
+    <div class="modal-actions dialog-foot">
       <button class="button button-secondary" type="button" id="group-reset-icon">{{index $.Translations "dashboard.group_modal.remove_icon"}}</button>
       <button class="button" type="submit">{{index $.Translations "dashboard.modal.save_button"}}</button>
     </div>

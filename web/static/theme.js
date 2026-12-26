@@ -4,7 +4,7 @@
   var KEY = 'goup-theme';
   var root = document.documentElement;
   // Keep the browser/PWA chrome (status bar) in sync with a forced theme.
-  var THEME_COLORS = { dark: '#0b1020', light: '#f4f6fb' };
+  var THEME_COLORS = { dark: '#141415', light: '#fafafa' };
   function syncThemeColor(value) {
     var metas = document.querySelectorAll('meta[name="theme-color"]');
     for (var i = 0; i < metas.length; i++) {

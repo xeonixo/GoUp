@@ -273,49 +273,8 @@
     syncBulkUI();
   }
 
-  // The advanced section of the monitor modal: open it when a field inside fails validation
-  // (the browser cannot focus fields in a closed <details>) or holds non-default values.
-  const advanced = document.getElementById('monitor-advanced');
-  if (advanced instanceof HTMLDetailsElement) {
-    document.addEventListener('invalid', (event) => {
-      if (advanced.contains(event.target)) {
-        advanced.open = true;
-      }
-    }, true);
-    document.addEventListener('click', (event) => {
-      const trigger = event.target instanceof Element ? event.target.closest('.edit-monitor, #open-create-monitor') : null;
-      if (!trigger) {
-        return;
-      }
-      const data = trigger.dataset;
-      const isEdit = trigger.classList.contains('edit-monitor');
-      const certDays = isEdit ? Number(data.certWarningDays || 7) : 7;
-      const certField = document.getElementById('monitor-cert-warning-days');
-      if (certField) {
-        certField.value = String(certDays);
-      }
-      const confirmAfter = isEdit ? Number(data.confirmAfter || 1) : 1;
-      const confirmField = document.getElementById('monitor-confirm-after');
-      if (confirmField) {
-        confirmField.value = String(confirmAfter);
-      }
-      const remindEvery = isEdit ? Number(data.remindEvery || 0) : 0;
-      const remindField = document.getElementById('monitor-remind-every');
-      if (remindField) {
-        remindField.value = String(remindEvery);
-      }
-      advanced.open = isEdit && (
-        Number(data.retryCount || 0) > 0 ||
-        confirmAfter > 1 ||
-        remindEvery > 0 ||
-        Number(data.timeout || 10) !== 10 ||
-        data.notifyOnRecovery === '0' ||
-        certDays !== 7
-      );
-    });
-  }
-
   // Clone: open the edit dialog of the same card, then turn it into a new monitor.
+  // Capture phase: the action menu stops click propagation.
   document.addEventListener('click', (event) => {
     const cloneButton = event.target instanceof Element ? event.target.closest('.clone-monitor') : null;
     const editButton = cloneButton?.closest('.action-menu-list')?.querySelector('.edit-monitor');
@@ -342,7 +301,8 @@
     if (modalTitle) {
       modalTitle.textContent = i18n.cloneTitle || 'Clone monitor';
     }
-  });
+    document.dispatchEvent(new CustomEvent('goup:monitor-cloned'));
+  }, true);
 
   applyFilter();
 })();

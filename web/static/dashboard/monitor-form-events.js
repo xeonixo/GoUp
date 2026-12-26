@@ -1,5 +1,5 @@
 import {
-  cancelButton, checkModeField, dialog, dnsHostField, dnsRecordTypeField, dnsServerField,
+  cancelButton, checkModeField, dnsHostField, dnsRecordTypeField, dnsServerField,
   httpHostField, httpMethodField, httpPathField, httpPortField, httpSchemeField, httpSkipVerifyField,
   httpsFamilyField, icmpFamilyField, kindField, mailFamilyField, mailHostField, mailPortField,
   mailVerifyField, monitorCloseButton, monitorForm, openCreateButton, sdnsEndpointField, sdnsFamilyField,
@@ -9,6 +9,7 @@ import {
 import { initHeartbeatForm } from './monitor-heartbeat.js';
 import { openCreate } from './monitor-dialog.js';
 import { applyKindRules } from './monitor-kind-rules.js';
+import { initFormUX, requestClose } from './monitor-form-ux.js';
 import {
   composeDNSTarget, composeHTTPSMonitorTarget, defaultUDPPortForCheck, formatHostPort, isLiteralIP,
   normalizeUDPCheck, sdnsEndpointHost
@@ -17,8 +18,8 @@ import {
 export function initMonitorForm() {
   initHeartbeatForm();
   openCreateButton?.addEventListener('click', openCreate);
-  cancelButton?.addEventListener('click', () => dialog?.close());
-  monitorCloseButton?.addEventListener('click', () => dialog?.close());
+  cancelButton?.addEventListener('click', requestClose);
+  monitorCloseButton?.addEventListener('click', requestClose);
 
   kindField?.addEventListener('change', applyKindRules);
   tlsModeField?.addEventListener('change', () => {
@@ -262,4 +263,6 @@ export function initMonitorForm() {
   });
   useHTTPSField?.addEventListener('change', applyKindRules);
   verifyCertField?.addEventListener('change', applyKindRules);
+  // Last: its submit handler must see whether the one above cancelled.
+  initFormUX();
 }

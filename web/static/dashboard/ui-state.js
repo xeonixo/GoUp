@@ -3,7 +3,7 @@ import { appBase, dashboardStateOwner } from './config.js';
 const dashboardStateScope = `${appBase || '/'}:${dashboardStateOwner}:${window.location.pathname}`;
 const dashboardStateScrollKey = `goup.dashboard.scrollY:${dashboardStateScope}`;
 const dashboardStateGroupsKey = `goup.dashboard.openGroups:${dashboardStateScope}`;
-const dashboardStateDetailsKey = `goup.dashboard.openMonitorDetails:${dashboardStateScope}`;
+const dashboardStateDetailsKey = `goup.dashboard.expandedMonitors:${dashboardStateScope}`;
 
 export const currentOpenGroups = () => Array.from(document.querySelectorAll('.service-toggle[open]'))
   .map((element) => element.dataset.group || '')
@@ -63,6 +63,7 @@ export const restoreOpenActionMenus = (keys) => {
         .find((node) => (node.dataset.monitorId || '') === monitorID);
       const menu = monitorCard ? monitorCard.querySelector('.action-menu') : null;
       if (menu instanceof HTMLDetailsElement) {
+        menu.dataset.restored = '1'; // no entrance animation after a live patch
         menu.open = true;
       }
       return;
@@ -88,10 +89,9 @@ export const currentOpenMonitorDetails = () => Array.from(document.querySelector
   .filter(Boolean);
 
 export const restoreOpenMonitorDetails = (monitorIDs) => {
-  const mobile = window.matchMedia('(max-width: 768px)').matches;
   const openIDs = Array.isArray(monitorIDs) ? monitorIDs : [];
   document.querySelectorAll('.monitor-card-details').forEach((details) => {
-    details.open = mobile ? openIDs.includes(details.dataset.monitorDetails || '') : true;
+    details.open = openIDs.includes(details.dataset.monitorDetails || '');
   });
 };
 

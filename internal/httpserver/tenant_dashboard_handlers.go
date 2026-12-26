@@ -102,7 +102,15 @@ func (s *Server) loadDashboardPageData(r *http.Request, appStore *store.Store, t
 	noticeLocalized := localizeFlashMessage(translations, noticeText)
 	errorLocalized := localizeFlashMessage(translations, errorText)
 
+	incidentStarts, err := appStore.ListOpenIncidentStarts(r.Context())
+	if err != nil {
+		s.logger.Warn("load open incidents failed", "error", err)
+	}
+	monitorGroups := buildMonitorGroups(s.tenantAppBase(r), monitorViews, groupMetadata)
+	hero := buildDashboardHero(monitorGroups, stats, incidentStarts, selectedTrend, translations)
+
 	return pageData{
+		Hero:             hero,
 		Title:            "Dashboard · GoUp",
 		User:             curUser,
 		UILanguage:       preferredLanguage,
@@ -118,7 +126,7 @@ func (s *Server) loadDashboardPageData(r *http.Request, appStore *store.Store, t
 		TrendLabel:       selectedTrend.Label,
 		TrendRanges:      buildTrendRangeOptions(selectedTrend),
 		Monitors:         monitorViews,
-		MonitorGroups:    buildMonitorGroups(s.tenantAppBase(r), monitorViews, groupMetadata),
+		MonitorGroups:    monitorGroups,
 		AvailableGroups:  availableGroups,
 		RemoteNodes:      remoteNodeViews,
 		HasRemoteNodes:   len(executorOptions) > 1,

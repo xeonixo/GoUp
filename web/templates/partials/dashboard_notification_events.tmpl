@@ -4,32 +4,26 @@
       <h2>{{index $.Translations "dashboard.notification_events.title"}}</h2>
       {{if .Events}}<span class="muted">{{index $.Translations "dashboard.events.latest_prefix"}} {{len .Events}} {{index $.Translations "common.entries"}}</span>{{end}}
     </div>
-    <span class="activity-summary-caret">⌄</span>
+    <span class="activity-summary-caret" aria-hidden="true">{{template "icon_chevron"}}</span>
   </summary>
   {{if .Events}}
   <div class="table-wrap">
-    <table class="admin-table">
-      <thead>
+    <table class="log-table">
+      <thead class="sr-only">
         <tr>
           <th scope="col">{{index $.Translations "dashboard.notification_events.time"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.notification_events.monitor"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.notification_events.event"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.notification_events.endpoint"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.notification_events.result"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.notification_events.error"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.notification_events.delivered"}}</th>
+          <th scope="col">{{index $.Translations "dashboard.notification_events.monitor"}} · {{index $.Translations "dashboard.notification_events.event"}}</th>
+          <th scope="col">{{index $.Translations "dashboard.notification_events.result"}} · {{index $.Translations "dashboard.notification_events.delivered"}}</th>
+          <th scope="col">{{index $.Translations "dashboard.notification_events.endpoint"}} · {{index $.Translations "dashboard.notification_events.error"}}</th>
         </tr>
       </thead>
       <tbody id="notification-events-body">
         {{range .Events}}
         <tr>
-          <td><time class="client-time" datetime="{{.WhenRaw}}" data-format="datetime">{{.When}}</time></td>
-          <td data-label="{{index $.Translations "dashboard.notification_events.monitor"}}">{{.Monitor}}</td>
-          <td data-label="{{index $.Translations "dashboard.notification_events.event"}}">{{.EventType}}</td>
-          <td data-label="{{index $.Translations "dashboard.notification_events.endpoint"}}" title="{{.Endpoint}}"><span class="notification-endpoint-cell">{{.Endpoint}}</span></td>
-          <td data-label="{{index $.Translations "dashboard.notification_events.result"}}" title="{{.Result}}"><span class="notification-result-cell">{{.Result}}</span></td>
-          <td data-label="{{index $.Translations "dashboard.notification_events.error"}}" class="break-all" title="{{.Error}}"><span class="notification-error-cell">{{.Error}}</span></td>
-          <td data-label="{{index $.Translations "dashboard.notification_events.delivered"}}">{{if .DeliveredAtRaw}}<time class="client-time" datetime="{{.DeliveredAtRaw}}" data-format="datetime">{{.DeliveredAt}}</time>{{else}}—{{end}}</td>
+          <td class="log-time"><time class="client-time" datetime="{{.WhenRaw}}" data-format="clock">{{.When}}</time></td>
+          <td class="log-subject"><span>{{.Monitor}}</span> <span class="muted">{{.EventType}}</span></td>
+          <td class="log-change"><span class="notification-result-cell status-pill {{if .DeliveredAtRaw}}status-UP{{else}}status-DOWN{{end}}"{{if .DeliveredAtRaw}} title="{{index $.Translations "dashboard.notification_events.delivered"}} {{.DeliveredAt}}"{{end}}>{{.Result}}</span></td>
+          <td class="log-detail" title="{{.Endpoint}}{{if ne .Error "—"}} · {{.Error}}{{end}}"><span class="notification-endpoint-cell">{{.Endpoint}}</span>{{if ne .Error "—"}} · <span class="notification-error-cell">{{.Error}}</span>{{end}}</td>
         </tr>
         {{end}}
       </tbody>

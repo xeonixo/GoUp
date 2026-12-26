@@ -9,9 +9,10 @@ import (
 	"strings"
 )
 
+// info is a translation key.
 func aggregateServiceStatus(items []monitorView) (label string, class string, info string) {
 	if len(items) == 0 {
-		return "UNKNOWN", "status-UNKNOWN", "No monitors"
+		return "UNKNOWN", "status-UNKNOWN", "dashboard.group.status.no_monitors"
 	}
 	hasDown := false
 	hasDegraded := false
@@ -37,25 +38,26 @@ func aggregateServiceStatus(items []monitorView) (label string, class string, in
 		}
 	}
 	if hasMaintenance && !hasDown && !hasDegraded && !hasUnknown && !hasPaused && !hasUp {
-		return "MAINTENANCE", "status-MAINTENANCE", "Wartung"
+		return "MAINTENANCE", "status-MAINTENANCE", "dashboard.group.status.maintenance"
 	}
 	hasOnlyDown := hasDown && !hasUp && !hasDegraded && !hasUnknown && !hasPaused
 	hasOnlyUnknown := hasUnknown && !hasUp && !hasDown && !hasDegraded && !hasPaused
 	switch {
 	case hasOnlyDown:
-		return "DOWN", "status-DOWN", "Ausfall erkannt"
+		return "DOWN", "status-DOWN", "dashboard.group.status.outage"
 	case hasOnlyUnknown:
-		return "UNKNOWN", "status-UNKNOWN", "Status unbekannt"
+		return "UNKNOWN", "status-UNKNOWN", "dashboard.group.status.unknown"
 	case hasDown:
-		return "DEGRADED", "status-DEGRADED", "Ausfall erkannt"
+		return "DEGRADED", "status-DEGRADED", "dashboard.group.status.outage"
 	case hasDegraded:
-		return "DEGRADED", "status-DEGRADED", "Eingeschränkt"
-	case hasUp && !hasUnknown && !hasPaused:
-		return "UP", "status-UP", "Alle erreichbar"
+		return "DEGRADED", "status-DEGRADED", "dashboard.group.status.degraded"
+	// A paused monitor is switched off on purpose and does not make its group look broken.
+	case hasUp && !hasUnknown:
+		return "UP", "status-UP", "dashboard.group.status.all_up"
 	case hasPaused && !hasUp && !hasUnknown:
-		return "PAUSED", "status-PAUSED", "Pausiert"
+		return "PAUSED", "status-PAUSED", "dashboard.group.status.paused"
 	default:
-		return "DEGRADED", "status-DEGRADED", "Gemischter Zustand"
+		return "DEGRADED", "status-DEGRADED", "dashboard.group.status.mixed"
 	}
 }
 
@@ -129,6 +131,20 @@ func aggregateServiceTrendPoints(items []monitorView) []trendPointView {
 	}
 	return buckets
 }
+
+// uptimeShort reduces an uptime label such as "99.95% Uptime / 24h" to its percentage for the board column.
+func uptimeShort(label string) string {
+	if value, _, _ := strings.Cut(label, " "); strings.HasSuffix(value, "%") {
+		if value == "100.00%" {
+			return "100%"
+		}
+		return value
+	}
+	return "—"
+}
+
+func (v monitorView) UptimeShort() string             { return uptimeShort(v.UptimeLabel) }
+func (v monitorServiceGroupView) UptimeShort() string { return uptimeShort(v.UptimeLabel) }
 
 func summarizeTrendPoints(points []trendPointView) string {
 	up, effective := 0, 0

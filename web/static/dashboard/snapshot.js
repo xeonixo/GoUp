@@ -4,7 +4,6 @@ import { bindDynamicDashboardListeners } from './dashboard-listeners.js';
 import { applySafeGroupOptionsHTML, replaceSectionByID } from './dom-patch.js';
 import { hasOpenDialog } from './dom-utils.js';
 import { reformatLiveContent } from './formatting.js';
-import { applyKindRules } from './monitor-kind-rules.js';
 import { S } from './state.js';
 import {
   currentOpenActionMenus, currentOpenGroups, currentOpenMonitorDetails,
@@ -131,7 +130,6 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
     restoreOpenMonitorDetails(openMonitorDetailsBeforeUpdate);
   }
 
-  applyKindRules();
   document.dispatchEvent(new CustomEvent('goup:board-updated'));
   return true;
 }

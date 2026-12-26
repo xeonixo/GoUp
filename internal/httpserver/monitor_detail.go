@@ -40,6 +40,9 @@ type incidentView struct {
 	Duration string
 	Cause    string
 	Open     bool
+	// StartedRaw and ResolvedRaw (RFC 3339) let the browser show local times.
+	StartedRaw  string
+	ResolvedRaw string
 }
 
 type monitorDetailView struct {
@@ -121,6 +124,9 @@ func (s *Server) handleMonitorDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	s.addP95Latency(r.Context(), appStore, monitorID, detail.Uptime, now)
 	for i := range detail.DayBars {
+		if detail.DayBars[i].Label == "Keine Daten" {
+			detail.DayBars[i].Label = translations["dashboard.trend_detail.no_data"]
+		}
 		if day, err := time.Parse(time.RFC3339, detail.DayBars[i].BucketRaw); err == nil {
 			detail.DayBars[i].Label = day.Format("2006-01-02") + " · " + detail.DayBars[i].Label
 		}
@@ -271,13 +277,15 @@ func buildIncidentViews(items []store.MonitorIncident, now time.Time) []incident
 	for _, item := range items {
 		end := now
 		view := incidentView{
-			Started: item.StartedAt.UTC().Format("2006-01-02 15:04 UTC"),
-			Cause:   strings.TrimSpace(item.Cause),
-			Open:    item.ResolvedAt == nil,
+			Started:    item.StartedAt.UTC().Format("2006-01-02 15:04 UTC"),
+			StartedRaw: item.StartedAt.UTC().Format(time.RFC3339),
+			Cause:      strings.TrimSpace(item.Cause),
+			Open:       item.ResolvedAt == nil,
 		}
 		if item.ResolvedAt != nil {
 			end = *item.ResolvedAt
 			view.Resolved = item.ResolvedAt.UTC().Format("2006-01-02 15:04 UTC")
+			view.ResolvedRaw = item.ResolvedAt.UTC().Format(time.RFC3339)
 		}
 		view.Duration = formatIncidentDuration(end.Sub(item.StartedAt))
 		views = append(views, view)

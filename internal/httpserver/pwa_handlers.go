@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	pwaThemeColor        = "#0b1020"
+	pwaThemeColor        = "#141415"
 	swVersionPlaceholder = "__GOUP_VERSION__"
 	swSourcePath         = "sw.js"
 	// A tenant name at most this long is used as the home-screen label.

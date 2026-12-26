@@ -141,8 +141,8 @@
   color: var(--on-primary);
   text-decoration: none;
   font: inherit;
-  font-weight: 600;
-  font-size: 0.95rem;
+  font-weight: 500;
+  font-size: 0.9375rem;
   line-height: 1.2;
   border: 1px solid transparent;
   cursor: pointer;
@@ -323,157 +323,170 @@ button {
   color: var(--text);
 }
 
-.attention-panel {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(13rem, 0.75fr) minmax(0, 2fr);
-  gap: 1rem;
-  align-items: start;
-  padding: 1rem 1.05rem;
+/* Hero: one statement, one quiet line, then the failing monitors in a shared grid. */
+.dashboard-stats {
+  margin: 8px 0 24px;
 }
 
-.attention-panel-header {
-  display: grid;
-  gap: 0.2rem;
-}
-
-.attention-panel-header h2 {
+.hero-headline {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.hero-headline .is-down {
+  color: var(--danger);
+}
+
+.hero-headline .is-degraded {
+  color: var(--warning);
+}
+
+.hero-sep {
+  color: var(--text-muted);
+}
+
+.hero-facts {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .attention-list {
   display: grid;
-  gap: 0;
-  border-left: 1px solid rgba(var(--rgb-line), 0.42);
-  padding-left: 1rem;
+  grid-template-columns: 8px minmax(0, max-content) minmax(0, max-content) max-content max-content;
+  justify-content: start;
+  column-gap: 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 .attention-item {
+  position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 0.7rem;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  min-height: 2.55rem;
-  padding: 0.52rem 0;
-  border-top: 1px solid rgba(var(--rgb-line-soft), 0.7);
-}
-
-.attention-item:first-child {
-  border-top: 0;
-  padding-top: 0;
+  min-height: 32px;
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 .attention-status-dot {
-  width: 0.58rem;
-  height: 0.58rem;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--warning);
-  box-shadow: 0 0 0 3px rgba(var(--rgb-warn), 0.14);
 }
 
 .attention-item.status-DOWN .attention-status-dot {
   background: var(--danger);
-  box-shadow: 0 0 0 3px rgba(var(--rgb-bad), 0.14);
 }
 
-.attention-item-main {
-  display: grid;
-  gap: 0.08rem;
-  min-width: 0;
-}
-
-.attention-item-main strong {
-  font-size: 0.94rem;
-}
-
-.attention-item-main span {
-  color: var(--text-muted);
-  font-size: 0.84rem;
-}
-
-.attention-item-meta {
-  color: var(--text-muted);
-  font-size: 0.78rem;
-  font-weight: 700;
+/* The name link covers the whole row. */
+.attention-name {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.dashboard-board {
-  display: grid;
-  gap: 0.75rem;
-  padding: 0.75rem;
+.attention-name::after {
+  content: "";
+  position: absolute;
+  inset: 0 -8px;
+  border-radius: var(--radius-control);
 }
 
-.monitor-group {
-  display: grid;
-  gap: 1rem;
-  padding-top: 1rem;
-  border-top: 1px solid rgba(var(--rgb-line-soft), 0.75);
+.attention-item:hover .attention-name {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.monitor-group:first-of-type {
-  padding-top: 0;
-  border-top: 0;
+.attention-cause,
+.attention-since {
+  overflow: hidden;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.service-group-list {
-  display: grid;
-  gap: 0.55rem;
+.attention-cause {
+  max-width: 36rem;
+}
+
+.attention-since {
+  font-variant-numeric: tabular-nums;
+}
+
+.attention-item-state {
+  color: var(--warning);
+  font-weight: 500;
+  text-transform: lowercase;
+}
+
+.attention-item-state::first-letter {
+  text-transform: uppercase;
+}
+
+.attention-item.status-DOWN .attention-item-state {
+  color: var(--danger);
+}
+
+@media (pointer: coarse) {
+  .attention-item {
+    min-height: 44px;
+  }
+}
+
+@media (width <= 768px) {
+  .hero-headline {
+    font-size: 1.625rem;
+  }
+
+  .attention-list {
+    grid-template-columns: 8px minmax(0, 1fr) max-content;
+    column-gap: 12px;
+  }
+
+  .attention-item {
+    grid-template-columns: subgrid;
+    row-gap: 2px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .attention-status-dot {
+    grid-area: 1 / 1;
+  }
+
+  .attention-name {
+    grid-area: 1 / 2;
+  }
+
+  .attention-item-state {
+    grid-area: 1 / 3;
+  }
+
+  .attention-cause {
+    grid-area: 2 / 2 / 3 / -1;
+  }
+
+  .attention-since {
+    grid-area: 3 / 2 / 4 / -1;
+  }
 }
 
 /* Title row (a <details> that only holds its summary), group menu, trend strip and cards are siblings,
    so no control sits inside the clickable summary. */
-.service-cluster {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  row-gap: 0.45rem;
-  padding: 0.68rem 0.78rem;
-  border-radius: var(--radius-control);
-  border: 1px solid rgba(var(--rgb-line-2), 0.35);
-  background: rgba(var(--rgb-bg-deep), 0.36);
-}
 
-.service-cluster > :not(.service-toggle, .action-menu) {
+.action-menu) {
   grid-column: 1 / -1;
-}
-
-.service-toggle:not([open]) ~ .monitor-grid {
-  display: none;
-}
-
-.service-cluster:has(> .service-toggle[open]) {
-  background: rgba(var(--rgb-inset), 0.68);
-  border-color: rgba(var(--rgb-line), 0.42);
-}
-
-.service-cluster:hover {
-  border-color: rgba(var(--rgb-line-3), 0.5);
-}
-
-.service-cluster-header {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  min-height: var(--control-h-small);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  list-style: none;
-}
-
-.service-cluster-header::before {
-  content: "";
-  flex-shrink: 0;
-  width: 0.45rem;
-  height: 0.45rem;
-  margin: 0 0.15rem 0 0.1rem;
-  border: solid var(--text-muted);
-  border-width: 0 2px 2px 0;
-  transform: rotate(-45deg);
-  transition: transform 0.12s ease;
-}
-
-.service-toggle[open] > .service-cluster-header::before {
-  transform: translateY(-2px) rotate(45deg);
 }

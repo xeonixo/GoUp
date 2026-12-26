@@ -1,15 +1,3 @@
-import { trendDetailLatencyRangeButtons } from './dom.js';
-
-export const latencyRangeLabels = {
-  '1h': '1h',
-  '6h': '6h',
-  '24h': '24h',
-  '7d': '7d',
-  '30d': '30d',
-  '90d': '90d',
-  '365d': '365d'
-};
-
 const latencyRangeConfig = {
   '1h': { durationMS: 60 * 60 * 1000, slotMS: 60 * 1000, format: 'minute' },
   '6h': { durationMS: 6 * 60 * 60 * 1000, slotMS: 5 * 60 * 1000, format: 'hour' },
@@ -29,20 +17,13 @@ export const normalizeLatencyRange = (value) => {
   return '1h';
 };
 
-export const setLatencyRangeButtonsState = (activeRange, disabled = false) => {
-  const selected = normalizeLatencyRange(activeRange);
-  trendDetailLatencyRangeButtons.forEach((button) => {
-    const buttonRange = normalizeLatencyRange(button.dataset.range || '1h');
-    const isActive = buttonRange === selected;
-    button.classList.toggle('button-secondary', !isActive);
-    button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-    button.disabled = disabled;
-  });
-};
-
-export const buildLatencyTimelineSlots = (points, rangeValue) => {
+// slotOverrideMS lets the chart sample finer than the history list (7d: hours instead of days).
+export const buildLatencyTimelineSlots = (points, rangeValue, slotOverrideMS = 0) => {
   const selectedRange = normalizeLatencyRange(rangeValue);
-  const config = latencyRangeConfig[selectedRange] || latencyRangeConfig['1h'];
+  const config = { ...latencyRangeConfig[selectedRange] };
+  if (slotOverrideMS) {
+    config.slotMS = slotOverrideMS;
+  }
   const now = new Date();
   const endDate = config.align === 'day'
     ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)

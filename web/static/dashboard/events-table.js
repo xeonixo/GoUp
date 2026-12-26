@@ -53,6 +53,27 @@ const updateStateEventFilterStatus = (visible, total, page, pageCount) => {
   });
 };
 
+// Log rows carry their day; the first visible row of each day gets the heading (CSS ::before).
+const markDays = (rows) => {
+  const key = (date) => date.toDateString();
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const format = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { weekday: 'short', day: 'numeric', month: 'long' });
+  let previous = '';
+  rows.forEach((row) => {
+    delete row.dataset.day;
+    if (row.hidden) {
+      return;
+    }
+    const date = new Date(row.querySelector('time')?.getAttribute('datetime') || '');
+    if (Number.isNaN(date.getTime()) || key(date) === previous) {
+      return;
+    }
+    previous = key(date);
+    row.dataset.day = previous === key(today) ? tr('today', 'Today') : previous === key(yesterday) ? tr('yesterday', 'Yesterday') : format.format(date);
+  });
+};
+
 export const applyStateEventFilters = (requestedPage = S.stateEventsPage) => {
   const body = document.getElementById('state-events-body');
   const search = document.getElementById('state-events-search');
@@ -110,6 +131,7 @@ export const applyStateEventFilters = (requestedPage = S.stateEventsPage) => {
     row.hidden = index < pageStart || index >= pageEnd;
   });
 
+  markDays(stateEventRows);
   if (emptyRow) {
     emptyRow.hidden = totalFiltered > 0;
   }
@@ -142,6 +164,7 @@ export const applyNotificationEventPagination = (requestedPage = S.notificationE
     row.hidden = index < pageStart || index >= pageEnd;
   });
 
+  markDays(rows);
   renderTablePagination(document.getElementById('notification-events-pagination'), S.notificationEventsPage, pageCount, rows.length, (nextPage) => {
     S.notificationEventsPage = nextPage;
     applyNotificationEventPagination(nextPage);

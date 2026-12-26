@@ -1,78 +1,74 @@
 {{define "dashboard_monitor_modal"}}{{if .CanWrite}}
-<dialog id="monitor-modal" class="monitor-modal" aria-modal="true" aria-labelledby="monitor-modal-title">
-  <form method="post" action="{{$.AppBase}}monitors/save" class="stack form-grid" id="monitor-form">
+<dialog id="monitor-modal" class="monitor-modal framed monitor-form-modal" aria-modal="true" aria-labelledby="monitor-modal-title">
+  <form method="post" action="{{$.AppBase}}monitors/save" class="monitor-form" id="monitor-form">
+    <!-- First submit button: Enter in a field must save, not regenerate the heartbeat token. -->
+    <button type="submit" class="mf-default-submit" tabindex="-1" aria-hidden="true"></button>
     <input type="hidden" name="id" id="monitor-id">
     <div class="modal-header">
       <h2 id="monitor-modal-title" data-create-title="{{index $.Translations "dashboard.modal.create_title"}}" data-edit-title="{{index $.Translations "dashboard.modal.edit_title"}}">{{index $.Translations "dashboard.modal.create_title"}}</h2>
-      <button class="modal-close-button" type="button" id="monitor-close" aria-label="{{index $.Translations "dashboard.modal.close_aria"}}">×</button>
+      <button class="modal-close-button" type="button" id="monitor-close" aria-label="{{index $.Translations "dashboard.modal.close_aria"}}">{{template "icon_close"}}</button>
     </div>
 
-    <label>
-      <span>{{index $.Translations "dashboard.modal.type_label"}}</span>
-      <select name="kind" id="monitor-kind">
-        <option value="https">{{index $.Translations "dashboard.modal.type_https"}}</option>
-        <option value="tcp">{{index $.Translations "dashboard.modal.type_tcp"}}</option>
-        <option value="icmp">{{index $.Translations "dashboard.modal.type_icmp"}}</option>
-        <option value="smtp">{{index $.Translations "dashboard.modal.type_smtp"}}</option>
-        <option value="imap">{{index $.Translations "dashboard.modal.type_imap"}}</option>
-        <option value="dns">{{index $.Translations "dashboard.modal.type_dns"}}</option>
-        <option value="sdns">{{index $.Translations "dashboard.modal.type_sdns"}}</option>
-        <option value="udp">{{index $.Translations "dashboard.modal.type_udp"}}</option>
-        <option value="whois">{{index $.Translations "dashboard.modal.type_whois"}}</option>
-        <option value="prometheus">{{index $.Translations "dashboard.modal.type_prometheus"}}</option>
-        <option value="grpc">{{index $.Translations "dashboard.modal.type_grpc"}}</option>
-        <option value="heartbeat">{{index $.Translations "dashboard.modal.type_heartbeat"}}</option>
-      </select>
-    </label>
+    <div class="mf-body">
+      <div class="mf-rail" id="monitor-kind-rail" role="radiogroup" aria-label="{{index $.Translations "dashboard.modal.type_label"}}">
+        <div class="mf-kind-group" role="presentation">{{index $.Translations "dashboard.modal.kind_group_web"}}</div>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="https" form="none">{{template "icon_kind_https"}}<span><b>{{index $.Translations "dashboard.modal.type_https"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_https"}}</small></span></label>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="prometheus" form="none">{{template "icon_kind_prometheus"}}<span><b>{{index $.Translations "dashboard.modal.type_prometheus"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_prometheus"}}</small></span></label>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="grpc" form="none">{{template "icon_kind_grpc"}}<span><b>{{index $.Translations "dashboard.modal.type_grpc"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_grpc"}}</small></span></label>
+        <div class="mf-kind-group" role="presentation">{{index $.Translations "dashboard.modal.kind_group_network"}}</div>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="tcp" form="none">{{template "icon_kind_tcp"}}<span><b>{{index $.Translations "dashboard.modal.type_tcp"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_tcp"}}</small></span></label>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="icmp" form="none">{{template "icon_kind_icmp"}}<span><b>{{index $.Translations "dashboard.modal.type_icmp"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_icmp"}}</small></span></label>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="udp" form="none">{{template "icon_kind_udp"}}<span><b>{{index $.Translations "dashboard.modal.type_udp"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_udp"}}</small></span></label>
+        <div class="mf-kind-group" role="presentation">{{index $.Translations "dashboard.modal.kind_group_dns"}}</div>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="dns" form="none">{{template "icon_kind_dns"}}<span><b>{{index $.Translations "dashboard.modal.type_dns"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_dns"}}</small></span></label>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="sdns" form="none">{{template "icon_kind_sdns"}}<span><b>{{index $.Translations "dashboard.modal.type_sdns"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_sdns"}}</small></span></label>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="whois" form="none">{{template "icon_kind_whois"}}<span><b>{{index $.Translations "dashboard.modal.type_whois"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_whois"}}</small></span></label>
+        <div class="mf-kind-group" role="presentation">{{index $.Translations "dashboard.modal.kind_group_mail"}}</div>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="smtp" form="none">{{template "icon_kind_smtp"}}<span><b>{{index $.Translations "dashboard.modal.type_smtp"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_smtp"}}</small></span></label>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="imap" form="none">{{template "icon_kind_imap"}}<span><b>{{index $.Translations "dashboard.modal.type_imap"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_imap"}}</small></span></label>
+        <div class="mf-kind-group" role="presentation">{{index $.Translations "dashboard.modal.kind_group_jobs"}}</div>
+        <label class="mf-kind"><input type="radio" name="monitor_kind_rail" value="heartbeat" form="none">{{template "icon_kind_heartbeat"}}<span><b>{{index $.Translations "dashboard.modal.type_heartbeat"}}</b><small>{{index $.Translations "dashboard.modal.kind_desc_heartbeat"}}</small></span></label>
+      </div>
 
-    <label id="tls-mode-row">
-      <span>{{index $.Translations "dashboard.modal.tls_mode"}}</span>
-      <select name="tls_mode" id="monitor-tls-mode">
-        <option value="tls">{{index $.Translations "dashboard.modal.tls_mode_tls"}}</option>
-        <option value="starttls">{{index $.Translations "dashboard.modal.tls_mode_starttls"}}</option>
-        <option value="none">{{index $.Translations "dashboard.modal.tls_mode_none"}}</option>
-      </select>
-    </label>
+      <div class="dialog-body">
+        <label class="mf-kind-select">
+          <span>{{index $.Translations "dashboard.modal.type_label"}}</span>
+          <select name="kind" id="monitor-kind">
+          <optgroup label="{{index $.Translations "dashboard.modal.kind_group_web"}}">
+            <option value="https">{{index $.Translations "dashboard.modal.type_https"}}</option>
+            <option value="prometheus">{{index $.Translations "dashboard.modal.type_prometheus"}}</option>
+            <option value="grpc">{{index $.Translations "dashboard.modal.type_grpc"}}</option>
+          </optgroup>
+          <optgroup label="{{index $.Translations "dashboard.modal.kind_group_network"}}">
+            <option value="tcp">{{index $.Translations "dashboard.modal.type_tcp"}}</option>
+            <option value="icmp">{{index $.Translations "dashboard.modal.type_icmp"}}</option>
+            <option value="udp">{{index $.Translations "dashboard.modal.type_udp"}}</option>
+          </optgroup>
+          <optgroup label="{{index $.Translations "dashboard.modal.kind_group_dns"}}">
+            <option value="dns">{{index $.Translations "dashboard.modal.type_dns"}}</option>
+            <option value="sdns">{{index $.Translations "dashboard.modal.type_sdns"}}</option>
+            <option value="whois">{{index $.Translations "dashboard.modal.type_whois"}}</option>
+          </optgroup>
+          <optgroup label="{{index $.Translations "dashboard.modal.kind_group_mail"}}">
+            <option value="smtp">{{index $.Translations "dashboard.modal.type_smtp"}}</option>
+            <option value="imap">{{index $.Translations "dashboard.modal.type_imap"}}</option>
+          </optgroup>
+          <optgroup label="{{index $.Translations "dashboard.modal.kind_group_jobs"}}">
+            <option value="heartbeat">{{index $.Translations "dashboard.modal.type_heartbeat"}}</option>
+          </optgroup>
+          </select>
+        </label>
 
-    <label>
-      <span>{{index $.Translations "dashboard.modal.name_label"}}</span>
-      <input type="text" name="name" id="monitor-name" placeholder="{{index $.Translations "dashboard.modal.name_placeholder"}}" required>
-    </label>
-
-    <label>
-      <span>{{index $.Translations "dashboard.modal.group_label"}}</span>
-      <input type="text" name="group" id="monitor-group" list="monitor-group-options" placeholder="{{index $.Translations "dashboard.modal.group_placeholder"}}">
-    </label>
-
-    <datalist id="monitor-group-options">
-      {{range .AvailableGroups}}
-      <option value="{{.}}"></option>
-      {{end}}
-    </datalist>
-
-    {{if .HasRemoteNodes}}
-    <label id="monitor-executor-row">
-      <span>{{index $.Translations "dashboard.modal.executor_label"}}</span>
-      <select name="executor" id="monitor-executor">
-        {{range .MonitorExecutors}}
-        <option value="{{.Value}}" {{if not .Online}}data-offline="1"{{end}}>{{.Label}}</option>
-        {{end}}
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.executor_hint"}}</small>
-      <small class="muted compact monitor-executor-offline-hint" id="monitor-executor-offline-hint" hidden>{{index $.Translations "dashboard.modal.executor_offline_warn"}}</small>
-    </label>
-    {{end}}
-
-    <label id="monitor-target-row">
-      <span>{{index $.Translations "dashboard.modal.target_label"}}</span>
-      <input type="text" name="target" id="monitor-target" placeholder="{{index $.Translations "dashboard.modal.target_placeholder"}}" required>
-      <small class="muted compact" id="monitor-target-hint">{{index $.Translations "dashboard.modal.target_hint_http"}}</small>
+        <section class="form-section">
+          <h3>{{index $.Translations "dashboard.modal.section_target"}}</h3>
+          <div class="form-fields">
+    <label class="span-2" id="monitor-target-row">
+      <span id="monitor-target-label" data-icmp="{{index $.Translations "dashboard.modal.host_label"}}" data-whois="{{index $.Translations "dashboard.modal.domain_label"}}" data-prometheus="{{index $.Translations "dashboard.modal.prom_base_label"}}">{{index $.Translations "dashboard.modal.target_label"}}</span>
+      <input type="text" name="target" id="monitor-target" required autocomplete="off" spellcheck="false">
       <small class="muted compact" id="monitor-target-warn" hidden>{{index $.Translations "dashboard.modal.target_warn_whois_de"}}</small>
     </label>
-
-    <label id="https-target-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.http_target_label"}}</span>
-      <div class="inline-grid inline-grid-http-target">
+    <div class="span-2" id="https-target-row" hidden>
+      <div class="target-line">
         <label class="field-compact">
           <span>{{index $.Translations "dashboard.modal.protocol_label"}}</span>
           <select id="monitor-http-scheme">
@@ -88,29 +84,13 @@
           <span>{{index $.Translations "dashboard.modal.port_optional_label"}}</span>
           <input type="number" id="monitor-http-port" name="http_port" min="1" max="65535" placeholder="{{index $.Translations "dashboard.modal.http_port_placeholder"}}" inputmode="numeric">
         </label>
-      </div>
-      <label id="https-skip-verify-row" class="checkbox-row" hidden>
-        <input type="checkbox" id="monitor-http-skip-cert">
-        <span id="monitor-http-skip-cert-label">{{index $.Translations "dashboard.modal.skip_cert_checkbox"}}</span>
-      </label>
       <label>
         <span>{{index $.Translations "dashboard.modal.path_query_optional_label"}}</span>
         <input type="text" id="monitor-http-path" name="http_path" placeholder="{{index $.Translations "dashboard.modal.http_path_placeholder"}}">
       </label>
-    </label>
-
-    <label id="https-family-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.ip_family_hostname_only"}}</span>
-      <select id="monitor-https-family" name="https_family">
-        <option value="ipv4">IPv4</option>
-        <option value="ipv6">IPv6</option>
-        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.https_family_hint"}}</small>
-    </label>
-
-    <label id="tcp-target-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.tcp_target_label"}}</span>
+      </div>
+    </div>
+    <div class="span-2" id="tcp-target-row" hidden>
       <div class="inline-grid">
         <label>
           <span>{{index $.Translations "dashboard.modal.host_label"}}</span>
@@ -121,10 +101,47 @@
           <input type="number" id="monitor-tcp-port" name="tcp_port" min="1" max="65535" placeholder="{{index $.Translations "dashboard.modal.tcp_port_placeholder"}}" inputmode="numeric">
         </label>
       </div>
+    </div>
+    <div class="span-2" id="mail-target-row" hidden>
+      <div class="inline-grid">
+        <label>
+          <span>{{index $.Translations "dashboard.modal.host_label"}}</span>
+          <input type="text" id="monitor-mail-host" name="mail_host" placeholder="{{index $.Translations "dashboard.modal.mail_host_placeholder"}}" autocomplete="off" spellcheck="false">
+        </label>
+        <label>
+          <span>{{index $.Translations "dashboard.modal.port_label"}}</span>
+          <input type="number" id="monitor-mail-port" name="mail_port" min="1" max="65535" placeholder="{{index $.Translations "dashboard.modal.mail_port_placeholder"}}" inputmode="numeric">
+        </label>
+      </div>
+    </div>
+    <label id="tls-mode-row">
+      <span>{{index $.Translations "dashboard.modal.tls_mode"}}</span>
+      <select name="tls_mode" id="monitor-tls-mode">
+        <option value="tls">{{index $.Translations "dashboard.modal.tls_mode_tls"}}</option>
+        <option value="starttls">{{index $.Translations "dashboard.modal.tls_mode_starttls"}}</option>
+        <option value="none">{{index $.Translations "dashboard.modal.tls_mode_none"}}</option>
+      </select>
     </label>
-
-    <label id="dns-target-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.dns_target_label"}}</span>
+    <label id="udp-check-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.udp_check_label"}}</span>
+      <select id="monitor-udp-check" name="udp_check">
+        <option value="dns">{{index $.Translations "dashboard.modal.udp_check_dns"}}</option>
+        <option value="ntp">{{index $.Translations "dashboard.modal.udp_check_ntp"}}</option>
+      </select>
+    </label>
+    <div class="span-2" id="udp-target-row" hidden>
+      <div class="inline-grid">
+        <label>
+          <span>{{index $.Translations "dashboard.modal.host_label"}}</span>
+          <input type="text" id="monitor-udp-host" name="udp_host" placeholder="{{index $.Translations "dashboard.modal.udp_host_placeholder"}}" autocomplete="off" spellcheck="false">
+        </label>
+        <label>
+          <span>{{index $.Translations "dashboard.modal.port_label"}}</span>
+          <input type="number" id="monitor-udp-port" name="udp_port" min="1" max="65535" placeholder="{{index $.Translations "dashboard.modal.udp_port_placeholder"}}" inputmode="numeric">
+        </label>
+      </div>
+    </div>
+    <div class="span-2" id="dns-target-row" hidden>
       <div class="inline-grid">
         <label>
           <span>{{index $.Translations "dashboard.modal.host_label"}}</span>
@@ -151,10 +168,8 @@
         <input type="text" id="monitor-dns-server" name="dns_server" placeholder="{{index $.Translations "dashboard.modal.dns_server_placeholder"}}" autocomplete="off" spellcheck="false">
       </label>
       <small class="muted compact">{{index $.Translations "dashboard.modal.dns_server_hint"}}</small>
-    </label>
-
-    <label id="sdns-target-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.sdns_target_label"}}</span>
+    </div>
+    <div class="span-2" id="sdns-target-row" hidden>
       <div class="inline-grid">
         <label>
           <span>{{index $.Translations "dashboard.modal.sdns_query_label"}}</span>
@@ -212,149 +227,85 @@
         <input type="text" id="monitor-sdns-sni" name="sdns_sni" placeholder="cloudflare-dns.com" autocomplete="off" spellcheck="false">
       </label>
       <small class="muted compact">{{index $.Translations "dashboard.modal.sdns_sni_hint"}}</small>
-      <label id="sdns-skip-verify-row" class="checkbox-row">
-        <input type="checkbox" id="monitor-sdns-skip-cert" name="sdns_skip_cert">
-        <span>{{index $.Translations "dashboard.modal.skip_cert_checkbox"}}</span>
-      </label>
+    </div>
+    <label id="grpc-service-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.grpc_service_label"}}</span>
+      <input type="text" name="grpc_service" id="monitor-grpc-service" placeholder="{{index $.Translations "dashboard.modal.grpc_service_placeholder"}}" autocomplete="off" spellcheck="false">
+      <small class="muted compact">{{index $.Translations "dashboard.modal.grpc_service_hint"}}</small>
     </label>
-
-    <label id="sdns-family-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.ip_family_hostname_only"}}</span>
-      <select id="monitor-sdns-family" name="sdns_family">
-        <option value="ipv4">IPv4</option>
-        <option value="ipv6">IPv6</option>
-        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.sdns_family_hint"}}</small>
+    <label class="span-2" id="prom-query-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.prom_query_label"}}</span>
+      <input type="text" name="prom_query" id="monitor-prom-query" placeholder="{{index $.Translations "dashboard.modal.prom_query_placeholder"}}" autocomplete="off" spellcheck="false">
+      <small class="muted compact">{{index $.Translations "dashboard.modal.prom_query_hint"}}</small>
     </label>
-
-    <label id="https-mode-row" class="checkbox-row" hidden>
-      <input type="checkbox" id="monitor-use-https" checked>
-      <span id="monitor-use-https-label">{{index $.Translations "dashboard.modal.tcp_tls_handshake"}}</span>
-    </label>
-
-    <label id="https-verify-row" class="checkbox-row" hidden>
-      <input type="checkbox" id="monitor-verify-cert" checked>
-      <span id="monitor-verify-cert-label">{{index $.Translations "dashboard.modal.verify_cert_checkbox"}}</span>
-    </label>
-
-    <label id="tcp-family-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.ip_family_hostname_only"}}</span>
-      <select id="monitor-tcp-family" name="tcp_family">
-        <option value="ipv4">IPv4</option>
-        <option value="ipv6">IPv6</option>
-        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.tcp_family_hint"}}</small>
-    </label>
-
-    <label id="mail-target-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.mail_target_label"}}</span>
-      <div class="inline-grid">
-        <label>
-          <span>{{index $.Translations "dashboard.modal.host_label"}}</span>
-          <input type="text" id="monitor-mail-host" name="mail_host" placeholder="{{index $.Translations "dashboard.modal.mail_host_placeholder"}}" autocomplete="off" spellcheck="false">
-        </label>
-        <label>
-          <span>{{index $.Translations "dashboard.modal.port_label"}}</span>
-          <input type="number" id="monitor-mail-port" name="mail_port" min="1" max="65535" placeholder="{{index $.Translations "dashboard.modal.mail_port_placeholder"}}" inputmode="numeric">
-        </label>
-      </div>
-    </label>
-
-    <label id="mail-family-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.ip_family_hostname_only"}}</span>
-      <select id="monitor-mail-family" name="mail_family">
-        <option value="ipv4">IPv4</option>
-        <option value="ipv6">IPv6</option>
-        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.mail_family_hint"}}</small>
-    </label>
-
-    <label id="mail-verify-row" class="checkbox-row" hidden>
-      <input type="checkbox" id="monitor-mail-verify-cert" name="mail_skip_cert">
-      <span id="monitor-mail-verify-cert-label">{{index $.Translations "dashboard.modal.skip_cert_checkbox"}}</span>
-    </label>
-
-    <label id="udp-check-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.udp_check_label"}}</span>
-      <select id="monitor-udp-check" name="udp_check">
-        <option value="dns">{{index $.Translations "dashboard.modal.udp_check_dns"}}</option>
-        <option value="ntp">{{index $.Translations "dashboard.modal.udp_check_ntp"}}</option>
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.udp_check_hint"}}</small>
-    </label>
-
-    <label id="udp-target-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.udp_target_label"}}</span>
-      <div class="inline-grid">
-        <label>
-          <span>{{index $.Translations "dashboard.modal.host_label"}}</span>
-          <input type="text" id="monitor-udp-host" name="udp_host" placeholder="{{index $.Translations "dashboard.modal.udp_host_placeholder"}}" autocomplete="off" spellcheck="false">
-        </label>
-        <label>
-          <span>{{index $.Translations "dashboard.modal.port_label"}}</span>
-          <input type="number" id="monitor-udp-port" name="udp_port" min="1" max="65535" placeholder="{{index $.Translations "dashboard.modal.udp_port_placeholder"}}" inputmode="numeric">
-        </label>
-      </div>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.udp_target_hint"}}</small>
-    </label>
-
-    <label id="udp-family-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.ip_family_hostname_only"}}</span>
-      <select id="monitor-udp-family" name="udp_family">
-        <option value="ipv4">IPv4</option>
-        <option value="ipv6">IPv6</option>
-        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.udp_family_hint"}}</small>
-    </label>
-
-    <label id="icmp-family-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.ip_family_hostname_only"}}</span>
-      <select id="monitor-icmp-family" name="icmp_family">
-        <option value="ipv4">IPv4</option>
-        <option value="ipv6">IPv6</option>
-        <option value="dual">Dual Stack (IPv4 + IPv6)</option>
-      </select>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.icmp_family_hint"}}</small>
-    </label>
-
-    <label>
-      <span id="monitor-interval-label" data-default-text="{{index $.Translations "dashboard.modal.interval_seconds_label"}}" data-heartbeat-text="{{index $.Translations "dashboard.modal.heartbeat_period_label"}}">{{index $.Translations "dashboard.modal.interval_seconds_label"}}</span>
-      <input type="number" name="interval_seconds" id="monitor-interval" min="15" value="60" required>
-    </label>
-
-    <small class="muted compact" id="monitor-heartbeat-hint" hidden>{{index $.Translations "dashboard.modal.heartbeat_hint"}}</small>
-
-    <label id="heartbeat-grace-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.heartbeat_grace_label"}}</span>
-      <input type="number" name="heartbeat_grace_seconds" id="monitor-heartbeat-grace" min="0" value="300" inputmode="numeric">
-      <small class="muted compact">{{index $.Translations "dashboard.modal.heartbeat_grace_hint"}}</small>
-    </label>
-
-    <small class="muted compact" id="heartbeat-pending-row" hidden>{{index $.Translations "dashboard.modal.heartbeat_url_after_save"}}</small>
-
-    <div class="stack compact-stack heartbeat-info" id="heartbeat-info-row" hidden>
-      <label>
-        <span>{{index $.Translations "dashboard.modal.heartbeat_url_label"}}</span>
+    <small class="span-2 muted compact" id="heartbeat-pending-row" hidden>{{index $.Translations "dashboard.modal.heartbeat_url_after_save"}}</small>
+    <div class="span-2 stack compact-stack heartbeat-info" id="heartbeat-info-row" hidden>
+      <div class="copy-line">
+        <label for="monitor-heartbeat-url">{{index $.Translations "dashboard.modal.heartbeat_url_label"}}</label>
         <input type="text" id="monitor-heartbeat-url" class="heartbeat-copy-field" readonly autocomplete="off" spellcheck="false">
-      </label>
-      <button class="button button-secondary button-small" type="button" data-action="copy" data-copy-target="monitor-heartbeat-url" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}">{{index $.Translations "dashboard.modal.heartbeat_copy"}}</button>
-      <label>
-        <span>{{index $.Translations "dashboard.modal.heartbeat_curl_label"}}</span>
+        <button class="button button-secondary copy-button" type="button" data-action="copy" data-copy-target="monitor-heartbeat-url" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}" aria-label="{{index $.Translations "dashboard.modal.heartbeat_copy"}}" title="{{index $.Translations "dashboard.modal.heartbeat_copy"}}">{{template "icon_copy"}}</button>
+      </div>
+      <div class="copy-line">
+        <label for="monitor-heartbeat-curl">{{index $.Translations "dashboard.modal.heartbeat_curl_label"}}</label>
         <input type="text" id="monitor-heartbeat-curl" class="heartbeat-copy-field" readonly autocomplete="off" spellcheck="false">
-      </label>
-      <button class="button button-secondary button-small" type="button" data-action="copy" data-copy-target="monitor-heartbeat-curl" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}">{{index $.Translations "dashboard.modal.heartbeat_copy"}}</button>
-      <label>
-        <span>{{index $.Translations "dashboard.modal.heartbeat_curl_fail_label"}}</span>
+        <button class="button button-secondary copy-button" type="button" data-action="copy" data-copy-target="monitor-heartbeat-curl" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}" aria-label="{{index $.Translations "dashboard.modal.heartbeat_copy"}}" title="{{index $.Translations "dashboard.modal.heartbeat_copy"}}">{{template "icon_copy"}}</button>
+      </div>
+      <div class="copy-line">
+        <label for="monitor-heartbeat-curl-fail">{{index $.Translations "dashboard.modal.heartbeat_curl_fail_label"}}</label>
         <input type="text" id="monitor-heartbeat-curl-fail" class="heartbeat-copy-field" readonly autocomplete="off" spellcheck="false">
-      </label>
-      <button class="button button-secondary button-small" type="button" data-action="copy" data-copy-target="monitor-heartbeat-curl-fail" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}">{{index $.Translations "dashboard.modal.heartbeat_copy"}}</button>
+        <button class="button button-secondary copy-button" type="button" data-action="copy" data-copy-target="monitor-heartbeat-curl-fail" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}" aria-label="{{index $.Translations "dashboard.modal.heartbeat_copy"}}" title="{{index $.Translations "dashboard.modal.heartbeat_copy"}}">{{template "icon_copy"}}</button>
+      </div>
       <button class="button button-secondary button-small" type="submit" id="monitor-heartbeat-regenerate" formaction="{{$.AppBase}}monitors/heartbeat/regenerate" formnovalidate data-confirm="{{index $.Translations "dashboard.modal.heartbeat_regenerate_confirm"}}">{{index $.Translations "dashboard.modal.heartbeat_regenerate"}}</button>
     </div>
+          </div>
+        </section>
 
+        <section class="form-section mf-identity">
+          <div class="form-fields">
+          <label>
+      <span>{{index $.Translations "dashboard.modal.name_label"}}</span>
+      <input type="text" name="name" id="monitor-name" placeholder="{{index $.Translations "dashboard.modal.name_placeholder"}}" required>
+    </label>
+          <label>
+      <span>{{index $.Translations "dashboard.modal.group_label"}}</span>
+      <input type="text" name="group" autocomplete="off" id="monitor-group" list="monitor-group-options" placeholder="{{index $.Translations "dashboard.modal.group_placeholder"}}">
+    </label>
+          <datalist id="monitor-group-options">
+      {{range .AvailableGroups}}
+      <option value="{{.}}"></option>
+      {{end}}
+    </datalist>
+          </div>
+        </section>
+
+        <section class="form-section">
+          <h3>{{index $.Translations "dashboard.modal.section_schedule"}}</h3>
+          <div class="form-fields">
+          <div class="span-2 mf-field" role="radiogroup" aria-labelledby="monitor-interval-label">
+            <span class="mf-label" id="monitor-interval-label" data-default-text="{{index $.Translations "dashboard.modal.interval_label"}}" data-heartbeat-text="{{index $.Translations "dashboard.modal.heartbeat_period_label"}}">{{index $.Translations "dashboard.modal.interval_label"}}</span>
+            <div class="mf-segments" id="monitor-presets"><label><input type="radio" name="monitor_preset" value="30" form="none"><span>30 s</span></label><label><input type="radio" name="monitor_preset" value="60" form="none"><span>1 min</span></label><label><input type="radio" name="monitor_preset" value="300" form="none"><span>5 min</span></label><label><input type="radio" name="monitor_preset" value="900" form="none"><span>15 min</span></label><label><input type="radio" name="monitor_preset" value="3600" form="none"><span>1 h</span></label><label><input type="radio" name="monitor_preset" value="custom" form="none"><span>{{index $.Translations "dashboard.modal.preset_custom"}}</span></label></div>
+            <div class="mf-segments" id="monitor-presets-heartbeat" hidden><label><input type="radio" name="monitor_preset_hb" value="3600" form="none"><span>1 h</span></label><label><input type="radio" name="monitor_preset_hb" value="86400" form="none"><span>{{index $.Translations "dashboard.modal.preset_day"}}</span></label><label><input type="radio" name="monitor_preset_hb" value="604800" form="none"><span>{{index $.Translations "dashboard.modal.preset_week"}}</span></label><label><input type="radio" name="monitor_preset_hb" value="custom" form="none"><span>{{index $.Translations "dashboard.modal.preset_custom"}}</span></label></div>
+          </div>
+          <label id="monitor-interval-row" hidden>
+            <span>{{index $.Translations "dashboard.modal.interval_seconds_label"}}</span>
+            <span class="mf-unit"><input type="number" name="interval_seconds" id="monitor-interval" min="15" value="60" required inputmode="numeric"><i aria-hidden="true">s</i></span>
+          </label>
+          <label class="mf-short">
+            <span>{{index $.Translations "dashboard.modal.timeout_label"}}</span>
+            <span class="mf-unit"><input type="number" name="timeout_seconds" id="monitor-timeout" min="1" value="10" required inputmode="numeric"><i aria-hidden="true">s</i></span>
+          </label>
+          <label class="mf-short" id="heartbeat-grace-row" hidden>
+            <span>{{index $.Translations "dashboard.modal.heartbeat_grace_label"}}</span>
+            <span class="mf-unit"><input type="number" name="heartbeat_grace_seconds" id="monitor-heartbeat-grace" min="0" value="300" inputmode="numeric"><i aria-hidden="true">s</i></span>
+          </label>
+          <small class="span-2 mf-warn" id="monitor-timeout-warn" hidden>{{index $.Translations "dashboard.modal.timeout_warn"}}</small>
+          <small class="span-2 muted compact" id="monitor-heartbeat-hint" hidden>{{index $.Translations "dashboard.modal.heartbeat_hint"}}</small>
+          </div>
+        </section>
+
+        <section class="form-section">
+          <h3>{{index $.Translations "dashboard.modal.section_expectation"}}</h3>
+          <div class="form-fields">
     <label id="https-check-mode-row" hidden>
       <span>{{index $.Translations "dashboard.modal.check_mode_label"}}</span>
       <select name="check_mode" id="monitor-check-mode">
@@ -363,48 +314,24 @@
       </select>
       <small class="muted compact">{{index $.Translations "dashboard.modal.check_mode_hint"}}</small>
     </label>
-
-    <label id="https-method-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.http_method_label"}}</span>
-      <select name="http_method" id="monitor-http-method">
-        <option value="GET">GET</option>
-        <option value="POST">POST</option>
-        <option value="PUT">PUT</option>
-        <option value="HEAD">HEAD</option>
-        <option value="PATCH">PATCH</option>
-        <option value="DELETE">DELETE</option>
-      </select>
-    </label>
-
-    <label id="https-headers-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.request_headers_label"}}</span>
-      <textarea name="request_headers" id="monitor-request-headers" rows="3" placeholder="{{index $.Translations "dashboard.modal.request_headers_placeholder"}}"></textarea>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.request_headers_hint"}}</small>
-    </label>
-
-    <label id="https-body-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.request_body_label"}}</span>
-      <textarea name="request_body" id="monitor-request-body" rows="3" placeholder="{{index $.Translations "dashboard.modal.request_body_placeholder"}}"></textarea>
-    </label>
-
     <label id="expected-status-row" hidden>
       <span>{{index $.Translations "dashboard.modal.expected_http_status_optional"}}</span>
       <input type="number" name="expected_status_code" id="monitor-expected-status" min="100" max="599" placeholder="{{index $.Translations "dashboard.modal.expected_status_placeholder"}}">
     </label>
-
     <label id="expected-text-row" hidden>
       <span id="monitor-expected-text-label">{{index $.Translations "dashboard.modal.expected_keywords_optional"}}</span>
       <input type="text" name="expected_text" id="monitor-expected-text" placeholder="{{index $.Translations "dashboard.modal.expected_text_placeholder"}}">
       <small class="muted compact" id="monitor-expected-text-hint">{{index $.Translations "dashboard.modal.expected_keywords_hint"}}</small>
     </label>
-
-    <label id="prom-query-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.prom_query_label"}}</span>
-      <input type="text" name="prom_query" id="monitor-prom-query" placeholder="{{index $.Translations "dashboard.modal.prom_query_placeholder"}}" autocomplete="off" spellcheck="false">
-      <small class="muted compact">{{index $.Translations "dashboard.modal.prom_query_hint"}}</small>
-    </label>
-
-    <div id="prom-threshold-row" class="inline-grid" hidden>
+    <div class="span-2" id="https-jsonpath-row" hidden>
+      <span class="mf-label" id="monitor-json-path-label">{{index $.Translations "dashboard.modal.json_path_label"}}</span>
+      <div class="inline-grid">
+        <input type="text" name="json_path" id="monitor-json-path" aria-labelledby="monitor-json-path-label" placeholder="{{index $.Translations "dashboard.modal.json_path_placeholder"}}" autocomplete="off" spellcheck="false">
+        <input type="text" name="json_path_expected" id="monitor-json-path-expected" aria-labelledby="monitor-json-path-label" placeholder="{{index $.Translations "dashboard.modal.json_path_expected_placeholder"}}" autocomplete="off" spellcheck="false">
+      </div>
+      <small class="muted compact">{{index $.Translations "dashboard.modal.json_path_hint"}}</small>
+    </div>
+    <div id="prom-threshold-row" class="inline-grid span-2" hidden>
       <label>
         <span>{{index $.Translations "dashboard.modal.prom_comparison_label"}}</span>
         <select name="prom_comparison" id="monitor-prom-comparison">
@@ -421,35 +348,42 @@
         <input type="text" name="prom_expected_value" id="monitor-prom-expected-value" placeholder="{{index $.Translations "dashboard.modal.prom_expected_value_placeholder"}}" inputmode="decimal" autocomplete="off" spellcheck="false">
       </label>
     </div>
-
-    <label id="grpc-service-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.grpc_service_label"}}</span>
-      <input type="text" name="grpc_service" id="monitor-grpc-service" placeholder="{{index $.Translations "dashboard.modal.grpc_service_placeholder"}}" autocomplete="off" spellcheck="false">
-      <small class="muted compact">{{index $.Translations "dashboard.modal.grpc_service_hint"}}</small>
+    <label id="https-mode-row" class="span-2 checkbox-row" hidden>
+      <input type="checkbox" id="monitor-use-https" checked>
+      <span id="monitor-use-https-label">{{index $.Translations "dashboard.modal.tcp_tls_handshake"}}</span>
     </label>
+          </div>
+        </section>
 
-    <label id="https-jsonpath-row" hidden>
-      <span>{{index $.Translations "dashboard.modal.json_path_label"}}</span>
-      <div class="inline-grid">
-        <input type="text" name="json_path" id="monitor-json-path" placeholder="{{index $.Translations "dashboard.modal.json_path_placeholder"}}" autocomplete="off" spellcheck="false">
-        <input type="text" name="json_path_expected" id="monitor-json-path-expected" placeholder="{{index $.Translations "dashboard.modal.json_path_expected_placeholder"}}" autocomplete="off" spellcheck="false">
-      </div>
-      <small class="muted compact">{{index $.Translations "dashboard.modal.json_path_hint"}}</small>
+        <div class="mf-discs">
+        <details class="mf-disc" id="monitor-disc-request">
+          <summary>{{template "icon_chevron"}}<span>{{index $.Translations "dashboard.modal.disc_request"}}</span><em id="monitor-sum-request"></em></summary>
+          <div class="form-fields">
+    <label id="https-method-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.http_method_label"}}</span>
+      <select name="http_method" id="monitor-http-method">
+        <option value="GET">GET</option>
+        <option value="POST">POST</option>
+        <option value="PUT">PUT</option>
+        <option value="HEAD">HEAD</option>
+        <option value="PATCH">PATCH</option>
+        <option value="DELETE">DELETE</option>
+      </select>
     </label>
-
-    <label class="checkbox-row">
-      <input type="checkbox" name="enabled" id="monitor-enabled" checked>
-      <span>{{index $.Translations "dashboard.modal.enabled_checkbox"}}</span>
+    <label class="span-2" id="https-headers-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.request_headers_label"}}</span>
+      <textarea name="request_headers" id="monitor-request-headers" rows="3" placeholder="{{index $.Translations "dashboard.modal.request_headers_placeholder"}}"></textarea>
+      <small class="muted compact">{{index $.Translations "dashboard.modal.request_headers_hint"}}</small>
     </label>
-
-    <details class="modal-advanced" id="monitor-advanced">
-      <summary>{{index $.Translations "dashboard.modal.advanced"}}</summary>
-      <div class="stack">
-        <div class="inline-grid">
-          <label>
-            <span>{{index $.Translations "dashboard.modal.timeout_seconds_label"}}</span>
-            <input type="number" name="timeout_seconds" id="monitor-timeout" min="1" value="10" required>
-          </label>
+    <label class="span-2" id="https-body-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.request_body_label"}}</span>
+      <textarea name="request_body" id="monitor-request-body" rows="3" placeholder="{{index $.Translations "dashboard.modal.request_body_placeholder"}}"></textarea>
+    </label>
+          </div>
+        </details>
+        <details class="mf-disc" id="monitor-disc-alerts">
+          <summary>{{template "icon_chevron"}}<span>{{index $.Translations "dashboard.modal.disc_alerts"}}</span><em id="monitor-sum-alerts"></em></summary>
+          <div class="form-fields">
           <label>
             <span>{{index $.Translations "dashboard.modal.retry_count_label"}}</span>
             <input type="number" name="retry_count" id="monitor-retry-count" min="0" max="10" value="0">
@@ -458,13 +392,12 @@
             <span>{{index $.Translations "dashboard.modal.retry_interval_seconds_label"}}</span>
             <input type="number" name="retry_interval_seconds" id="monitor-retry-interval" min="0" value="0">
           </label>
-        </div>
-        <label>
+          <label>
           <span>{{index $.Translations "dashboard.modal.confirm_after_label"}}</span>
           <input type="number" name="confirm_after" id="monitor-confirm-after" min="1" max="10" value="1" inputmode="numeric">
           <small class="muted compact">{{index $.Translations "dashboard.modal.confirm_after_hint"}}</small>
         </label>
-        <label>
+          <label>
           <span>{{index $.Translations "dashboard.modal.remind_every_label"}}</span>
           <select name="remind_every" id="monitor-remind-every">
             <option value="0">{{index $.Translations "dashboard.modal.remind_every_off"}}</option>
@@ -478,22 +411,146 @@
           </select>
           <small class="muted compact">{{index $.Translations "dashboard.modal.remind_every_hint"}}</small>
         </label>
-        <label>
+          <label class="checkbox-row span-2">
+          <input type="checkbox" name="notify_on_recovery" id="monitor-notify" checked>
+          <span>{{index $.Translations "dashboard.modal.notify_recovery_checkbox"}}</span>
+        </label>
+          </div>
+        </details>
+        <details class="mf-disc" id="monitor-disc-cert">
+          <summary>{{template "icon_chevron"}}<span>{{index $.Translations "dashboard.modal.disc_cert"}}</span><em id="monitor-sum-cert"></em></summary>
+          <div class="form-fields">
+          <label id="cert-warning-row">
           <span>{{index $.Translations "dashboard.modal.cert_warning_days_label"}}</span>
           <input type="number" name="cert_warning_days" id="monitor-cert-warning-days" min="1" max="365" value="7" inputmode="numeric">
           <small class="muted compact">{{index $.Translations "dashboard.modal.cert_warning_days_hint"}}</small>
         </label>
-        <label class="checkbox-row">
-          <input type="checkbox" name="notify_on_recovery" id="monitor-notify" checked>
-          <span>{{index $.Translations "dashboard.modal.notify_recovery_checkbox"}}</span>
-        </label>
+      <label id="https-skip-verify-row" class="span-2 checkbox-row" hidden>
+        <input type="checkbox" id="monitor-http-skip-cert">
+        <span id="monitor-http-skip-cert-label">{{index $.Translations "dashboard.modal.skip_cert_checkbox"}}</span>
+      </label>
+      <label id="sdns-skip-verify-row" class="span-2 checkbox-row">
+        <input type="checkbox" id="monitor-sdns-skip-cert" name="sdns_skip_cert">
+        <span>{{index $.Translations "dashboard.modal.skip_cert_checkbox"}}</span>
+      </label>
+    <label id="https-verify-row" class="span-2 checkbox-row" hidden>
+      <input type="checkbox" id="monitor-verify-cert" checked>
+      <span id="monitor-verify-cert-label">{{index $.Translations "dashboard.modal.verify_cert_checkbox"}}</span>
+    </label>
+    <label id="mail-verify-row" class="span-2 checkbox-row" hidden>
+      <input type="checkbox" id="monitor-mail-verify-cert" name="mail_skip_cert">
+      <span id="monitor-mail-verify-cert-label">{{index $.Translations "dashboard.modal.skip_cert_checkbox"}}</span>
+    </label>
+    <label id="https-family-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.ip_family_label"}}</span>
+      <select id="monitor-https-family" name="https_family">
+        <option value="ipv4">IPv4</option>
+        <option value="ipv6">IPv6</option>
+        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
+      </select>
+    </label>
+    <label id="tcp-family-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.ip_family_label"}}</span>
+      <select id="monitor-tcp-family" name="tcp_family">
+        <option value="ipv4">IPv4</option>
+        <option value="ipv6">IPv6</option>
+        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
+      </select>
+    </label>
+    <label id="mail-family-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.ip_family_label"}}</span>
+      <select id="monitor-mail-family" name="mail_family">
+        <option value="ipv4">IPv4</option>
+        <option value="ipv6">IPv6</option>
+        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
+      </select>
+    </label>
+    <label id="sdns-family-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.ip_family_label"}}</span>
+      <select id="monitor-sdns-family" name="sdns_family">
+        <option value="ipv4">IPv4</option>
+        <option value="ipv6">IPv6</option>
+        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
+      </select>
+    </label>
+    <label id="udp-family-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.ip_family_label"}}</span>
+      <select id="monitor-udp-family" name="udp_family">
+        <option value="ipv4">IPv4</option>
+        <option value="ipv6">IPv6</option>
+        <option value="dual" selected>Dual Stack (IPv4 + IPv6)</option>
+      </select>
+    </label>
+    <label id="icmp-family-row" hidden>
+      <span>{{index $.Translations "dashboard.modal.ip_family_label"}}</span>
+      <select id="monitor-icmp-family" name="icmp_family">
+        <option value="ipv4">IPv4</option>
+        <option value="ipv6">IPv6</option>
+        <option value="dual">Dual Stack (IPv4 + IPv6)</option>
+      </select>
+    </label>
+          </div>
+        </details>
+{{if .HasRemoteNodes}}
+        <details class="mf-disc" id="monitor-disc-exec">
+          <summary>{{template "icon_chevron"}}<span>{{index $.Translations "dashboard.modal.executor_label"}}</span><em id="monitor-sum-exec"></em></summary>
+          <div class="form-fields">
+    <label class="span-2" id="monitor-executor-row">
+      <span class="visually-hidden">{{index $.Translations "dashboard.modal.executor_label"}}</span>
+      <select name="executor" id="monitor-executor">
+        {{range .MonitorExecutors}}
+        <option value="{{.Value}}" {{if not .Online}}data-offline="1"{{end}}>{{.Label}}</option>
+        {{end}}
+      </select>
+      <small class="muted compact">{{index $.Translations "dashboard.modal.executor_hint"}}</small>
+      <small class="muted compact monitor-executor-offline-hint" id="monitor-executor-offline-hint" hidden>{{index $.Translations "dashboard.modal.executor_offline_warn"}}</small>
+    </label>
+              </div>
+        </details>
+{{end}}
+        </div>
       </div>
-    </details>
 
-    <div class="modal-actions">
+      <div class="mf-bench" id="monitor-bench" data-state="idle">
+        <div class="mf-result" role="status" aria-live="polite" aria-atomic="true">
+          <p class="mf-idle" id="monitor-test-idle"></p>
+          <p class="mf-headline" id="monitor-test-headline" hidden><span class="mf-status" id="monitor-test-status"></span> <strong id="monitor-test-latency"></strong> <em id="monitor-test-stale" hidden>{{index $.Translations "dashboard.modal.test_outdated"}}</em></p>
+          <p class="mf-meta" id="monitor-test-meta" hidden></p>
+        </div>
+        <div class="mf-progress" id="monitor-test-progress" hidden>
+          <span id="monitor-test-elapsed"></span>
+          <button class="button button-secondary button-small" type="button" id="monitor-test-cancel">{{index $.Translations "dashboard.modal.cancel_button"}}</button>
+        </div>
+        <div class="mf-history" id="monitor-test-history" aria-hidden="true"></div>
+      </div>
+    </div>
+
+    <div class="modal-actions dialog-foot">
+      <button class="button button-secondary" type="button" id="monitor-test" aria-keyshortcuts="Meta+Enter Control+Enter">{{index $.Translations "dashboard.modal.test_button"}}</button>
+      <label class="mf-switch"><input type="checkbox" role="switch" name="enabled" id="monitor-enabled" checked><span>{{index $.Translations "dashboard.modal.enabled_switch"}}</span></label>
       <button class="button button-secondary" type="button" id="monitor-cancel">{{index $.Translations "dashboard.modal.cancel_button"}}</button>
-      <button class="button" type="submit">{{index $.Translations "dashboard.modal.save_button"}}</button>
+      <button class="button" type="submit" id="monitor-submit" data-create="{{index $.Translations "dashboard.modal.create_title"}}" data-edit="{{index $.Translations "dashboard.modal.save_changes"}}" data-copy="{{index $.Translations "dashboard.modal.create_copy"}}" data-busy="{{index $.Translations "dashboard.modal.saving"}}">{{index $.Translations "dashboard.modal.create_title"}}</button>
+      <div class="mf-discard" id="monitor-discard" role="group" aria-labelledby="monitor-discard-text" hidden>
+        <span id="monitor-discard-text">{{index $.Translations "dashboard.modal.discard_question"}}</span>
+        <button class="button button-secondary" type="button" id="monitor-discard-keep">{{index $.Translations "dashboard.modal.discard_keep"}}</button>
+        <button class="button button-danger" type="button" id="monitor-discard-yes">{{index $.Translations "dashboard.modal.discard_yes"}}</button>
+      </div>
     </div>
   </form>
 </dialog>
 {{end}}{{end}}
+
+
+{{define "icon_copy"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>{{end}}
+{{define "icon_kind_https"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>{{end}}
+{{define "icon_kind_prometheus"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M7 15l4-5 3 3 5-7"/></svg>{{end}}
+{{define "icon_kind_grpc"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>{{end}}
+{{define "icon_kind_tcp"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg>{{end}}
+{{define "icon_kind_icmp"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14"/></svg>{{end}}
+{{define "icon_kind_udp"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2M10 12h2M16 12h4M17 8l4 4-4 4"/></svg>{{end}}
+{{define "icon_kind_dns"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="5"/><rect x="3" y="16" width="6" height="5"/><rect x="15" y="16" width="6" height="5"/><path d="M12 8v4M6 16v-4h12v4"/></svg>{{end}}
+{{define "icon_kind_sdns"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>{{end}}
+{{define "icon_kind_whois"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>{{end}}
+{{define "icon_kind_smtp"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-6 18-3-8-9-2zM12 13l9-10"/></svg>{{end}}
+{{define "icon_kind_imap"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 7 9-7"/></svg>{{end}}
+{{define "icon_kind_heartbeat"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.800 4.5 4.500 0 0 1 8 2.800c0 6-8 11-8 11z"/></svg>{{end}}

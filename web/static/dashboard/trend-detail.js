@@ -1,245 +1,173 @@
 import { appBase, currentTrend } from './config.js';
 import { bindDialogBackdropClose } from './dom-utils.js';
-import {
-  trendDetailBars, trendDetailChecks, trendDetailClose, trendDetailHistory,
-  trendDetailHistorySummary, trendDetailHistoryTitle, trendDetailLastCheck, trendDetailLatency,
-  trendDetailLatencyCaption, trendDetailLatencyChart, trendDetailLatencyPlot,
-  trendDetailLatencyRangeButtons, trendDetailLatencyTooltip, trendDetailLatencyXEnd,
-  trendDetailLatencyXStart, trendDetailLatencyYMax, trendDetailLatencyYMid, trendDetailLatencyYMin,
-  trendDetailModal, trendDetailRangeTitle, trendDetailStatus, trendDetailSubtitle,
-  trendDetailTarget, trendDetailTitle, trendDetailUptime
-} from './dom.js';
-import { formatDateValue, formatElapsedCompact, formatLatency, formatters } from './formatting.js';
+import { formatElapsedCompact, formatters } from './formatting.js';
 import { entriesLabelFallback, tr } from './i18n.js';
-import { hideLatencyTooltip, renderLatencyChart } from './latency-chart.js';
-import {
-  buildLatencyTimelineSlots, latencyRangeLabels, normalizeLatencyRange,
-  setLatencyRangeButtonsState
-} from './latency-timeline.js';
+import { formatMS, initLatencyPanel, renderTimeAxis } from './latency-chart.js';
+import { buildLatencyTimelineSlots } from './latency-timeline.js';
 
-const renderTrendHistoryFromLatency = (points, rangeValue) => {
-  if (!trendDetailHistory) {
-    return;
-  }
-  const historyTitleFallback = String(trendDetailHistoryTitle?.textContent || '').trim() || 'History';
-  const timeline = buildLatencyTimelineSlots(points, rangeValue);
-  const selectedRange = timeline.selectedRange;
-  const rows = timeline.slots
-    .filter((slot) => slot.totalChecks > 0)
-    .reverse();
-
-  trendDetailHistory.innerHTML = '';
-  if (trendDetailHistoryTitle) {
-    trendDetailHistoryTitle.textContent = `${tr('trendHistoryTitle', historyTitleFallback)} ${latencyRangeLabels[selectedRange] || selectedRange}`.trim();
-  }
-  if (trendDetailHistorySummary) {
-    trendDetailHistorySummary.textContent = rows.length > 0
-      ? `${rows.length} ${tr('paginationEntries', entriesLabelFallback)}`
-      : tr('trendNoData', 'No data');
-  }
-
-  if (rows.length === 0) {
-    const row = document.createElement('tr');
-    const empty = document.createElement('td');
-    empty.colSpan = 2;
-    empty.className = 'muted';
-    empty.textContent = tr('trendNoData', 'No data');
-    row.appendChild(empty);
-    trendDetailHistory.appendChild(row);
-    return;
-  }
-
-  rows.forEach((slot) => {
-    const row = document.createElement('tr');
-    const when = document.createElement('td');
-    when.textContent = formatDateValue(new Date(slot.startMS).toISOString(), timeline.config.format || 'hour');
-
-    const result = document.createElement('td');
-    const percent = slot.totalChecks > 0 ? (Math.floor((slot.upChecks * 10000) / slot.totalChecks) / 100).toFixed(2) : '0.00';
-    const badge = document.createElement('span');
-    badge.className = `history-status-badge status-${String(slot.status || 'unknown').toUpperCase()}`;
-    badge.textContent = String(slot.status || 'unknown').toUpperCase();
-    const text = document.createElement('span');
-    const latencyText = slot.latencyChecks > 0
-      ? ` · Ø ${formatLatency(slot.latencyMS)} · ${formatLatency(slot.latencyMinMS)}-${formatLatency(slot.latencyMaxMS)}`
-      : '';
-    text.textContent = `${percent}% · ${slot.totalChecks} Checks${latencyText}`;
-    result.appendChild(badge);
-    result.appendChild(text);
-    row.appendChild(when);
-    row.appendChild(result);
-    trendDetailHistory.appendChild(row);
-  });
+const lang = document.documentElement.lang || 'en';
+const periodFormats = {
+  minute: new Intl.DateTimeFormat(lang, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+  hour: new Intl.DateTimeFormat(lang, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+  date: new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short' }),
+  month: new Intl.DateTimeFormat(lang, { month: 'short', year: 'numeric' })
+};
+const period = (value, format) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : (periodFormats[format] || periodFormats.hour).format(date);
 };
 
-const loadTrendLatencyRange = async (monitorID, rangeValue = '1h') => {
-  if (!trendDetailLatencyChart || !trendDetailLatencyCaption) {
+const byId = (id) => document.getElementById(id);
+const modal = byId('trend-detail-modal');
+const historyBody = byId('trend-detail-history');
+const panelElement = modal?.querySelector('[data-latency-panel]');
+let panel = null;
+let returnTo = '';
+
+const uptime = (up, total) => `${(Math.floor((up * 10000) / total) / 100).toFixed(2)}%`;
+
+const setText = (id, value) => {
+  const element = byId(id);
+  element.textContent = value;
+  return element;
+};
+
+// rows: newest first, {when, state: up|degraded|down, uptime, avg, checks}
+const renderHistory = (rows) => {
+  setText('trend-detail-history-summary', rows.length ? `${rows.length} ${tr('paginationEntries', entriesLabelFallback)}` : '');
+  if (!rows.length) {
+    const row = document.createElement('tr');
+    const empty = row.insertCell();
+    empty.colSpan = 4;
+    empty.className = 'muted';
+    empty.textContent = historyBody.dataset.empty;
+    historyBody.replaceChildren(row);
     return;
   }
-  const selectedRange = normalizeLatencyRange(rangeValue);
-
-  if (!Number.isFinite(monitorID) || monitorID <= 0) {
-    trendDetailLatencyChart.hidden = false;
-    if (trendDetailLatencyPlot) {
-      trendDetailLatencyPlot.innerHTML = '';
-      if (trendDetailLatencyTooltip) {
-        trendDetailLatencyPlot.appendChild(trendDetailLatencyTooltip);
-      }
-    }
-    hideLatencyTooltip();
-    if (trendDetailLatencyYMax) {
-      trendDetailLatencyYMax.textContent = '—';
-    }
-    if (trendDetailLatencyYMid) {
-      trendDetailLatencyYMid.textContent = '—';
-    }
-    if (trendDetailLatencyYMin) {
-      trendDetailLatencyYMin.textContent = '0 ms';
-    }
-    if (trendDetailLatencyXStart) {
-      trendDetailLatencyXStart.textContent = '—';
-    }
-    if (trendDetailLatencyXEnd) {
-      trendDetailLatencyXEnd.textContent = '—';
-    }
-    setLatencyRangeButtonsState(selectedRange, true);
-    trendDetailLatencyCaption.textContent = tr('trendLatencySingleOnly', 'Latency chart is only available for individual monitors.');
-    return;
-  }
-
-  trendDetailLatencyChart.hidden = false;
-  trendDetailLatencyChart.classList.add('is-loading');
-  trendDetailLatencyChart.setAttribute('aria-busy', 'true');
-  setLatencyRangeButtonsState(selectedRange, true);
-  trendDetailLatencyCaption.textContent = tr('trendLatencyLoading', 'Loading latency ({range}) …', {
-    range: latencyRangeLabels[selectedRange] || '1h'
-  });
-
-  try {
-    const response = await fetch(`${appBase}monitors/latency-history?monitor_id=${encodeURIComponent(String(monitorID))}&range=${encodeURIComponent(selectedRange)}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' }
+  historyBody.replaceChildren(...rows.map((entry) => {
+    const row = document.createElement('tr');
+    [entry.when, entry.uptime, entry.avg, entry.checks].forEach((value) => {
+      row.insertCell().textContent = value;
     });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+    if (entry.state !== 'up') {
+      const badge = document.createElement('span');
+      badge.className = `history-mark is-${entry.state}`;
+      badge.setAttribute('role', 'img');
+      badge.setAttribute('aria-label', tr(entry.state === 'down' ? 'statusDown' : 'statusDegraded', entry.state));
+      row.cells[1].prepend(badge);
     }
-    const payload = await response.json();
-    const payloadRange = normalizeLatencyRange(payload?.range || selectedRange);
-    const points = payload?.points || [];
-    renderLatencyChart(points, payload?.average_ms, payloadRange);
-    renderTrendHistoryFromLatency(points, payloadRange);
-    setLatencyRangeButtonsState(payloadRange, false);
-  } catch (_) {
-    if (trendDetailLatencyPlot) {
-      trendDetailLatencyPlot.innerHTML = '';
-      if (trendDetailLatencyTooltip) {
-        trendDetailLatencyPlot.appendChild(trendDetailLatencyTooltip);
-      }
-    }
-    hideLatencyTooltip();
-    trendDetailLatencyCaption.textContent = tr('trendLatencyLoadFailed', 'Could not load latency chart.');
-    setLatencyRangeButtonsState(selectedRange, false);
-  } finally {
-    trendDetailLatencyChart.classList.remove('is-loading');
-    trendDetailLatencyChart.removeAttribute('aria-busy');
-  }
+    return row;
+  }));
+};
+
+const historyFromLatency = (points, range) => {
+  const timeline = buildLatencyTimelineSlots(points, range);
+  setText('trend-detail-history-title', `${byId('trend-detail-history-title').dataset.title} ${range}`);
+  renderHistory(timeline.slots.filter((slot) => slot.totalChecks > 0).reverse().map((slot) => ({
+    when: period(slot.startMS, timeline.config.format),
+    state: slot.status,
+    uptime: uptime(slot.upChecks, slot.totalChecks),
+    avg: slot.latencyChecks ? formatMS(slot.latencyMS) : '—',
+    checks: String(slot.totalChecks)
+  })));
 };
 
 export const openTrendDetail = (trigger) => {
-  if (!trendDetailTitle || !trendDetailSubtitle || !trendDetailStatus || !trendDetailUptime || !trendDetailLastCheck || !trendDetailTarget || !trendDetailRangeTitle || !trendDetailLatency || !trendDetailChecks || !trendDetailBars || !trendDetailHistory || !trendDetailModal) {
+  if (!modal) {
     return;
   }
-  const monitorID = Number.parseInt(trigger.dataset.monitorId || '', 10);
+  const monitorID = Number.parseInt(trigger.dataset.monitorId || '', 10) || 0;
   const bars = Array.from(trigger.querySelectorAll('.trend-bar'));
-  const barsDescending = [...bars].reverse();
-  trendDetailTitle.textContent = trigger.dataset.monitorName || tr('trendTitleFallback', 'Trend details');
-  trendDetailSubtitle.textContent = `${trigger.dataset.monitorKind || ''} · ${trigger.dataset.lastMessage || tr('trendNoDetailMessage', 'No detail message')}`;
-  trendDetailStatus.textContent = trigger.dataset.status || tr('statusUnknown', 'Unknown');
-  trendDetailUptime.textContent = trigger.dataset.uptime || '—';
-  const lastCheckDate = new Date(trigger.dataset.lastCheck || '');
-  if (Number.isNaN(lastCheckDate.getTime())) {
-    trendDetailLastCheck.textContent = '—';
-    trendDetailLastCheck.removeAttribute('title');
-  } else {
-    trendDetailLastCheck.textContent = formatElapsedCompact(lastCheckDate);
-    trendDetailLastCheck.setAttribute('title', formatters.datetime.format(lastCheckDate));
-  }
-  trendDetailTarget.textContent = trigger.dataset.target || '—';
-  trendDetailRangeTitle.textContent = `Verlauf ${trigger.dataset.trendLabel || ''}`.trim();
+  const number = (bar, key) => Number(bar.dataset[key] || '0');
+  returnTo = monitorID ? `.trend-trigger[data-monitor-id="${monitorID}"]` : '';
 
-  const barsWithChecks = bars.filter((bar) => Number(bar.dataset.checks || '0') > 0);
-  const totalChecks = barsWithChecks.reduce((sum, bar) => sum + Number(bar.dataset.checks || '0'), 0);
-  const barsWithLatency = bars.filter((bar) => Number(bar.dataset.latencyChecks || '0') > 0);
-  const totalLatencyChecks = barsWithLatency.reduce((sum, bar) => sum + Number(bar.dataset.latencyChecks || '0'), 0);
-  const weightedLatency = barsWithLatency.reduce((sum, bar) => sum + (Number(bar.dataset.avgMs || '0') * Number(bar.dataset.latencyChecks || '0')), 0);
-  const minLatency = barsWithLatency.reduce((min, bar) => {
-    const value = Number(bar.dataset.minMs || '0');
-    return min === 0 || (value >= 0 && value < min) ? value : min;
-  }, 0);
-  const maxLatency = barsWithLatency.reduce((max, bar) => {
-    const value = Number(bar.dataset.maxMs || '0');
-    return value > max ? value : max;
-  }, 0);
-  const avgLatency = totalLatencyChecks > 0 ? Math.round(weightedLatency / totalLatencyChecks) : null;
-  trendDetailLatency.textContent = totalLatencyChecks > 0
-    ? `${formatLatency(avgLatency)} / ${formatLatency(minLatency)} / ${formatLatency(maxLatency)}`
-    : '— / — / —';
-  trendDetailChecks.textContent = totalChecks > 0 ? String(totalChecks) : '—';
+  setText('trend-detail-title', trigger.dataset.monitorName || tr('trendTitleFallback', 'Trend details'));
+  const statusSource = trigger.closest('.monitor-card') || trigger.parentElement?.querySelector('.service-cluster-header .status-pill');
+  const statusClass = (statusSource?.className.match(/status-[A-Z]+/) || ['status-UNKNOWN'])[0];
+  const status = setText('trend-detail-status', trigger.dataset.status || tr('statusUnknown', 'Unknown'));
+  status.className = `status-pill ${statusClass}`;
 
-  trendDetailBars.innerHTML = '';
-  trendDetailHistory.innerHTML = '';
+  const target = monitorID ? trigger.dataset.target : '';
+  setText('trend-detail-subtitle', [trigger.dataset.monitorKind, target].filter(Boolean).join(' · '));
+  const message = setText('trend-detail-message', trigger.dataset.lastMessage || '');
+  message.hidden = !message.textContent || (monitorID > 0 && statusClass === 'status-UP');
+  const open = byId('trend-detail-open');
+  open.hidden = !monitorID;
+  if (monitorID) {
+    open.href = `${appBase}monitors/${monitorID}`;
+  }
 
-  if (trendDetailLatencyPlot) {
-    trendDetailLatencyPlot.innerHTML = '';
-  }
-  if (trendDetailLatencyCaption) {
-    trendDetailLatencyCaption.textContent = '—';
-  }
-  if (trendDetailLatencyChart) {
-    trendDetailLatencyChart.hidden = false;
-  }
-  trendDetailLatencyRangeButtons.forEach((button) => {
-    button.dataset.monitorId = Number.isFinite(monitorID) ? String(monitorID) : '';
-  });
-  const initialLatencyRange = normalizeLatencyRange(currentTrend);
-  setLatencyRangeButtonsState(initialLatencyRange, false);
+  // The server label reads "98.33% Uptime / 24h"; the figure is enough, the range is on the strip.
+  const label = trigger.dataset.uptime || '';
+  setText('trend-detail-uptime', (label.match(/^[\d.,]+\s*%/) || ['—'])[0]);
+  const measured = bars.filter((bar) => number(bar, 'latencyChecks') > 0);
+  const latencyChecks = measured.reduce((sum, bar) => sum + number(bar, 'latencyChecks'), 0);
+  const average = measured.reduce((sum, bar) => sum + number(bar, 'avgMs') * number(bar, 'latencyChecks'), 0) / latencyChecks;
+  setText('trend-detail-avg', latencyChecks ? formatMS(Math.round(average)) : '—');
+  setText('trend-detail-min', latencyChecks ? formatMS(Math.min(...measured.map((bar) => number(bar, 'minMs')))) : '—');
+  setText('trend-detail-max', latencyChecks ? formatMS(Math.max(...measured.map((bar) => number(bar, 'maxMs')))) : '—');
+  const checks = bars.reduce((sum, bar) => sum + number(bar, 'checks'), 0);
+  setText('trend-detail-checks', checks ? String(checks) : '—');
+  const lastCheck = new Date(trigger.dataset.lastCheck || '');
+  const known = !Number.isNaN(lastCheck.getTime());
+  const lastCheckCell = setText('trend-detail-last-check', known ? formatElapsedCompact(lastCheck) : '—');
+  lastCheckCell.title = known ? formatters.datetime.format(lastCheck) : '';
+  lastCheckCell.parentElement.hidden = !monitorID;
 
-  bars.forEach((bar) => {
+  const rangeTitle = byId('trend-detail-range-title');
+  rangeTitle.dataset.title ||= rangeTitle.textContent;
+  rangeTitle.textContent = `${rangeTitle.dataset.title} ${trigger.dataset.trendLabel || ''}`.trim();
+  const historyTitle = byId('trend-detail-history-title');
+  historyTitle.dataset.title ||= historyTitle.textContent;
+  historyTitle.textContent = `${historyTitle.dataset.title} ${trigger.dataset.trendLabel || ''}`.trim();
+
+  byId('trend-detail-bars').replaceChildren(...bars.map((bar) => {
     const clone = document.createElement('span');
     clone.className = bar.className;
     clone.title = bar.title;
-    trendDetailBars.appendChild(clone);
-  });
+    return clone;
+  }));
 
-  barsDescending.forEach((bar) => {
-    const row = document.createElement('tr');
-    const when = document.createElement('td');
-    when.textContent = formatDateValue(bar.dataset.bucket, bar.dataset.format || 'hour');
-    const result = document.createElement('td');
-    const latencyChecks = Number(bar.dataset.latencyChecks || '0');
-    if (latencyChecks > 0) {
-      result.textContent = `${bar.dataset.label || '—'} · Ø ${formatLatency(bar.dataset.avgMs)} · Min ${formatLatency(bar.dataset.minMs)} · Max ${formatLatency(bar.dataset.maxMs)}`;
-    } else {
-      result.textContent = bar.dataset.label || tr('trendNoData', 'No data');
-    }
-    row.appendChild(when);
-    row.appendChild(result);
-    trendDetailHistory.appendChild(row);
-  });
+  // Groups have no latency chart; their history comes from the strip.
+  panelElement.hidden = !monitorID;
+  panel.clear();
+  if (monitorID) {
+    historyBody.replaceChildren();
+    setText('trend-detail-history-summary', '');
+  } else {
+    renderHistory(bars.filter((bar) => number(bar, 'checks') > 0).reverse().map((bar) => ({
+      when: period(bar.dataset.bucket, bar.dataset.format),
+      state: ['down', 'degraded'].find((state) => bar.classList.contains(`trend-${state}`)) || 'up',
+      uptime: (bar.dataset.label || '—').match(/^[\d.,]+\s*%|.*/)[0],
+      avg: number(bar, 'latencyChecks') ? formatMS(number(bar, 'avgMs')) : '—',
+      checks: bar.dataset.checks
+    })));
+  }
 
-  trendDetailModal.showModal();
-  loadTrendLatencyRange(monitorID, initialLatencyRange);
+  modal.showModal();
+  modal.scrollTop = 0;
+
+  // Ticks need the laid-out width, so they come after showModal.
+  const times = bars.map((bar) => Date.parse(bar.dataset.bucket || ''));
+  if (times.length > 1) {
+    renderTimeAxis(byId('trend-detail-bar-ticks'), times[0], times[times.length - 1] * 2 - times[times.length - 2]);
+  }
+  if (monitorID) {
+    panel.load(monitorID, currentTrend);
+  }
 };
 
 export function initTrendDetail() {
-  bindDialogBackdropClose(trendDetailModal);
-
-  trendDetailClose?.addEventListener('click', () => trendDetailModal?.close());
-  trendDetailLatencyRangeButtons.forEach((button) => {
-    button.addEventListener('click', () => {
-      const monitorID = Number.parseInt(button.dataset.monitorId || '', 10);
-      const rangeValue = normalizeLatencyRange(button.dataset.range || '1h');
-      loadTrendLatencyRange(monitorID, rangeValue);
-    });
+  if (!modal) {
+    return;
+  }
+  panel = initLatencyPanel(panelElement, historyFromLatency);
+  bindDialogBackdropClose(modal);
+  byId('trend-detail-close').addEventListener('click', () => modal.close());
+  // Live updates may have replaced the strip that opened the sheet; keep focus on its successor.
+  modal.addEventListener('close', () => {
+    if (returnTo && document.activeElement === document.body) {
+      document.querySelector(returnTo)?.focus();
+    }
   });
 }

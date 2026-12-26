@@ -1,4 +1,23 @@
+{{define "icon_plus"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{end}}
+{{define "icon_edit"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"/></svg>{{end}}
+{{define "icon_copy"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V5a1 1 0 0 1 1-1h10v1"/></svg>{{end}}
+{{define "icon_up"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>{{end}}
+{{define "icon_down"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>{{end}}
+{{define "icon_mute"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg>{{end}}
+{{define "icon_sound"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg>{{end}}
+{{define "icon_wrench"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6a5 5 0 0 0-7 7L3 17l4 4 4-4a5 5 0 0 0 7-7l-4 4-4-4 4-4z"/></svg>{{end}}
+{{define "icon_pause"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg>{{end}}
+{{define "icon_play"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>{{end}}
+{{define "icon_trash"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>{{end}}
+{{define "icon_arrow_right"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{{end}}
 {{define "dashboard_board"}}<section id="dashboard-live-board" class="card stack dashboard-board">
+  <div class="board-head" aria-hidden="true">
+    <span class="board-head-service">{{index $.Translations "dashboard.board.col_service"}}</span>
+    <span class="board-head-axis"></span>
+    <span class="board-head-latency">{{index $.Translations "dashboard.board.col_latency"}}</span>
+    <span class="board-head-uptime">{{index $.Translations "dashboard.board.col_uptime"}}</span>
+    <span class="board-head-status">{{index $.Translations "dashboard.board.col_status"}}</span>
+  </div>
   {{range .MonitorGroups}}
   <section class="monitor-group {{.AccentClass}} stack">
     {{if .Monitors}}
@@ -8,23 +27,26 @@
         <div class="service-cluster" {{if $.CanWrite}}draggable="true"{{end}} data-group="{{.Title}}">
           <details class="service-toggle" {{if .Open}}open{{end}} data-group="{{.Title}}">
             <summary class="service-cluster-header">
-              {{if .IconURL}}<img class="group-icon" src="{{.IconURL}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
-              <h2 class="service-title">{{.Title}}</h2>
-              {{if ne .StatusLabel "UP"}}<span class="service-status-info">{{.StatusInfo}}</span>{{end}}
-              <span class="service-count" role="img" aria-label="{{printf (index $.Translations "dashboard.group.monitor_count_aria") (len .Monitors)}}">{{len .Monitors}}</span>
+              <span class="service-heading">
+                {{if .IconURL}}<img class="group-icon" src="{{.IconURL}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{end}}
+                <h2 class="service-title">{{.Title}}</h2>
+                <span class="service-count" role="img" aria-label="{{printf (index $.Translations "dashboard.group.monitor_count_aria") (len .Monitors)}}">{{len .Monitors}}</span>
+                {{if ne .StatusLabel "UP"}}<span class="service-status-info" title="{{index $.Translations .StatusInfo}}">{{index $.Translations .StatusInfo}}</span>{{end}}
+              </span>
+              <span class="service-uptime">{{.UptimeShort}}</span>
               <span class="status-pill {{.StatusClass}}">{{if eq .StatusLabel "MAINTENANCE"}}{{index $.Translations "status.maintenance"}}{{else}}{{.StatusLabel}}{{end}}</span>
             </summary>
           </details>
           {{if $.CanWrite}}
           <details class="action-menu">
-          <summary class="action-menu-trigger" aria-label="{{printf (index $.Translations "dashboard.group.actions_aria") .Title}}">⋯</summary>
+          <summary class="action-menu-trigger" aria-label="{{printf (index $.Translations "dashboard.group.actions_aria") .Title}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
           <div class="action-menu-list">
             <button
               class="action-menu-item group-settings"
               type="button"
               data-group="{{.Title}}"
               data-icon-slug="{{.IconSlug}}"
-              aria-label="{{printf (index $.Translations "dashboard.group.configure_icon_aria") .Title}}">{{index $.Translations "dashboard.group.settings"}}</button>
+              aria-label="{{printf (index $.Translations "dashboard.group.configure_icon_aria") .Title}}">{{template "icon_settings"}}<span>{{index $.Translations "dashboard.group.settings"}}</span></button>
             {{if $.HasRemoteNodes}}
             <form method="post" action="{{$.AppBase}}groups/reassign-executor" class="action-menu-form js-async-action group-reassign-form">
               <input type="hidden" name="group" value="{{.Title}}">
@@ -39,7 +61,7 @@
             {{end}}
             <form method="post" action="{{$.AppBase}}groups/delete" class="action-menu-form" data-confirm="{{index $.Translations "dashboard.group.delete_confirm"}}">
               <input type="hidden" name="group" value="{{.Title}}">
-              <button class="action-menu-item action-menu-item-danger" type="submit">{{index $.Translations "dashboard.group.delete"}}</button>
+              <button class="action-menu-item action-menu-item-danger" type="submit">{{template "icon_trash"}}<span>{{index $.Translations "dashboard.group.delete"}}</span></button>
             </form>
           </div>
           </details>
@@ -52,14 +74,14 @@
             data-monitor-kind="{{index $.Translations "dashboard.group.kind_service"}}"
             data-target="{{.Title}}"
             data-status="{{.StatusLabel}}"
-            data-uptime="{{.UptimeLabel}}"
+            data-uptime="{{if eq .UptimeLabel "Keine Daten"}}{{index $.Translations "dashboard.trend_detail.no_data"}}{{else}}{{.UptimeLabel}}{{end}}"
             data-trend-label="{{.TrendLabel}}"
             data-last-check=""
-            data-last-message="{{.StatusInfo}}"
+            data-last-message="{{index $.Translations .StatusInfo}}"
             aria-label="{{printf (index $.Translations "dashboard.trend_detail.open_for") .Title}}">
             <div class="trend-bars" aria-label="{{printf (index $.Translations "dashboard.trend.aria") .TrendLabel}}">
               {{range .TrendPoints}}
-              <span class="trend-bar {{.Class}}" data-bucket="{{.BucketRaw}}" data-label="{{.Label}}" data-format="{{.Format}}" data-checks="{{.Checks}}" data-latency-checks="{{.LatencyChecks}}" data-avg-ms="{{.AvgMS}}" data-min-ms="{{.MinMS}}" data-max-ms="{{.MaxMS}}"></span>
+              <span class="trend-bar {{.Class}}" data-bucket="{{.BucketRaw}}" data-label="{{if eq .Label "Keine Daten"}}{{index $.Translations "dashboard.trend_detail.no_data"}}{{else}}{{.Label}}{{end}}" data-format="{{.Format}}" data-uptime-pct="{{.Percent}}" data-checks="{{.Checks}}" data-latency-checks="{{.LatencyChecks}}" data-avg-ms="{{.AvgMS}}" data-min-ms="{{.MinMS}}" data-max-ms="{{.MaxMS}}"></span>
               {{end}}
             </div>
           </button>
@@ -68,14 +90,16 @@
           {{end}}
           <div class="monitor-grid">
       {{range .Monitors}}
-      <article class="card monitor-card {{.StatusClass}}" {{if $.CanWrite}}draggable="true"{{end}} data-monitor-id="{{.ID}}" data-group="{{$serviceTitle}}" data-interval-seconds="{{.IntervalSeconds}}" data-last-check="{{.LastCheckedAtRaw}}" data-status="{{.StatusClass}}" data-executor="{{.ExecutorValue}}" data-search="{{.Name}} {{.Target}} {{$serviceTitle}} {{.Kind}}">
+      <article class="monitor-card {{.StatusClass}}" {{if $.CanWrite}}draggable="true"{{end}} data-monitor-id="{{.ID}}" data-group="{{$serviceTitle}}" data-interval-seconds="{{.IntervalSeconds}}" data-last-check="{{.LastCheckedAtRaw}}" data-status="{{.StatusClass}}" data-executor="{{.ExecutorValue}}" data-search="{{.Name}} {{.Target}} {{$serviceTitle}} {{.Kind}}">
         <div class="monitor-card-header">
           {{if $.CanWrite}}<input type="checkbox" class="bulk-select" value="{{.ID}}" aria-label="{{printf (index $.Translations "dashboard.bulk.select_aria") .Name}}">{{end}}
           <div class="monitor-card-heading">
               <h3><a class="monitor-detail-link" href="{{$.AppBase}}monitors/{{.ID}}">{{.Name}}</a></h3>
-            <p class="muted compact monitor-meta-desktop">{{.Kind}}{{if .TLSMode}} / {{.TLSMode}}{{end}} · {{index $.Translations "dashboard.monitor.every"}} {{.Interval}} · {{index $.Translations "dashboard.monitor.timeout"}} {{.Timeout}}</p>
+            <p class="muted compact monitor-meta-desktop" title="{{.Kind}}{{if .TLSMode}} / {{.TLSMode}}{{end}} · {{index $.Translations "dashboard.monitor.every"}} {{.Interval}} · {{index $.Translations "dashboard.monitor.timeout"}} {{.Timeout}}">{{.Kind}}{{if .TLSMode}} / {{.TLSMode}}{{end}} · {{index $.Translations "dashboard.monitor.every"}} {{.Interval}}{{if .LastLatency}}<span class="monitor-meta-latency"> · {{.LastLatency}}</span>{{end}}</p>
             {{if .Muted}}<span class="muted-badge monitor-mute-desktop" title="{{index $.Translations "dashboard.monitor.muted_until"}} {{.MutedUntilLabel}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg><time class="client-time" datetime="{{.MutedUntilRaw}}" data-format="hour">{{.MutedUntilLabel}}</time></span>{{end}}
           </div>
+          <span class="monitor-latency" title="{{.LastLatency}}">{{.LastLatency}}</span>
+          <span class="monitor-uptime">{{.UptimeShort}}</span>
           <div class="monitor-header-right">
             {{if and $.CanWrite (ne .ExecutorKind "remote")}}
             <button
@@ -83,19 +107,19 @@
               type="button"
               data-check-monitor-id="{{.ID}}"
               aria-label="{{printf (index $.Translations "dashboard.monitor.check_now_aria") .Name}}"
-              title="{{index $.Translations "dashboard.monitor.check_now"}}"></button>
+              title="{{index $.Translations "dashboard.monitor.check_now"}}">{{template "icon_refresh"}}</button>
             {{else}}
-            <span class="monitor-cycle-indicator" aria-hidden="true"></span>
+            <span class="monitor-cycle-indicator" aria-hidden="true">{{template "icon_refresh"}}</span>
             {{end}}
             <span class="status-pill monitor-status-pill {{.StatusClass}}"{{if .InMaintenance}} title="{{.MaintenanceTitle}}"{{end}}>{{if .InMaintenance}}{{index $.Translations "status.maintenance"}}{{else}}{{.StatusLabel}}{{end}}</span>
             {{if $.CanWrite}}
             <details class="action-menu">
-              <summary class="action-menu-trigger" aria-label="{{printf (index $.Translations "dashboard.monitor.actions_aria") .Name}}">⋯</summary>
+              <summary class="action-menu-trigger" aria-label="{{printf (index $.Translations "dashboard.monitor.actions_aria") .Name}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
               <div class="action-menu-list">
                 {{if ne .ExecutorKind "remote"}}
                 <form method="post" action="{{$.AppBase}}monitors/check-now" class="action-menu-form js-async-action monitor-check-now-menu">
                   <input type="hidden" name="id" value="{{.ID}}">
-                  <button class="action-menu-item" type="submit">{{index $.Translations "dashboard.monitor.check_now"}}</button>
+                  <button class="action-menu-item" type="submit">{{template "icon_refresh"}}<span>{{index $.Translations "dashboard.monitor.check_now"}}</span></button>
                 </form>
                 {{end}}
                 <button
@@ -130,33 +154,34 @@
                   data-remind-every="{{.RemindEveryMinutes}}"
                   data-cert-warning-days="{{.CertWarningDays}}"
                   data-heartbeat-url="{{.HeartbeatURL}}">
-                  {{index $.Translations "common.edit"}}
+                  {{template "icon_edit"}}<span>{{index $.Translations "common.edit"}}</span>
                 </button>
-                <button class="action-menu-item clone-monitor" type="button">{{index $.Translations "dashboard.monitor.clone"}}</button>
+                <button class="action-menu-item clone-monitor" type="button">{{template "icon_copy"}}<span>{{index $.Translations "dashboard.monitor.clone"}}</span></button>
                 <form method="post" action="{{$.AppBase}}monitors/reorder" class="action-menu-form js-async-action">
                   <input type="hidden" name="id" value="{{.ID}}">
                   <input type="hidden" name="group" value="{{$serviceTitle}}">
                   <input type="hidden" name="direction" value="up">
                   <input type="hidden" name="trend" value="{{$.TrendValue}}">
-                  <button class="action-menu-item" type="submit">{{index $.Translations "dashboard.monitor.move_up"}}</button>
+                  <button class="action-menu-item" type="submit">{{template "icon_up"}}<span>{{index $.Translations "dashboard.monitor.move_up"}}</span></button>
                 </form>
                 <form method="post" action="{{$.AppBase}}monitors/reorder" class="action-menu-form js-async-action">
                   <input type="hidden" name="id" value="{{.ID}}">
                   <input type="hidden" name="group" value="{{$serviceTitle}}">
                   <input type="hidden" name="direction" value="down">
                   <input type="hidden" name="trend" value="{{$.TrendValue}}">
-                  <button class="action-menu-item" type="submit">{{index $.Translations "dashboard.monitor.move_down"}}</button>
+                  <button class="action-menu-item" type="submit">{{template "icon_down"}}<span>{{index $.Translations "dashboard.monitor.move_down"}}</span></button>
                 </form>
+                <hr class="action-menu-separator">
                 {{if .Muted}}
                 <form method="post" action="{{$.AppBase}}monitors/bulk" class="action-menu-form js-async-action">
                   <input type="hidden" name="id" value="{{.ID}}">
                   <input type="hidden" name="action" value="unmute">
-                  <button class="action-menu-item" type="submit">{{index $.Translations "dashboard.monitor.unmute"}}</button>
+                  <button class="action-menu-item" type="submit">{{template "icon_sound"}}<span>{{index $.Translations "dashboard.monitor.unmute"}}</span></button>
                 </form>
                 {{else}}
                 <form method="post" action="{{$.AppBase}}monitors/bulk" class="action-menu-form js-async-action action-menu-mute">
                   <input type="hidden" name="id" value="{{.ID}}">
-                  <span class="action-menu-label">{{index $.Translations "dashboard.monitor.mute"}}</span>
+                  {{template "icon_mute"}}<span class="action-menu-label">{{index $.Translations "dashboard.monitor.mute"}}</span>
                   <button class="action-menu-chip" type="submit" name="action" value="mute_1h">1h</button>
                   <button class="action-menu-chip" type="submit" name="action" value="mute_8h">8h</button>
                   <button class="action-menu-chip" type="submit" name="action" value="mute_24h">24h</button>
@@ -164,17 +189,18 @@
                 {{end}}
                 <form method="post" action="{{$.AppBase}}monitors/bulk" class="action-menu-form js-async-action">
                   <input type="hidden" name="id" value="{{.ID}}">
-                  <button class="action-menu-item" type="submit" name="action" value="maintenance_1h">{{index $.Translations "dashboard.monitor.maintenance_1h"}}</button>
+                  <button class="action-menu-item" type="submit" name="action" value="maintenance_1h">{{template "icon_wrench"}}<span>{{index $.Translations "dashboard.monitor.maintenance_1h"}}</span></button>
                 </form>
-                <a href="{{$.AppBase}}monitors/export?id={{.ID}}" class="action-menu-item">{{index $.Translations "dashboard.monitor.export"}}</a>
                 <form method="post" action="{{$.AppBase}}monitors/enabled" class="action-menu-form js-async-action">
                   <input type="hidden" name="id" value="{{.ID}}">
                   <input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
-                  <button class="action-menu-item" type="submit">{{if .Enabled}}{{index $.Translations "dashboard.monitor.pause"}}{{else}}{{index $.Translations "dashboard.monitor.enable"}}{{end}}</button>
+                  <button class="action-menu-item" type="submit">{{if .Enabled}}{{template "icon_pause"}}<span>{{index $.Translations "dashboard.monitor.pause"}}</span>{{else}}{{template "icon_play"}}<span>{{index $.Translations "dashboard.monitor.enable"}}</span>{{end}}</button>
                 </form>
+                <a href="{{$.AppBase}}monitors/export?id={{.ID}}" class="action-menu-item">{{template "icon_export"}}<span>{{index $.Translations "dashboard.monitor.export"}}</span></a>
+                <hr class="action-menu-separator">
                 <form method="post" action="{{$.AppBase}}monitors/delete" class="action-menu-form js-async-action" data-confirm="{{index $.Translations "dashboard.monitor.delete_confirm"}}">
                   <input type="hidden" name="id" value="{{.ID}}">
-                  <button class="action-menu-item action-menu-item-danger" type="submit">{{index $.Translations "common.delete"}}</button>
+                  <button class="action-menu-item action-menu-item-danger" type="submit">{{template "icon_trash"}}<span>{{index $.Translations "common.delete"}}</span></button>
                 </form>
               </div>
             </details>
@@ -190,14 +216,14 @@
           data-monitor-kind="{{.Kind}}"
           data-target="{{.TargetLabel}}"
           data-status="{{.StatusLabel}}"
-          data-uptime="{{.UptimeLabel}}"
+          data-uptime="{{if eq .UptimeLabel "Keine Daten"}}{{index $.Translations "dashboard.trend_detail.no_data"}}{{else}}{{.UptimeLabel}}{{end}}"
           data-trend-label="{{.TrendLabel}}"
           data-last-check="{{.LastCheckedAtRaw}}"
           data-last-message="{{.LastMessage}}"
           aria-label="{{printf (index $.Translations "dashboard.trend_detail.open_for") .Name}}">
           <div class="trend-bars" aria-label="{{printf (index $.Translations "dashboard.trend.aria") .TrendLabel}}">
             {{range .TrendPoints}}
-            <span class="trend-bar {{.Class}}" data-bucket="{{.BucketRaw}}" data-label="{{.Label}}" data-format="{{.Format}}" data-checks="{{.Checks}}" data-latency-checks="{{.LatencyChecks}}" data-avg-ms="{{.AvgMS}}" data-min-ms="{{.MinMS}}" data-max-ms="{{.MaxMS}}"></span>
+            <span class="trend-bar {{.Class}}" data-bucket="{{.BucketRaw}}" data-label="{{if eq .Label "Keine Daten"}}{{index $.Translations "dashboard.trend_detail.no_data"}}{{else}}{{.Label}}{{end}}" data-format="{{.Format}}" data-uptime-pct="{{.Percent}}" data-checks="{{.Checks}}" data-latency-checks="{{.LatencyChecks}}" data-avg-ms="{{.AvgMS}}" data-min-ms="{{.MinMS}}" data-max-ms="{{.MaxMS}}"></span>
             {{end}}
           </div>
         </button>
@@ -219,8 +245,9 @@
               <strong class="break-all">{{.TargetLabel}}</strong>
             </div>
             <div class="monitor-diagnostics {{.StatusClass}}">
-              <span class="muted">{{index $.Translations "common.status"}}</span>
-              <strong title="{{.StatusSummary}}">{{.StatusSummary}}</strong>
+              <span class="muted">{{index $.Translations "dashboard.monitor.message"}}</span>
+              {{$summary := or (index $.Translations .StatusSummary) .StatusSummary}}
+              <strong title="{{$summary}}">{{$summary}}</strong>
             </div>
           </div>
           {{if $.HasRemoteNodes}}
@@ -235,10 +262,12 @@
               <span class="muted">{{index $.Translations "dashboard.trend_detail.latency"}}</span>
               <strong>{{if .LastLatency}}{{.LastLatency}}{{else}}—{{end}}</strong>
             </div>
+            {{if and (eq .KindValue "https" "sdns") .HTTPStatusCode}}
             <div class="monitor-metric">
               <span class="muted">{{index $.Translations "dashboard.monitor.result"}}</span>
-              <strong>{{if eq .KindValue "https" "sdns"}}{{if .HTTPStatusCode}}HTTP {{.HTTPStatusCode}}{{else}}{{if .InMaintenance}}{{index $.Translations "status.maintenance"}}{{else}}{{.StatusLabel}}{{end}}{{end}}{{else}}{{if .InMaintenance}}{{index $.Translations "status.maintenance"}}{{else}}{{.StatusLabel}}{{end}}{{end}}</strong>
+              <strong>HTTP {{.HTTPStatusCode}}</strong>
             </div>
+            {{end}}
             <div class="monitor-metric">
               <span class="muted">{{index $.Translations "dashboard.trend_detail.last_check"}}</span>
               <strong>{{if .LastCheckedAtRaw}}<time class="client-time" datetime="{{.LastCheckedAtRaw}}" data-format="relative-age">{{.LastCheckedAt}}</time>{{else}}—{{end}}</strong>
@@ -271,8 +300,21 @@
         </div>
         {{end}}
     </div>
+    <div class="board-axis" aria-hidden="true"><span><span>{{printf (index $.Translations "dashboard.board.axis_ago") $.TrendLabel}}</span><span>{{index $.Translations "dashboard.board.axis_now"}}</span></span></div>
     {{else}}
-    <p class="muted">{{.EmptyText}}</p>
+    {{if not .Services}}
+    <div class="board-empty-state">
+      <h2>{{index $.Translations "dashboard.board.empty_title"}}</h2>
+      {{if $.CanWrite}}
+      <p>{{index $.Translations "dashboard.board.empty_text"}}</p>
+      <button type="button" class="button js-open-create">{{template "icon_plus"}}<span>{{index $.Translations "dashboard.topbar.create_monitor"}}</span></button>
+      {{else}}
+      <p>{{index $.Translations "dashboard.board.empty_readonly"}}</p>
+      {{end}}
+    </div>
+    {{else}}
+    <p class="muted board-empty">{{.EmptyText}}</p>
+    {{end}}
     {{end}}
   </section>
   {{end}}

@@ -14,10 +14,25 @@ import {
 import { monitorCreateTitleFallback, monitorEditTitleFallback, tr } from './i18n.js';
 import { fillHeartbeat, resetHeartbeat } from './monitor-heartbeat.js';
 import { applyKindRules } from './monitor-kind-rules.js';
+import { onDialogOpen } from './monitor-form-ux.js';
 import {
   defaultUDPPortForCheck, normalizeDNSRecordType, normalizeUDPCheck, parseDNSTarget,
   parseHTTPURLTarget, parseHostPort, parseSDNSMode, parseSDNSTarget
 } from './monitor-target.js';
+
+// Alert and certificate fields that have no kind rules of their own. `data` is the edit
+// button's dataset, empty for a new monitor.
+const fillAdvanced = (data) => {
+  const set = (id, value) => {
+    const field = document.getElementById(id);
+    if (field) {
+      field.value = value;
+    }
+  };
+  set('monitor-cert-warning-days', data.certWarningDays || '7');
+  set('monitor-confirm-after', data.confirmAfter || '1');
+  set('monitor-remind-every', data.remindEvery || '0');
+};
 
 export const openCreate = () => {
   if (!title || !idField || !nameField || !groupField || !kindField || !tlsModeField || !targetField || !intervalField || !timeoutField || !expectedStatusField || !expectedTextField || !enabledField || !notifyField || !dialog) {
@@ -141,8 +156,10 @@ export const openCreate = () => {
   if (retryCountField) retryCountField.value = '0';
   if (retryIntervalField) retryIntervalField.value = '0';
   resetHeartbeat();
+  fillAdvanced({});
   applyKindRules();
   dialog.showModal();
+  onDialogOpen('create');
 };
 
 export const openEdit = (button) => {
@@ -450,6 +467,8 @@ export const openEdit = (button) => {
   if (retryCountField) retryCountField.value = button.dataset.retryCount || '0';
   if (retryIntervalField) retryIntervalField.value = button.dataset.retryInterval || '0';
   fillHeartbeat(button);
+  fillAdvanced(button.dataset);
   applyKindRules();
   dialog.showModal();
+  onDialogOpen('edit');
 };

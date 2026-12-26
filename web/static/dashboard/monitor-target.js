@@ -171,11 +171,14 @@ export const parseHTTPURLTarget = (value) => {
     const parsed = new URL(raw);
     const protocol = String(parsed.protocol || '').toLowerCase();
     const scheme = protocol === 'http:' ? 'http' : 'https';
+    const path = `${parsed.pathname || ''}${parsed.search || ''}`;
     return {
       scheme,
-      host: String(parsed.hostname || '').trim(),
+      // new URL() keeps the brackets around IPv6; the host field holds the bare address.
+      host: String(parsed.hostname || '').trim().replace(/^\[/, '').replace(/\]$/, ''),
       port: String(parsed.port || '').trim(),
-      path: `${parsed.pathname || ''}${parsed.search || ''}`
+      // Do not invent a "/" the stored target never had.
+      path: path === '/' && !/^[a-z]+:\/\/[^/?#]+\//i.test(raw) ? '' : path
     };
   } catch (_) {
     return { scheme: 'https', host: '', port: '', path: '' };
@@ -188,10 +191,9 @@ const formatHTTPHostPort = (hostValue, portValue) => {
   if (!host) {
     return '';
   }
-  if (!port) {
-    return host;
-  }
-  return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`;
+  // Two colons or more: an IPv6 address. One colon is a host:port that was not split yet.
+  const bracketed = host.indexOf(':') !== host.lastIndexOf(':') ? `[${host}]` : host;
+  return port ? `${bracketed}:${port}` : bracketed;
 };
 
 export const composeHTTPSMonitorTarget = () => {

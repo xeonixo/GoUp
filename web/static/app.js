@@ -139,17 +139,6 @@
       }
     });
 
-    const boardSearch = document.getElementById('board-search');
-    if (boardSearch instanceof HTMLInputElement && boardSearch.dataset.mobilePlaceholder) {
-      const mobileSearchQuery = window.matchMedia('(max-width: 430px)');
-      const desktopPlaceholder = boardSearch.placeholder;
-      const syncSearchPlaceholder = () => {
-        boardSearch.placeholder = mobileSearchQuery.matches ? boardSearch.dataset.mobilePlaceholder : desktopPlaceholder;
-      };
-      mobileSearchQuery.addEventListener('change', syncSearchPlaceholder);
-      syncSearchPlaceholder();
-    }
-
     const sheetQuery = window.matchMedia('(max-width: 1024px)');
     const compactNavQuery = window.matchMedia('(max-width: 768px)');
     const hamburger = document.getElementById('topbar-hamburger');
@@ -367,12 +356,12 @@
       return;
     }
     event.preventDefault();
-    const originalLabel = trigger.textContent;
+    const original = Array.from(trigger.childNodes);
     const done = () => {
       const copiedLabel = trigger.getAttribute('data-copied-label');
       if (copiedLabel) {
         trigger.textContent = copiedLabel;
-        window.setTimeout(() => { trigger.textContent = originalLabel; }, 2000);
+        window.setTimeout(() => { trigger.replaceChildren(...original); }, 2000);
       }
     };
     source.select();

@@ -1,110 +1,3 @@
-.trend-detail-latency-axis {
-  font-size: 0.78rem;
-  color: rgba(var(--rgb-text), 0.78);
-}
-
-.trend-detail-latency-axis-y {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-width: 3rem;
-  text-align: right;
-  padding: 0.1rem 0;
-  line-height: 1.1;
-}
-
-.trend-detail-latency-axis-x {
-  margin-top: 0.12rem;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.15rem 0.5rem;
-  line-height: 1.1;
-}
-
-#trend-detail-latency-y-max {
-  text-align: right;
-}
-
-#trend-detail-latency-y-mid {
-  text-align: right;
-}
-
-#trend-detail-latency-y-min {
-  text-align: right;
-}
-
-#trend-detail-latency-x-start {
-  grid-column: 1;
-  text-align: left;
-}
-
-#trend-detail-latency-x-end {
-  grid-column: 2;
-  text-align: right;
-}
-
-.trend-detail-latency-tooltip {
-  position: absolute;
-  z-index: 4;
-  max-width: 220px;
-  padding: 0.25rem 0.4rem;
-  border-radius: var(--radius-control);
-  border: 1px solid rgba(var(--rgb-line-soft), 0.95);
-  background: rgba(var(--rgb-surface), 0.95);
-  color: var(--text);
-  font-size: 0.78rem;
-  line-height: 1.2;
-  pointer-events: none;
-  white-space: nowrap;
-  box-shadow: 0 8px 18px rgba(var(--rgb-shadow), 0.35);
-}
-
-#trend-detail-latency-caption:empty {
-  display: none;
-}
-
-.latency-bar {
-  border-radius: 2px;
-  background: rgba(var(--rgb-accent), 0.75);
-}
-
-.latency-avg-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  border-top: 1px dashed rgba(var(--rgb-warn), 0.95);
-  pointer-events: none;
-  transition: border-top-color 0.15s ease, border-top-width 0.15s ease;
-}
-
-.latency-avg-line.is-hovered {
-  border-top-width: 2px;
-  border-top-color: rgba(var(--rgb-warn), 1);
-}
-
-.latency-avg-hit {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 10px;
-  background: transparent;
-  cursor: help;
-}
-
-.latency-avg-label {
-  position: absolute;
-  right: 0.35rem;
-  z-index: 3;
-  padding: 0.08rem 0.28rem;
-  border-radius: var(--radius-chip);
-  border: 1px solid rgba(var(--rgb-warn), 0.8);
-  background: rgba(var(--rgb-bg), 0.8);
-  color: rgba(var(--rgb-warn), 0.98);
-  font-size: 0.78rem;
-  line-height: 1;
-  pointer-events: none;
-}
-
 .table-wrap {
   overflow-x: auto;
 }
@@ -129,17 +22,10 @@ th {
 }
 
 .status-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.28rem 0.75rem;
-  border-radius: var(--radius-pill);
-  font-size: 0.78rem;
-  font-weight: 700;
-  min-width: 7.2rem;
-  text-align: center;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 500;
   flex-shrink: 0;
-  border: 1px solid rgba(var(--rgb-muted), 0.25);
 }
 
 .action-menu {
@@ -314,42 +200,25 @@ th {
   justify-content: flex-end;
 }
 
-.status-pill.status-UP {
-  /* Healthy is quiet, broken is loud: UP is text only, DOWN is the one solid pill. */
-  background: transparent;
-  color: var(--success);
-  border-color: transparent;
-}
-
 .status-pill.status-DOWN {
-  background: var(--danger);
-  color: var(--on-danger);
-  border-color: transparent;
-}
-
-/* Tables list the past: plain colored text, the solid pill means down right now. */
-td .status-pill[class*="status-"],
-td .history-status-badge[class*="status-"] {
-  min-width: 0;
-  padding: 0;
-  border-color: transparent;
-  background: transparent;
-}
-
-td .status-pill.status-DOWN,
-td .history-status-badge.status-DOWN {
   color: var(--danger);
 }
 
 .status-pill.status-DEGRADED {
-  background: rgba(var(--rgb-warn), 0.15);
   color: var(--warning);
-  border-color: rgba(var(--rgb-warn), 0.34);
 }
 
-.status-pill.status-UNKNOWN,
-.status-pill.status-PAUSED {
-  border-color: rgba(var(--rgb-muted), 0.28);
+/* History badges in tables list the past: plain colored text. */
+td .history-status-badge[class*="status-"] {
+  min-width: 0;
+  padding-block: 0;
+  padding-right: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+td .history-status-badge.status-DOWN {
+  color: var(--danger);
 }
 
 @media (prefers-reduced-motion: reduce) {

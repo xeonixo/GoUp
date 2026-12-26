@@ -8,8 +8,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="{{if .AppTitle}}{{.AppTitle}}{{else}}GoUp{{end}}">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1020">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6fb">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141415">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
   <title>{{.Title}}</title>
   <meta name="color-scheme" content="light dark">
   <script src="/static/theme.js?v={{$.AssetVersion}}"></script>
@@ -34,7 +34,6 @@
       <span class="subtitle topbar-subtitle"><span class="subtitle-prefix">{{index $.Translations "layout.tenant_prefix"}}</span> {{if .User.TenantName}}{{.User.TenantName}}{{else}}{{.User.TenantSlug}}{{end}}</span>
       {{end}}
     </div>
-    {{block "topbar_primary" .}}{{end}}
     <button class="topbar-hamburger" id="topbar-hamburger" type="button" aria-label="{{index $.Translations "layout.menu_open_aria"}}" data-menu-open-label="{{index $.Translations "layout.menu_open_aria"}}" data-menu-close-label="{{index $.Translations "layout.menu_close_aria"}}" aria-expanded="false" aria-controls="topbar-collapsible">
       <span class="hamburger-line"></span>
       <span class="hamburger-line"></span>
@@ -103,6 +102,7 @@
         {{end}}
       </nav>
     </div>
+    {{block "topbar_primary" .}}{{end}}
   </header>
   {{end}}
   <main class="container" id="main-content" tabindex="-1">
@@ -129,6 +129,7 @@
 {{define "icon_export"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>{{end}}
 {{define "icon_import"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 13v7h14v-7"/></svg>{{end}}
 {{define "icon_chevron"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>{{end}}
+{{define "icon_search"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>{{end}}
 {{define "icon_details"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>{{end}}
 {{define "icon_nav_general"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg>{{end}}
 {{define "icon_nav_tenants"}}<svg class="icon nav-link-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L3 8l9 5 9-5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>{{end}}

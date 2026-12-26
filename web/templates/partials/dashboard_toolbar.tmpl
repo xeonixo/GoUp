@@ -1,34 +1,33 @@
 {{define "dashboard_toolbar"}}<div class="board-toolbar" id="board-toolbar" role="search">
-  <input type="search" id="board-search" class="board-search" placeholder="{{index $.Translations "dashboard.filter.search_placeholder"}}" aria-label="{{index $.Translations "dashboard.filter.search_placeholder"}}" data-mobile-placeholder="{{index $.Translations "dashboard.filter.search_placeholder_mobile"}}" autocomplete="off" enterkeyhint="search">
-  <div class="board-filter-scroller">
-    <div class="board-filter-row">
-      <div class="board-status-filter" role="group" aria-label="{{index $.Translations "dashboard.filter.status_aria"}}">
-        <button type="button" class="button button-small" data-status-filter="all" aria-pressed="true">{{index $.Translations "dashboard.filter.all"}}</button>
-        <button type="button" class="button button-small button-secondary" data-status-filter="problems" aria-pressed="false">{{index $.Translations "dashboard.filter.problems"}}</button>
-        <button type="button" class="button button-small button-secondary" data-status-filter="paused" aria-pressed="false">{{index $.Translations "dashboard.filter.paused"}}</button>
-      </div>
-      <div class="trend-range-toggle board-trend-range" role="group" aria-label="{{index $.Translations "dashboard.topbar.trend_range"}}">
-        {{range .TrendRanges}}
-        <a href="{{$.AppBase}}?trend={{.Value}}" class="button button-small {{if not .Selected}}button-secondary{{end}}" {{if .Selected}}aria-current="page"{{end}}>{{.Label}}</a>
-        {{end}}
-      </div>
-      {{if .HasRemoteNodes}}
-      <label class="board-node-filter">
-        <span class="sr-only">{{index $.Translations "dashboard.filter.node_aria"}}</span>
-        <select id="board-node-filter" aria-label="{{index $.Translations "dashboard.filter.node_aria"}}">
-          <option value="all">{{index $.Translations "dashboard.filter.node_all"}}</option>
-          <option value="local">{{index $.Translations "dashboard.modal.executor_local"}}</option>
-          {{range .MonitorExecutors}}{{if ne .Value "local"}}
-          <option value="{{.Value}}">{{.Label}}</option>
-          {{end}}{{end}}
-        </select>
-      </label>
-      {{end}}
-      {{if .CanWrite}}
-      <button type="button" class="button button-small button-secondary" id="bulk-toggle" aria-pressed="false">{{index $.Translations "dashboard.bulk.select"}}</button>
-      {{end}}
-    </div>
+  <div class="board-search-field">
+    {{template "icon_search"}}
+    <input type="search" id="board-search" class="board-search" placeholder="{{index $.Translations "dashboard.filter.search_placeholder"}}" aria-label="{{index $.Translations "dashboard.filter.search_placeholder"}}" aria-keyshortcuts="/" autocomplete="off" enterkeyhint="search">
+    <kbd aria-hidden="true">/</kbd>
   </div>
-  <p class="board-filter-scroll-hint muted">{{index $.Translations "dashboard.filter.scroll_hint"}}</p>
+  <div class="board-status-filter" role="group" aria-label="{{index $.Translations "dashboard.filter.status_aria"}}">
+    <button type="button" class="button button-small" data-status-filter="all" aria-pressed="true">{{index $.Translations "dashboard.filter.all"}}</button>
+    <button type="button" class="button button-small button-secondary" data-status-filter="problems" aria-pressed="false">{{index $.Translations "dashboard.filter.problems"}}</button>
+    <button type="button" class="button button-small button-secondary" data-status-filter="paused" aria-pressed="false">{{index $.Translations "dashboard.filter.paused"}}</button>
+  </div>
+  {{if .HasRemoteNodes}}
+  <label class="board-node-filter">
+    <span class="sr-only">{{index $.Translations "dashboard.filter.node_aria"}}</span>
+    <select id="board-node-filter" aria-label="{{index $.Translations "dashboard.filter.node_aria"}}">
+      <option value="all">{{index $.Translations "dashboard.filter.node_all"}}</option>
+      <option value="local">{{index $.Translations "dashboard.modal.executor_local"}}</option>
+      {{range .MonitorExecutors}}{{if ne .Value "local"}}
+      <option value="{{.Value}}">{{.Label}}</option>
+      {{end}}{{end}}
+    </select>
+  </label>
+  {{end}}
+  <div class="trend-range-toggle board-trend-range" role="group" aria-label="{{index $.Translations "dashboard.topbar.trend_range"}}">
+    {{range .TrendRanges}}
+    <a href="{{$.AppBase}}?trend={{.Value}}" class="button button-small {{if not .Selected}}button-secondary{{end}}" {{if .Selected}}aria-current="page"{{end}}>{{.Label}}</a>
+    {{end}}
+  </div>
+  {{if .CanWrite}}
+  <button type="button" class="button button-small button-secondary" id="bulk-toggle" aria-pressed="false">{{index $.Translations "dashboard.bulk.select"}}</button>
+  {{end}}
   <p class="muted compact board-filter-empty" id="board-filter-empty" hidden>{{index $.Translations "dashboard.filter.no_matches"}}</p>
 </div>{{end}}

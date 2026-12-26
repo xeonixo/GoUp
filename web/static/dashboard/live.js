@@ -26,6 +26,11 @@ const setLiveConnectionState = (state) => {
     liveConnectionIndicator.classList.add('is-disconnected');
   }
 
+  const text = liveConnectionIndicator.querySelector('.live-connection-text');
+  const word = liveConnectionIndicator.dataset[`${state === 'connected' || state === 'connecting' ? state : 'disconnected'}Text`];
+  if (text && word) {
+    text.textContent = word;
+  }
   liveConnectionIndicator.setAttribute('aria-label', label);
   liveConnectionIndicator.setAttribute('title', label);
 };

@@ -106,6 +106,18 @@ type monitorView struct {
 	MaintenanceTitle string
 }
 
+// compactDuration drops the zero units of Duration.String: "1m0s" -> "1m", "1h0m0s" -> "1h".
+func compactDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
 func buildMonitorViews(items []monitor.Snapshot, rollups []store.MonitorHourlyRollup, now time.Time, selectedTrend trendRange, remoteNodeNames map[string]string, maintenance monitor.MaintenanceSet) []monitorView {
 	rollupsByMonitor := groupRollupsByMonitor(rollups)
 	views := make([]monitorView, 0, len(items))
@@ -130,9 +142,9 @@ func buildMonitorViews(items []monitor.Snapshot, rollups []store.MonitorHourlyRo
 			TLSModeValue:         string(item.Monitor.TLSMode),
 			Target:               item.Monitor.Target,
 			TargetLabel:          monitorTargetLabel(item.Monitor),
-			Interval:             item.Monitor.Interval.String(),
+			Interval:             compactDuration(item.Monitor.Interval),
 			IntervalSeconds:      int(item.Monitor.Interval / time.Second),
-			Timeout:              item.Monitor.Timeout.String(),
+			Timeout:              compactDuration(item.Monitor.Timeout),
 			TimeoutSeconds:       int(item.Monitor.Timeout / time.Second),
 			Enabled:              item.Monitor.Enabled,
 			NotifyOnRecovery:     item.Monitor.NotifyOnRecovery,
@@ -170,7 +182,7 @@ func buildMonitorViews(items []monitor.Snapshot, rollups []store.MonitorHourlyRo
 		view.UptimeLabel = summarizeTrend(view.TrendPoints, selectedTrend)
 		view.StatusLabel = "UNKNOWN"
 		view.StatusClass = "status-UNKNOWN"
-		view.StatusSummary = "No successful check yet"
+		view.StatusSummary = "dashboard.monitor.summary.no_check" // translation key; results overwrite it with their message
 		if item.Monitor.ExpectedStatusCode != nil {
 			view.ExpectedStatus = strconv.Itoa(*item.Monitor.ExpectedStatusCode)
 		}
@@ -222,7 +234,7 @@ func buildMonitorViews(items []monitor.Snapshot, rollups []store.MonitorHourlyRo
 		if !item.Monitor.Enabled {
 			view.StatusLabel = "PAUSED"
 			view.StatusClass = "status-PAUSED"
-			view.StatusSummary = "Monitor is paused"
+			view.StatusSummary = "dashboard.monitor.summary.paused"
 		} else if window, ok := maintenance.Active(item.Monitor.ID, item.Monitor.Group, now); ok {
 			view.InMaintenance = true
 			view.MaintenanceTitle = window.Title

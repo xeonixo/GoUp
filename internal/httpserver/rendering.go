@@ -21,6 +21,7 @@ type pageData struct {
 	IsAdmin                           bool
 	CanWrite                          bool
 	Stats                             store.DashboardStats
+	Hero                              dashboardHeroView
 	Error                             string
 	Notice                            string
 	FormAction                        string

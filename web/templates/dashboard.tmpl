@@ -1,23 +1,18 @@
 {{define "topbar_actions"}}
 <div class="topbar-dashboard-actions">
-  <div class="live-connection-indicator is-connecting" id="live-ws-indicator" role="status" aria-live="polite" aria-label="{{index $.Translations "dashboard.live.connecting"}}" title="{{index $.Translations "dashboard.live.connecting"}}">
+  <div class="live-connection-indicator is-connecting" id="live-ws-indicator" role="status" aria-live="polite" aria-label="{{index $.Translations "dashboard.live.connecting"}}" title="{{index $.Translations "dashboard.live.connecting"}}" data-connected-text="{{index $.Translations "layout.live_indicator"}}" data-connecting-text="{{index $.Translations "layout.live_connecting"}}" data-disconnected-text="{{index $.Translations "layout.live_offline"}}">
     <span class="live-connection-dot" aria-hidden="true"></span>
-    <span class="live-connection-text">{{index $.Translations "layout.live_indicator"}}</span>
-  </div>
-  <div class="trend-range-toggle topbar-trend-range" role="group" aria-label="{{index $.Translations "dashboard.topbar.trend_range"}}">
-  {{range .TrendRanges}}
-  <a href="{{$.AppBase}}?trend={{.Value}}" class="button button-small {{if not .Selected}}button-secondary{{end}}" {{if .Selected}}aria-current="page"{{end}}>{{.Label}}</a>
-  {{end}}
+    <span class="live-connection-text">{{index $.Translations "layout.live_connecting"}}</span>
   </div>
   {{if .CanWrite}}
-  <a href="{{$.AppBase}}monitors/export" class="button button-secondary button-small sheet-action-row">{{template "icon_export"}}<span class="sheet-action-label">{{index $.Translations "dashboard.topbar.export_monitors"}}</span></a>
-  <a href="{{$.AppBase}}monitors/import" class="button button-secondary button-small sheet-action-row">{{template "icon_import"}}<span class="sheet-action-label">{{index $.Translations "dashboard.topbar.import_monitors"}}</span></a>
+  <a href="{{$.AppBase}}monitors/export" class="button button-secondary button-small topbar-icon-link sheet-action-row" aria-label="{{index $.Translations "dashboard.topbar.export_monitors"}}" title="{{index $.Translations "dashboard.topbar.export_monitors"}}">{{template "icon_export"}}<span class="sheet-action-label">{{index $.Translations "dashboard.topbar.export_monitors"}}</span></a>
+  <a href="{{$.AppBase}}monitors/import" class="button button-secondary button-small topbar-icon-link sheet-action-row" aria-label="{{index $.Translations "dashboard.topbar.import_monitors"}}" title="{{index $.Translations "dashboard.topbar.import_monitors"}}">{{template "icon_import"}}<span class="sheet-action-label">{{index $.Translations "dashboard.topbar.import_monitors"}}</span></a>
   {{end}}
 </div>
 {{end}}
 
 {{define "topbar_primary"}}{{if .CanWrite}}
-<button class="button" type="button" id="open-create-monitor">{{index $.Translations "dashboard.topbar.create_monitor"}}</button>
+<button class="button" type="button" id="open-create-monitor" aria-label="{{index $.Translations "dashboard.modal.create_title"}}">{{template "icon_plus"}}<span>{{index $.Translations "dashboard.topbar.create_monitor"}}</span></button>
 {{end}}{{end}}
 
 {{define "content"}}
@@ -57,4 +52,5 @@
 {{template "dashboard_i18n" .}}
 <script type="module" src="/static/dashboard/main.js?v={{$.AssetVersion}}"></script>
 <script src="/static/dashboard-board.js?v={{$.AssetVersion}}" defer></script>
+<script src="/static/board-timeline.js?v={{$.AssetVersion}}" defer></script>
 {{end}}

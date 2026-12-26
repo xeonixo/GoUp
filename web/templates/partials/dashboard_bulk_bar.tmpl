@@ -5,8 +5,8 @@
   <form method="post" action="{{$.AppBase}}monitors/bulk" class="bulk-actions js-async-action" id="bulk-form" data-confirm-delete="{{index $.Translations "dashboard.bulk.delete_confirm"}}">
     <button type="submit" class="button button-small button-secondary" name="action" value="enable">{{index $.Translations "dashboard.monitor.enable"}}</button>
     <button type="submit" class="button button-small button-secondary" name="action" value="pause">{{index $.Translations "dashboard.monitor.pause"}}</button>
-    <button type="submit" class="button button-small button-secondary" name="action" value="mute_1h">🔕 1h</button>
-    <button type="submit" class="button button-small button-secondary" name="action" value="mute_24h">🔕 24h</button>
+    <button type="submit" class="button button-small button-secondary" name="action" value="mute_1h" aria-label="{{index $.Translations "dashboard.monitor.mute"}} 1h"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg> 1h</button>
+    <button type="submit" class="button button-small button-secondary" name="action" value="mute_24h" aria-label="{{index $.Translations "dashboard.monitor.mute"}} 24h"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l4 6M21 9l-4 6"/></svg> 24h</button>
     <button type="submit" class="button button-small button-secondary" name="action" value="unmute">{{index $.Translations "dashboard.monitor.unmute"}}</button>
     <button type="submit" class="button button-small button-danger" name="action" value="delete">{{index $.Translations "common.delete"}}</button>
   </form>

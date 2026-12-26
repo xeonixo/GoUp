@@ -60,7 +60,7 @@ func TestTenantManifest(t *testing.T) {
 	if m.Name != "GoUp · Acme Corporation Ltd" || m.ShortName != "GoUp" {
 		t.Fatalf("unexpected names: %q / %q", m.Name, m.ShortName)
 	}
-	if m.ThemeColor != "#0b1020" || m.BackgroundColor != "#0b1020" {
+	if m.ThemeColor != "#141415" || m.BackgroundColor != "#141415" {
 		t.Fatalf("unexpected colors: %+v", m)
 	}
 	maskable := false

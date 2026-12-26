@@ -248,3 +248,26 @@ LIMIT ?
 	}
 	return items, nil
 }
+
+// ListOpenIncidentStarts returns when each monitor's open incident began, keyed by monitor id.
+func (s *Store) ListOpenIncidentStarts(ctx context.Context) (map[int64]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT monitor_id, started_at FROM incidents WHERE resolved_at IS NULL ORDER BY started_at`)
+	if err != nil {
+		return nil, fmt.Errorf("list open incidents: %w", err)
+	}
+	defer rows.Close()
+
+	starts := make(map[int64]time.Time)
+	for rows.Next() {
+		var id int64
+		var startedAt time.Time
+		if err := rows.Scan(&id, &startedAt); err != nil {
+			return nil, fmt.Errorf("scan open incident: %w", err)
+		}
+		starts[id] = startedAt
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate open incidents: %w", err)
+	}
+	return starts, nil
+}

@@ -1,38 +1,37 @@
 {{define "content"}}
 {{with .MonitorDetail}}
-<div class="admin-section monitor-detail">
+<div class="monitor-detail">
   {{if $.Notice}}<div class="notice success">{{$.Notice}}</div>{{end}}
   {{if $.Error}}<div class="notice error">{{$.Error}}</div>{{end}}
-  <div class="admin-header monitor-detail-header">
-    <div>
+  <header class="monitor-detail-header">
+    <div class="monitor-detail-title">
       <h1>{{.Monitor.Name}}</h1>
-      <p class="muted compact">{{.Monitor.Kind}}{{if .Monitor.TLSMode}} / {{.Monitor.TLSMode}}{{end}} · {{.Monitor.Group}} · <span class="break-all">{{.Monitor.Target}}</span></p>
-    </div>
-    <div class="monitor-detail-status">
-      {{if .Monitor.Muted}}<span class="muted-badge" title="{{index $.Translations "dashboard.monitor.muted_until"}} {{.Monitor.MutedUntilLabel}}">🔕 {{index $.Translations "dashboard.monitor.muted_until"}} {{.Monitor.MutedUntilLabel}}</span>{{end}}
       <span class="status-pill {{.Monitor.StatusClass}}"{{if .Monitor.InMaintenance}} title="{{.Monitor.MaintenanceTitle}}"{{end}}>{{if .Monitor.InMaintenance}}{{index $.Translations "status.maintenance"}}{{else}}{{.Monitor.StatusLabel}}{{end}}</span>
+      {{if .Monitor.Muted}}<span class="muted-badge">{{template "icon_mute"}} {{index $.Translations "dashboard.monitor.muted_until"}} <time class="client-time" datetime="{{.Monitor.MutedUntilRaw}}">{{.Monitor.MutedUntilLabel}}</time></span>{{end}}
     </div>
-  </div>
+    <p class="muted">{{.Monitor.Kind}}{{if .Monitor.TLSMode}} / {{.Monitor.TLSMode}}{{end}}{{if .Monitor.Group}} · {{.Monitor.Group}}{{end}}{{if ne .Monitor.KindValue "heartbeat"}} · <span class="break-all">{{.Monitor.Target}}</span>{{end}}</p>
+    {{range .Incidents}}{{if .Open}}<p class="monitor-detail-since">{{index $.Translations "monitor_detail.down_since"}} <time class="client-time" datetime="{{.StartedRaw}}">{{.Started}}</time> · {{.Duration}}</p>{{end}}{{end}}
+  </header>
 
   {{if .Monitor.HeartbeatURL}}
-  <section class="card stack heartbeat-info">
+  <section class="heartbeat-info">
     <h2>{{index $.Translations "monitor_detail.heartbeat_title"}}</h2>
-    <p class="muted compact">{{index $.Translations "monitor_detail.heartbeat_intro"}}</p>
-    <label>
-      <span>{{index $.Translations "dashboard.modal.heartbeat_url_label"}}</span>
+    <p class="muted">{{index $.Translations "monitor_detail.heartbeat_intro"}}</p>
+    <div class="copy-line">
+      <label for="heartbeat-url">{{index $.Translations "dashboard.modal.heartbeat_url_label"}}</label>
       <input type="text" id="heartbeat-url" class="heartbeat-copy-field" readonly value="{{.Monitor.HeartbeatURL}}">
-    </label>
-    <button class="button button-secondary button-small" type="button" data-action="copy" data-copy-target="heartbeat-url" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}">{{index $.Translations "dashboard.modal.heartbeat_copy"}}</button>
-    <label>
-      <span>{{index $.Translations "dashboard.modal.heartbeat_curl_label"}}</span>
+      <button class="button button-secondary copy-button" type="button" data-action="copy" data-copy-target="heartbeat-url" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}" aria-label="{{index $.Translations "dashboard.modal.heartbeat_copy"}}" title="{{index $.Translations "dashboard.modal.heartbeat_copy"}}">{{template "icon_copy"}}</button>
+    </div>
+    <div class="copy-line">
+      <label for="heartbeat-curl">{{index $.Translations "dashboard.modal.heartbeat_curl_label"}}</label>
       <input type="text" id="heartbeat-curl" class="heartbeat-copy-field" readonly value="{{.Monitor.HeartbeatCurl}}">
-    </label>
-    <button class="button button-secondary button-small" type="button" data-action="copy" data-copy-target="heartbeat-curl" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}">{{index $.Translations "dashboard.modal.heartbeat_copy"}}</button>
-    <label>
-      <span>{{index $.Translations "dashboard.modal.heartbeat_curl_fail_label"}}</span>
+      <button class="button button-secondary copy-button" type="button" data-action="copy" data-copy-target="heartbeat-curl" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}" aria-label="{{index $.Translations "dashboard.modal.heartbeat_copy"}}" title="{{index $.Translations "dashboard.modal.heartbeat_copy"}}">{{template "icon_copy"}}</button>
+    </div>
+    <div class="copy-line">
+      <label for="heartbeat-curl-fail">{{index $.Translations "dashboard.modal.heartbeat_curl_fail_label"}}</label>
       <input type="text" id="heartbeat-curl-fail" class="heartbeat-copy-field" readonly value="{{.Monitor.HeartbeatCurlFail}}">
-    </label>
-    <button class="button button-secondary button-small" type="button" data-action="copy" data-copy-target="heartbeat-curl-fail" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}">{{index $.Translations "dashboard.modal.heartbeat_copy"}}</button>
+      <button class="button button-secondary copy-button" type="button" data-action="copy" data-copy-target="heartbeat-curl-fail" data-copied-label="{{index $.Translations "dashboard.modal.heartbeat_copied"}}" aria-label="{{index $.Translations "dashboard.modal.heartbeat_copy"}}" title="{{index $.Translations "dashboard.modal.heartbeat_copy"}}">{{template "icon_copy"}}</button>
+    </div>
     <form method="post" action="{{$.AppBase}}monitors/heartbeat/regenerate" data-confirm="{{index $.Translations "dashboard.modal.heartbeat_regenerate_confirm"}}">
       <input type="hidden" name="id" value="{{.Monitor.ID}}">
       <button class="button button-secondary button-small" type="submit">{{index $.Translations "dashboard.modal.heartbeat_regenerate"}}</button>
@@ -40,76 +39,83 @@
   </section>
   {{end}}
 
-  <section class="stats-grid monitor-detail-uptime">
+  <section class="monitor-detail-uptime">
     {{range .Uptime}}
     <article class="card stat-card uptime-tile {{.Class}}">
       <p class="stat-label">{{index $.Translations "monitor_detail.uptime"}} · {{.Label}}</p>
-      <div class="metric">{{.Percent}}</div>
-      <p class="muted compact">Ø {{.AvgLatency}}{{if .P95Latency}} · P95 {{.P95Latency}}{{end}} · {{.Checks}} Checks</p>
+      <p class="metric">{{.Percent}}</p>
+      <p class="muted">Ø {{.AvgLatency}}{{if .P95Latency}} · P95 {{.P95Latency}}{{end}} · {{.Checks}} Checks</p>
     </article>
     {{end}}
   </section>
 
-  <section class="card stack">
+  <section>
     <h2>{{index $.Translations "monitor_detail.last_90_days"}}</h2>
-    <div class="trend-bars trend-bars-large detail-day-bars">
-      {{range .DayBars}}<span class="trend-bar {{.Class}}" title="{{.Label}}"></span>{{end}}
+    <div class="detail-days">
+      <div class="trend-bars trend-bars-large detail-day-bars">
+        {{range .DayBars}}<span class="trend-bar {{.Class}}" data-bucket="{{.BucketRaw}}" title="{{.Label}}"></span>{{end}}
+      </div>
+      <div class="lc-tooltip" role="status" hidden></div>
     </div>
+    <div class="time-axis detail-day-axis" aria-hidden="true"></div>
   </section>
 
-  <section class="card stack">
-    <h2>{{index $.Translations "monitor_detail.latency_365"}}</h2>
+  {{if ne .Monitor.KindValue "heartbeat"}}
+  <div class="detail-latency" data-monitor-id="{{.Monitor.ID}}">
+    {{template "latency_panel" $}}
     {{if .Latency.HasData}}
-    <div class="detail-latency-chart">
-      <div class="detail-latency-axis-y" aria-hidden="true"><span>{{.Latency.MaxLabel}}</span><span>{{.Latency.MidLabel}}</span><span>0 ms</span></div>
-      <svg viewBox="0 0 {{.Latency.Width}} {{.Latency.Height}}" preserveAspectRatio="none" role="img" aria-label="{{index $.Translations "monitor_detail.latency_365"}}">
-        <polyline class="detail-latency-line" points="{{.Latency.Polyline}}" fill="none" vector-effect="non-scaling-stroke"></polyline>
+    <noscript>
+      <p class="muted">{{index $.Translations "monitor_detail.latency_365"}} · {{.Latency.StartLabel}} – {{.Latency.EndLabel}} · max {{.Latency.MaxLabel}}</p>
+      <svg class="detail-latency-chart" viewBox="0 0 {{.Latency.Width}} {{.Latency.Height}}" preserveAspectRatio="none" role="img" aria-label="{{index $.Translations "monitor_detail.latency_365"}}">
+        <polyline class="lc-line" points="{{.Latency.Polyline}}" vector-effect="non-scaling-stroke"></polyline>
       </svg>
-    </div>
-    <div class="detail-latency-axis-x muted compact"><span>{{.Latency.StartLabel}}</span><span>{{.Latency.EndLabel}}</span></div>
-    {{else}}
-    <p class="muted">{{index $.Translations "dashboard.trend_detail.no_data"}}</p>
+    </noscript>
     {{end}}
-  </section>
+  </div>
+  {{end}}
 
-  <section class="card stack">
-    <h2>{{index $.Translations "monitor_detail.details"}}</h2>
-    <dl class="detail-facts">
-      <dt>{{index $.Translations "monitor_detail.last_check"}}</dt><dd>{{if .Monitor.LastCheckedAt}}{{.Monitor.LastCheckedAt}}{{else}}—{{end}}</dd>
-      <dt>{{index $.Translations "monitor_detail.last_result"}}</dt><dd class="break-all">{{if .Monitor.LastMessage}}{{.Monitor.LastMessage}}{{else}}—{{end}}</dd>
-      <dt>{{index $.Translations "monitor_detail.latency"}}</dt><dd>{{if .Monitor.LastLatency}}{{.Monitor.LastLatency}}{{else}}—{{end}}</dd>
-      <dt>{{index $.Translations "monitor_detail.interval"}}</dt><dd>{{.Monitor.Interval}} / {{.Monitor.Timeout}}</dd>
-      {{if .Monitor.TLSDaysRemaining}}<dt>{{index $.Translations "monitor_detail.certificate"}}</dt><dd>{{.Monitor.TLSDaysRemaining}} · {{.Monitor.TLSNotAfter}} ({{index $.Translations "monitor_detail.warning_at"}} {{.Monitor.CertWarningDays}})</dd>{{end}}
-    </dl>
-  </section>
-
-  <section class="card stack">
-    <h2>{{index $.Translations "monitor_detail.incidents"}}</h2>
-    {{if .Incidents}}
-    <div class="table-wrap">
-      <table class="admin-table">
+  <div class="detail-columns">
+    <section class="detail-incidents">
+      <h2>{{index $.Translations "monitor_detail.incidents"}}</h2>
+      {{if .Incidents}}
+      <table>
         <thead><tr>
-          <th scope="col">{{index $.Translations "monitor_detail.incident_start"}}</th>
-          <th scope="col">{{index $.Translations "monitor_detail.incident_end"}}</th>
-          <th scope="col">{{index $.Translations "monitor_detail.incident_duration"}}</th>
           <th scope="col">{{index $.Translations "monitor_detail.incident_cause"}}</th>
+          <th scope="col">{{index $.Translations "monitor_detail.incident_start"}}</th>
+          <th scope="col">{{index $.Translations "monitor_detail.incident_duration"}}</th>
+          <th scope="col">{{index $.Translations "monitor_detail.incident_end"}}</th>
         </tr></thead>
         <tbody>
           {{range .Incidents}}
           <tr>
-            <td>{{.Started}}</td>
-            <td data-label="{{index $.Translations "monitor_detail.incident_end"}}">{{if .Open}}<span class="status-pill status-DOWN">{{index $.Translations "monitor_detail.incident_open"}}</span>{{else}}{{.Resolved}}{{end}}</td>
-            <td data-label="{{index $.Translations "monitor_detail.incident_duration"}}">{{.Duration}}</td>
-            <td data-label="{{index $.Translations "monitor_detail.incident_cause"}}" class="break-all"><span class="event-message-cell">{{.Cause}}</span></td>
+            <td class="incident-cause">{{.Cause}}</td>
+            <td><time class="client-time" datetime="{{.StartedRaw}}">{{.Started}}</time></td>
+            <td>{{.Duration}}</td>
+            <td>{{if .Open}}<span class="status-pill status-DOWN">{{index $.Translations "monitor_detail.incident_open"}}</span>{{else}}<time class="client-time" datetime="{{.ResolvedRaw}}">{{.Resolved}}</time>{{end}}</td>
           </tr>
           {{end}}
         </tbody>
       </table>
-    </div>
-    {{else}}
-    <p class="muted">{{index $.Translations "monitor_detail.no_incidents"}}</p>
-    {{end}}
-  </section>
+      {{else}}
+      <p class="muted">{{index $.Translations "monitor_detail.no_incidents"}}</p>
+      {{end}}
+    </section>
+
+    <section>
+      <h2>{{index $.Translations "monitor_detail.details"}}</h2>
+      <dl class="detail-facts">
+        <dt>{{index $.Translations "monitor_detail.last_check"}}</dt><dd>{{if .Monitor.LastCheckedAtRaw}}<time class="client-time" datetime="{{.Monitor.LastCheckedAtRaw}}">{{.Monitor.LastCheckedAt}}</time>{{else}}—{{end}}</dd>
+        <dt>{{index $.Translations "monitor_detail.last_result"}}</dt><dd class="break-all">{{if .Monitor.LastMessage}}{{.Monitor.LastMessage}}{{else}}—{{end}}</dd>
+        <dt>{{index $.Translations "monitor_detail.latency"}}</dt><dd>{{if .Monitor.LastLatency}}{{.Monitor.LastLatency}}{{else}}—{{end}}</dd>
+        <dt>{{index $.Translations "monitor_detail.interval"}}</dt><dd>{{.Monitor.Interval}} / {{.Monitor.Timeout}}</dd>
+        {{if .Monitor.TLSDaysRemaining}}<dt>{{index $.Translations "monitor_detail.certificate"}}</dt><dd>{{.Monitor.TLSDaysRemaining}} · <time class="client-time" datetime="{{.Monitor.TLSNotAfterRaw}}" data-format="date">{{.Monitor.TLSNotAfter}}</time> ({{index $.Translations "monitor_detail.warning_at"}} {{.Monitor.CertWarningDays}})</dd>{{end}}
+      </dl>
+    </section>
+  </div>
 </div>
 {{end}}
 {{end}}
+
+{{define "page_scripts"}}<script type="module" src="/static/dashboard/monitor-detail.js?v={{$.AssetVersion}}"></script>{{end}}
+
+{{define "icon_mute"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 9.5-4.9M18 9c0 5 2 7 2 7H8M4 16s1.3-1.3 1.8-4M10 20h4M4 4l16 16"/></svg>{{end}}

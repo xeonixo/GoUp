@@ -4,7 +4,7 @@
       <h2>{{index $.Translations "dashboard.state_events.title"}}</h2>
       {{if .StateEvents}}<span class="muted">{{index $.Translations "dashboard.events.latest_prefix"}} {{len .StateEvents}} {{index $.Translations "common.entries"}}</span>{{end}}
     </div>
-    <span class="activity-summary-caret">⌄</span>
+    <span class="activity-summary-caret" aria-hidden="true">{{template "icon_chevron"}}</span>
   </summary>
   {{if .StateEvents}}
   <div class="state-events-toolbar">
@@ -25,34 +25,30 @@
       <input type="checkbox" id="state-events-incidents-only">
       <span>{{index $.Translations "dashboard.state_events.incidents_only"}}</span>
     </label>
+    <p class="muted compact" id="state-events-filter-status"></p>
     <button class="button button-secondary button-small" type="button" id="state-events-export">{{index $.Translations "dashboard.state_events.export_csv"}}</button>
   </div>
-  <p class="muted compact" id="state-events-filter-status"></p>
   <div class="table-wrap">
-    <table class="admin-table">
-      <thead>
+    <table class="log-table">
+      <thead class="sr-only">
         <tr>
           <th scope="col">{{index $.Translations "dashboard.state_events.time"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.state_events.group"}}</th>
           <th scope="col">{{index $.Translations "dashboard.state_events.monitor"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.state_events.from"}}</th>
-          <th scope="col">{{index $.Translations "dashboard.state_events.to"}}</th>
+          <th scope="col">{{index $.Translations "dashboard.state_events.from"}} → {{index $.Translations "dashboard.state_events.to"}}</th>
           <th scope="col">{{index $.Translations "dashboard.state_events.details"}}</th>
         </tr>
       </thead>
       <tbody id="state-events-body">
         {{range .StateEvents}}
         <tr data-group="{{.Group}}" data-monitor="{{.Monitor}}" data-from="{{.From}}" data-to="{{.To}}" data-message="{{.Message}}" data-when="{{.WhenRaw}}">
-          <td><time class="client-time" datetime="{{.WhenRaw}}" data-format="datetime">{{.When}}</time></td>
-          <td data-label="{{index $.Translations "dashboard.state_events.group"}}">{{if .Group}}{{.Group}}{{else}}—{{end}}</td>
-          <td data-label="{{index $.Translations "dashboard.state_events.monitor"}}">{{.Monitor}}</td>
-          <td data-label="{{index $.Translations "dashboard.state_events.from"}}"><span class="status-pill {{.FromClass}}">{{.From}}</span></td>
-          <td data-label="{{index $.Translations "dashboard.state_events.to"}}"><span class="status-pill {{.ToClass}}">{{.To}}</span></td>
-          <td data-label="{{index $.Translations "dashboard.state_events.details"}}" class="break-all" title="{{.Message}}"><span class="event-message-cell">{{.Message}}</span></td>
+          <td class="log-time"><time class="client-time" datetime="{{.WhenRaw}}" data-format="clock">{{.When}}</time></td>
+          <td class="log-subject"><span>{{.Monitor}}</span>{{if .Group}} <span class="muted">{{.Group}}</span>{{end}}</td>
+          <td class="log-change"><span class="status-pill {{.FromClass}}">{{.From}}</span>{{template "icon_arrow_right"}}<span class="status-pill {{.ToClass}}">{{.To}}</span></td>
+          <td class="log-detail" title="{{.Message}}"><span class="event-message-cell">{{.Message}}</span></td>
         </tr>
         {{end}}
         <tr id="state-events-empty-row" hidden>
-          <td colspan="6" class="muted">{{index $.Translations "dashboard.state_events.empty_filtered"}}</td>
+          <td colspan="4" class="muted">{{index $.Translations "dashboard.state_events.empty_filtered"}}</td>
         </tr>
       </tbody>
     </table>

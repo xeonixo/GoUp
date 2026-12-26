@@ -19,24 +19,6 @@
     align-items: stretch;
   }
 
-  .monitor-card-header {
-    flex-direction: row;
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .monitor-card-header > :first-child {
-    min-width: 0;
-    flex: 1 1 220px;
-  }
-
-  .monitor-header-right {
-    margin-left: auto;
-    justify-content: flex-end;
-    align-self: flex-start;
-    flex-wrap: wrap;
-  }
-
   .state-events-toolbar {
     grid-template-columns: 1fr 1fr;
   }
@@ -64,17 +46,6 @@
     align-self: flex-start;
   }
 
-  .topbar-live-right {
-    margin-left: 0.38rem;
-    margin-right: 0.3rem;
-    padding: 0.3rem 0.46rem;
-    gap: 0.35rem;
-  }
-
-  .topbar-live-right .live-connection-text {
-    font-size: 0.78rem;
-  }
-
 }
 
 @media (width <= 768px) {
@@ -84,10 +55,6 @@
 
   .topbar {
     padding: 0.9rem;
-  }
-
-  .stats-grid-wide {
-    gap: 0.6rem;
   }
 
   .stat-card {
@@ -103,98 +70,7 @@
     padding: 1rem;
   }
 
-  .dashboard-board {
-    padding: 0.75rem;
-  }
-
-  .monitor-grid {
-    grid-template-columns: 1fr;
-    gap: 0.7rem;
-  }
-
-  .service-cluster {
-    padding: 0.62rem;
-  }
-
   /* The status note moves to its own line below the title. */
-  .service-cluster-header {
-    flex-wrap: wrap;
-    row-gap: 0.1rem;
-  }
-
-  .service-title {
-    flex: 1;
-  }
-
-  .service-cluster > .action-menu {
-    align-self: start;
-  }
-
-  .service-status-info {
-    order: 1;
-    flex: 1 0 100%;
-    padding-left: 1.4rem;
-  }
-
-  .service-cluster-header .status-pill {
-    min-width: 6.4rem;
-    padding-inline: 0.52rem;
-  }
-
-  .service-summary-trend .trend-bars {
-    height: 0.68rem;
-  }
-
-  .monitor-card {
-    padding: 0.85rem;
-    gap: 0.7rem;
-  }
-
-  .monitor-card-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    gap: 0.55rem;
-  }
-
-  .monitor-card-header > :first-child {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-
-  .monitor-header-right {
-    grid-column: 1 / -1;
-    width: 100%;
-    justify-content: end;
-    gap: 0.4rem;
-  }
-
-  .monitor-header-right .status-pill {
-    min-width: 6.1rem;
-    padding-inline: 0.52rem;
-  }
-
-  .monitor-cycle-indicator {
-    width: 0.78rem;
-    height: 0.78rem;
-  }
-
-  .monitor-card-actions {
-    flex-direction: column;
-  }
-
-  .service-cluster-actions {
-    flex-direction: column;
-  }
-
-  .monitor-card-actions .button,
-  .monitor-card-actions form,
-  .monitor-card-actions button,
-  .service-cluster-actions .button,
-  .service-cluster-actions form,
-  .service-cluster-actions button {
-    width: 100%;
-  }
 
   .trend-range-toggle {
     display: grid;
@@ -203,72 +79,6 @@
 
   .trend-range-toggle .button {
     text-align: center;
-  }
-
-  .attention-panel-header {
-    display: grid;
-    gap: 0.2rem;
-  }
-
-  .attention-panel {
-    grid-template-columns: 1fr;
-    gap: 0.55rem;
-    padding: 0.85rem;
-  }
-
-  .attention-list {
-    border-left: 0;
-    padding-left: 0;
-  }
-
-  .attention-item {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
-    min-height: 0;
-    padding: 0.48rem 0;
-  }
-
-  .attention-item-meta {
-    grid-column: 2;
-  }
-
-  .trend-detail-modal {
-    width: calc(100vw - 1rem);
-    max-height: calc(100vh - 1rem);
-    padding: 0.85rem;
-  }
-
-  .trend-detail-meta {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
-  }
-
-  .trend-detail-card {
-    padding: 0.62rem 0.68rem;
-  }
-
-  .trend-detail-latency-chart-head {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .trend-detail-latency-ranges {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .trend-detail-latency-ranges .button {
-    width: 100%;
-    padding-inline: 0.45rem;
-  }
-
-  .trend-detail-latency-plot {
-    height: 112px;
-  }
-
-  .trend-detail-history-table th,
-  .trend-detail-history-table td {
-    padding: 0.58rem 0.45rem;
   }
 
   .history-status-badge {

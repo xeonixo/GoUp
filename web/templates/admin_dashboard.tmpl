@@ -32,7 +32,7 @@
         <h2>{{index $.Translations "admin.settings.global_smtp"}}</h2>
         <span class="muted">{{if .GlobalSMTP.Host}}{{.GlobalSMTP.Host}}:{{.GlobalSMTP.Port}}{{else}}{{index $.Translations "admin.settings.smtp_not_configured"}}{{end}}</span>
       </div>
-      <span class="activity-summary-caret" aria-hidden="true">⌄</span>
+      <span class="activity-summary-caret" aria-hidden="true">{{template "icon_chevron"}}</span>
     </summary>
     <form method="POST" action="/admin/settings/smtp/save" class="admin-form stack">
       <div class="admin-form-grid">

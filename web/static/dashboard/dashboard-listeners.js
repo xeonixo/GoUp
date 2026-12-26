@@ -36,14 +36,6 @@ export const bindGlobalDashboardListeners = () => {
       closeActionMenus();
     }
   });
-
-  const detailsQuery = window.matchMedia('(max-width: 768px)');
-  detailsQuery.addEventListener('change', () => {
-    document.querySelectorAll('.monitor-card-details').forEach((details) => {
-      details.open = !detailsQuery.matches;
-    });
-    saveDashboardState();
-  });
 };
 
 export const bindDynamicDashboardListeners = () => {
@@ -52,9 +44,6 @@ export const bindDynamicDashboardListeners = () => {
       return;
     }
     details.dataset.boundMonitorDetails = '1';
-    if (!window.matchMedia('(max-width: 768px)').matches) {
-      details.open = true;
-    }
     details.addEventListener('toggle', saveDashboardState);
   });
 
@@ -78,8 +67,18 @@ export const bindDynamicDashboardListeners = () => {
     if (menu.dataset.boundActionMenu !== '1') {
       menu.dataset.boundActionMenu = '1';
       menu.addEventListener('toggle', () => {
-        if (menu.open) {
-          closeActionMenus(menu);
+        const list = menu.querySelector('.action-menu-list');
+        if (!menu.open) {
+          delete menu.dataset.restored;
+          menu.classList.remove('is-up');
+          return;
+        }
+        closeActionMenus(menu);
+        // Open upwards when the list would leave the viewport and there is more room above.
+        menu.classList.remove('is-up');
+        const rect = list?.getBoundingClientRect();
+        if (rect && rect.bottom > window.innerHeight - 8 && menu.getBoundingClientRect().top - rect.height > 64) {
+          menu.classList.add('is-up');
         }
       });
       menu.addEventListener('click', (event) => {
