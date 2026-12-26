@@ -31,15 +31,34 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 		a.logger.Warn("list remote nodes for heartbeat watch failed", "error", err)
 		return
 	}
+	a.pruneRemoteNodeUpState(nodes)
 	now := time.Now().UTC()
+	if !a.remoteNodeHeartbeatSeeded {
+		// First sweep after start: only record the current state. Nodes that were
+		// already offline before the restart must not re-fire offline alerts and
+		// unknown markings.
+		for _, node := range nodes {
+			a.remoteNodeUp[node.NodeID] = node.IsOnline(now)
+		}
+		a.remoteNodeHeartbeatSeeded = true
+		return
+	}
 	for _, node := range nodes {
 		currentUp := node.IsOnline(now)
 		previousUp, seen := a.remoteNodeUp[node.NodeID]
 		a.remoteNodeUp[node.NodeID] = currentUp
-		if !seen && currentUp {
+		if !seen {
+			// Node first observed by this process (created after start): seed it
+			// without transitions, like the restart sweep.
 			continue
 		}
-		if seen && previousUp == currentUp {
+		if currentUp {
+			// The node is reachable, but its monitors may still be starving: mark
+			// stale monitors as unknown. Hysteretic per monitor via the stored
+			// status, so a steady state does not re-fire every sweep.
+			a.checkRemoteNodeMonitorStaleness(ctx, node, now)
+		}
+		if previousUp == currentUp {
 			continue
 		}
 
@@ -100,6 +119,99 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 	}
 }
 
+// pruneRemoteNodeUpState drops map entries of nodes that no longer exist so the
+// map does not grow without bound over the process lifetime.
+func (a *App) pruneRemoteNodeUpState(nodes []store.RemoteNode) {
+	if len(a.remoteNodeUp) == 0 {
+		return
+	}
+	live := make(map[string]struct{}, len(nodes))
+	for _, node := range nodes {
+		live[node.NodeID] = struct{}{}
+	}
+	for nodeID := range a.remoteNodeUp {
+		if _, ok := live[nodeID]; !ok {
+			delete(a.remoteNodeUp, nodeID)
+		}
+	}
+}
+
+// remoteNodeMonitorStalenessWindow is how long a monitor of an online node may
+// show its last result before it is marked unknown: generous enough to absorb
+// slow checks and pending buffers, tight enough to surface a silently broken
+// agent long before the results retention becomes misleading.
+func remoteNodeMonitorStalenessWindow(item monitorrunner.Monitor) time.Duration {
+	window := 5 * item.Interval
+	if window < 5*time.Minute {
+		window = 5 * time.Minute
+	}
+	return window
+}
+
+// checkRemoteNodeMonitorStaleness marks monitors of a reachable node as unknown
+// when their last stored result is older than max(5x interval, 5min). The node
+// stays "online" (last_seen is fresh) while its reports are all being rejected,
+// so monitor staleness is the only reliable signal.
+func (a *App) checkRemoteNodeMonitorStaleness(ctx context.Context, node store.RemoteNode, now time.Time) {
+	appStore, err := a.tenantStores.StoreForTenant(ctx, node.TenantID)
+	if err != nil {
+		a.logger.Warn("resolve tenant store for remote node staleness check failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
+		return
+	}
+	assigned, err := appStore.ListMonitorsByExecutor(ctx, "remote", node.NodeID)
+	if err != nil {
+		a.logger.Warn("list monitors for stale remote node check failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
+		return
+	}
+	if len(assigned) == 0 {
+		return
+	}
+	ids := make([]int64, 0, len(assigned))
+	for _, item := range assigned {
+		ids = append(ids, item.ID)
+	}
+	snapshots, err := appStore.ListMonitorSnapshotsByIDs(ctx, ids)
+	if err != nil {
+		a.logger.Warn("load monitor snapshots for stale remote node check failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
+		return
+	}
+	previousByID := make(map[int64]*monitorrunner.Result, len(snapshots))
+	for i := range snapshots {
+		if snapshots[i].LastResult == nil {
+			continue
+		}
+		result := *snapshots[i].LastResult
+		previousByID[snapshots[i].Monitor.ID] = &result
+	}
+
+	stale := make([]monitorrunner.Monitor, 0, len(assigned))
+	for _, item := range assigned {
+		previous := previousByID[item.ID]
+		if previous == nil || previous.Status == monitorrunner.StatusUnknown {
+			continue
+		}
+		if now.Sub(previous.CheckedAt) > remoteNodeMonitorStalenessWindow(item) {
+			stale = append(stale, item)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+
+	nodeName := strings.TrimSpace(node.Name)
+	if nodeName == "" {
+		nodeName = strings.TrimSpace(node.NodeID)
+	}
+	message := fmt.Sprintf("remote node %s is online but stopped delivering results; monitor state is unknown", nodeName)
+	marked := dispatchRemoteNodeUnknownResults(ctx, a.buildTenantDispatcher(ctx, appStore, node.TenantID), stale, previousByID, message, now)
+	if marked == 0 {
+		return
+	}
+	if err := a.controlStore.InsertRemoteNodeEvent(ctx, node.TenantID, node.NodeID, "monitor_stale", "control-plane", "GoUp", fmt.Sprintf("marked_unknown=%d", marked), now); err != nil {
+		a.logger.Warn("record remote node stale monitors event failed", "node_id", node.NodeID, "error", err)
+	}
+}
+
 func (a *App) markRemoteNodeMonitorsUnknown(ctx context.Context, appStore *store.Store, node store.RemoteNode, checkedAt time.Time) {
 	if appStore == nil {
 		return
@@ -115,7 +227,11 @@ func (a *App) markRemoteNodeMonitorsUnknown(ctx context.Context, appStore *store
 	if len(assigned) == 0 {
 		return
 	}
-	snapshots, err := appStore.ListMonitorSnapshots(ctx)
+	ids := make([]int64, 0, len(assigned))
+	for _, item := range assigned {
+		ids = append(ids, item.ID)
+	}
+	snapshots, err := appStore.ListMonitorSnapshotsByIDs(ctx, ids)
 	if err != nil {
 		a.logger.Warn("load monitor snapshots for offline remote node failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
 		return
@@ -129,30 +245,43 @@ func (a *App) markRemoteNodeMonitorsUnknown(ctx context.Context, appStore *store
 		previousByID[snapshots[i].Monitor.ID] = &result
 	}
 
-	var notifiers []monitorrunner.Notifier
-	if a.controlStore != nil {
-		tenant, tenantErr := a.controlStore.GetTenantByID(ctx, node.TenantID)
-		if tenantErr != nil {
-			a.logger.Warn("load tenant for offline remote monitors failed", "tenant_id", node.TenantID, "error", tenantErr)
-		} else {
-			var buildErr error
-			notifiers, buildErr = notify.Build(ctx, a.controlStore, appStore, notify.Options{
-				TenantID:   node.TenantID,
-				TenantSlug: tenant.Slug,
-				BaseURL:    a.config.BaseURL,
-			})
-			if buildErr != nil {
-				a.logger.Warn("build notifiers for offline remote monitors failed", "tenant_id", node.TenantID, "error", buildErr)
-			}
-		}
-	}
-	dispatcher := monitorrunner.NewDispatcher(a.logger, appStore, notifiers...)
-
 	nodeName := strings.TrimSpace(node.Name)
 	if nodeName == "" {
 		nodeName = strings.TrimSpace(node.NodeID)
 	}
 	message := fmt.Sprintf("remote node %s is offline; monitor state is unknown", nodeName)
+	// The shared dispatcher saves the result and announces the change with the same
+	// notifier set, mute handling and retry queue as the local runner.
+	dispatchRemoteNodeUnknownResults(ctx, a.buildTenantDispatcher(ctx, appStore, node.TenantID), assigned, previousByID, message, checkedAt)
+}
+
+// buildTenantDispatcher assembles the tenant-scoped dispatcher shared by the
+// offline and staleness marking paths.
+func (a *App) buildTenantDispatcher(ctx context.Context, appStore *store.Store, tenantID int64) *monitorrunner.Dispatcher {
+	var notifiers []monitorrunner.Notifier
+	if a.controlStore != nil {
+		tenant, tenantErr := a.controlStore.GetTenantByID(ctx, tenantID)
+		if tenantErr != nil {
+			a.logger.Warn("load tenant for remote monitor marking failed", "tenant_id", tenantID, "error", tenantErr)
+		} else {
+			var buildErr error
+			notifiers, buildErr = notify.Build(ctx, a.controlStore, appStore, notify.Options{
+				TenantID:   tenantID,
+				TenantSlug: tenant.Slug,
+				BaseURL:    a.config.BaseURL,
+			})
+			if buildErr != nil {
+				a.logger.Warn("build notifiers for remote monitor marking failed", "tenant_id", tenantID, "error", buildErr)
+			}
+		}
+	}
+	return monitorrunner.NewDispatcher(a.logger, appStore, notifiers...)
+}
+
+// dispatchRemoteNodeUnknownResults saves an unknown result for each monitor that
+// is not already unknown and returns how many monitors were newly marked.
+func dispatchRemoteNodeUnknownResults(ctx context.Context, dispatcher *monitorrunner.Dispatcher, assigned []monitorrunner.Monitor, previousByID map[int64]*monitorrunner.Result, message string, checkedAt time.Time) int {
+	marked := 0
 	for _, item := range assigned {
 		previous := previousByID[item.ID]
 		if previous != nil && previous.Status == monitorrunner.StatusUnknown {
@@ -164,8 +293,9 @@ func (a *App) markRemoteNodeMonitorsUnknown(ctx context.Context, appStore *store
 			Status:    monitorrunner.StatusUnknown,
 			Message:   message,
 		}
-		// The shared dispatcher saves the result and announces the change with the same
-		// notifier set, mute handling and retry queue as the local runner.
-		dispatcher.ProcessResult(ctx, monitorrunner.Snapshot{Monitor: item, LastResult: previous}, result)
+		if dispatcher.ProcessResult(ctx, monitorrunner.Snapshot{Monitor: item, LastResult: previous}, result) {
+			marked++
+		}
 	}
+	return marked
 }
