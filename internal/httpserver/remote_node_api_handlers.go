@@ -8,11 +8,33 @@ import (
 	"goup/internal/monitor"
 	"goup/internal/notify"
 	store "goup/internal/store/sqlite"
+	"goup/internal/version"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// requireNodeProtocol refuses agents that speak a newer node protocol than this
+// server. Agents up to v0.8 send no header and speak version 1.
+func requireNodeProtocol(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if raw := r.Header.Get(version.NodeProtocolHeader); raw != "" {
+			protocol, err := strconv.Atoi(raw)
+			if err != nil || protocol < 1 {
+				http.Error(w, "invalid "+version.NodeProtocolHeader+" header", http.StatusBadRequest)
+				return
+			}
+			if protocol > version.NodeProtocol {
+				// Not 401/403: agents treat those as a deleted node.
+				http.Error(w, fmt.Sprintf("node protocol version %d is not supported, this server supports up to %d: update the GoUp server first, then the remote node", protocol, version.NodeProtocol), http.StatusBadRequest)
+				return
+			}
+		}
+		next(w, r)
+	}
+}
 
 func (s *Server) handleRemoteNodeBootstrap(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -20,7 +42,7 @@ func (s *Server) handleRemoteNodeBootstrap(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var payload remoteNodeBootstrapRequest
-	if err := decodeJSONStrict(w, r, &payload, remoteNodeBootstrapBodyLimit); err != nil {
+	if err := decodeNodeJSON(w, r, &payload, remoteNodeBootstrapBodyLimit); err != nil {
 		if err == errInvalidJSONPayload {
 			http.Error(w, "invalid payload", http.StatusBadRequest)
 			return
@@ -69,7 +91,7 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload remoteNodePollRequest
-	if err := decodeJSONStrict(w, r, &payload, remoteNodePollBodyLimit); err != nil {
+	if err := decodeNodeJSON(w, r, &payload, remoteNodePollBodyLimit); err != nil {
 		if err == errInvalidJSONPayload {
 			http.Error(w, "invalid payload", http.StatusBadRequest)
 			return
@@ -156,7 +178,7 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var payload remoteNodeReportRequest
-	if err := decodeJSONStrict(w, r, &payload, remoteNodeReportBodyLimit); err != nil {
+	if err := decodeNodeJSON(w, r, &payload, remoteNodeReportBodyLimit); err != nil {
 		if err == errInvalidJSONPayload {
 			http.Error(w, "invalid payload", http.StatusBadRequest)
 			return
@@ -322,13 +344,15 @@ func (s *Server) authenticateRemoteNodeRequest(w http.ResponseWriter, r *http.Re
 
 var errInvalidJSONPayload = errors.New("invalid json payload")
 
-func decodeJSONStrict(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+// decodeNodeJSON decodes exactly one JSON value of at most maxBytes. Unknown
+// fields are ignored so that an agent may send additional ones without a new
+// protocol version.
+func decodeNodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
 	if maxBytes <= 0 {
 		maxBytes = 4096
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {

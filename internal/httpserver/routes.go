@@ -46,9 +46,9 @@ func (s *Server) routes() (http.Handler, error) {
 	mux.HandleFunc("/auth/login", s.handleGlobalAuthDisabled)
 	mux.HandleFunc("/auth/callback", s.handleGlobalAuthDisabled)
 	mux.HandleFunc("/auth/logout", s.handleLogout)
-	mux.HandleFunc("/node/bootstrap", s.handleRemoteNodeBootstrap)
-	mux.HandleFunc("/node/poll", s.handleRemoteNodePoll)
-	mux.HandleFunc("/node/report", s.handleRemoteNodeReport)
+	mux.HandleFunc("/node/bootstrap", requireNodeProtocol(s.handleRemoteNodeBootstrap))
+	mux.HandleFunc("/node/poll", requireNodeProtocol(s.handleRemoteNodePoll))
+	mux.HandleFunc("/node/report", requireNodeProtocol(s.handleRemoteNodeReport))
 
 	// Public heartbeat (push monitor) ping endpoints: secret token in the URL, no session.
 	mux.HandleFunc("/hb/{tenantSlug}/{token}", s.handleHeartbeatPing)

@@ -640,6 +640,8 @@ func (a *Agent) postJSON(ctx context.Context, endpoint string, bearerToken strin
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// A header, not a body field: servers up to v0.8 reject unknown body fields.
+	req.Header.Set(version.NodeProtocolHeader, strconv.Itoa(version.NodeProtocol))
 	if strings.TrimSpace(bearerToken) != "" {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(bearerToken))
 	}
