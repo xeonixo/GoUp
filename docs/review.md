@@ -1,3 +1,5 @@
+> **Historisch:** Review vom April 2026. Viele Befunde sind inzwischen behoben; die aktuelle Dokumentation steht in der [README](../README.md#documentation).
+
 # GoUp – Umfangreiche Code Review
 
 **Datum:** 07.04.2026  

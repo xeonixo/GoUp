@@ -6,7 +6,7 @@ This example is a minimal Go HTTP receiver for GoUp webhooks with:
 - timestamp skew check (`X-GoUp-Timestamp`)
 - JSON payload parsing and structured logging
 
-Source file: [docs/webhook_receiver_example.go](docs/webhook_receiver_example.go)
+Source file: [docs/webhook_receiver_example.go](webhook_receiver_example.go)
 
 ## 1) Run the receiver
 

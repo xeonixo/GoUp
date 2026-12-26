@@ -1,3 +1,5 @@
+> **Historisch:** Frühe Zielarchitektur, nicht der heutige Stand; die aktuelle Dokumentation steht in der [README](../README.md#documentation).
+
 # Architektur
 
 ## 1. Systemform

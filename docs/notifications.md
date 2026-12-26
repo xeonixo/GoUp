@@ -1,0 +1,103 @@
+# Notifications
+
+[← Back to the README](../README.md)
+
+## Email
+
+Email delivery is configured in the admin UI by the control-plane admin.
+
+GoUp sends notifications to tenant users who have email notifications enabled.
+
+## Matrix
+
+Each user can configure Matrix settings in their profile at `/{tenantSlug}/settings/profile`, including:
+
+- homeserver URL
+- room ID
+- access token
+
+## Webhooks
+
+Tenant admins can configure webhooks at `/{tenantSlug}/settings/webhooks`.
+
+For a local verification receiver, see [webhook_receiver_example.md](webhook_receiver_example.md).
+
+Current behavior:
+
+- webhooks are configured per tenant and fan out to all enabled endpoints in that tenant
+- secrets are encrypted in the control-plane database
+- only `https` targets are accepted
+- redirects are blocked
+- loopback, private, link-local, multicast, and other non-public target ranges are blocked to reduce SSRF risk
+- each endpoint can be tested directly from the UI with **Send test**
+
+### Payload
+
+GoUp sends JSON payloads like this for monitor state changes:
+
+```json
+{
+  "event_type": "status_transition_webhook",
+  "tenant_id": 7,
+  "endpoint_id": 3,
+  "occurred_at": "2026-05-05T12:00:00Z",
+  "monitor": {
+    "id": 42,
+    "name": "Public API",
+    "kind": "https",
+    "target": "https://api.example.com/health",
+    "group": "production"
+  },
+  "transition": {
+    "previous": "down",
+    "current": "up",
+    "checked_at": "2026-05-05T11:59:58Z",
+    "result_detail": "HTTP 200 in 143ms"
+  }
+}
+```
+
+While a monitor stays down and a reminder interval is configured, GoUp repeats the alert with `event_type = "status_reminder_webhook"`: `transition.previous` and `transition.current` are both `down`, `transition.reminder` is `true` and `transition.outage_seconds` holds the outage duration. The summary sent after a mute or maintenance window has `transition.catch_up = true`.
+
+Manual test sends use the same shape but with `event_type = "test_notification_webhook"` and a synthetic monitor like `GoUp Webhook Test`.
+
+### Headers and signature
+
+Each webhook request includes these headers:
+
+- `Content-Type: application/json`
+- `User-Agent: GoUp-Webhook/1.0`
+- `X-GoUp-Event: <event type>`
+- `X-GoUp-Tenant-ID: <tenant id>`
+- `X-GoUp-Endpoint-ID: <endpoint id>`
+- `X-GoUp-Timestamp: <RFC3339 timestamp>`
+- `X-GoUp-Signature: v1=<hex hmac sha256>`
+
+The signature input is:
+
+```text
+<timestamp>.<raw-request-body>
+```
+
+The HMAC key is the configured webhook secret and the hash algorithm is SHA-256.
+
+Minimal verification example in Go:
+
+```go
+mac := hmac.New(sha256.New, []byte(secret))
+mac.Write([]byte(timestamp))
+mac.Write([]byte("."))
+mac.Write(body)
+expected := "v1=" + hex.EncodeToString(mac.Sum(nil))
+valid := hmac.Equal([]byte(signature), []byte(expected))
+```
+
+## Outage reminders
+
+Each monitor has a **Repeat outage alert** setting (advanced section of the monitor dialog; also part of monitor export/import as `remind_every_minutes`): off (default), 15, 30 min, 1, 2, 4, 12 or 24 h.
+
+- Applies only while the monitor is **down** (not degraded) and its down alert was actually announced (respecting "alert after N failures").
+- The interval is measured from the last announcement (the down alert or the previous reminder). The timestamp is stored in the database (`monitors.last_alert_at`), so a restart neither loses nor duplicates reminders. It is cleared as soon as the monitor is no longer down.
+- No reminders while the monitor is muted or inside a maintenance window. When a mute or window ends and the outage continues, the next reminder follows as soon as it is due.
+- All channels receive it: email ("[STILL DOWN] name: down for 2 h 15 min"), Matrix, Web Push (own "Reminders" preference per device) and webhooks (`event_type: status_reminder_webhook`, see above).
+- A failed delivery is queued for retry at most once per reminder and channel; an older queued reminder is dropped when a newer one is queued, and a queued reminder is dropped when the monitor recovered, was muted, entered maintenance, or reminders were switched off.

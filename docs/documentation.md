@@ -1,3 +1,5 @@
+> **Historical:** Review from April 2026 with later additions. Many findings are fixed; see the [README](../README.md#documentation) for current documentation.
+
 # GoUp – Comprehensive Project Documentation & Code Review
 
 Date: 2026-04-07  
