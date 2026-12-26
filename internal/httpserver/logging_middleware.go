@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -76,7 +77,7 @@ func (s *Server) logging(next http.Handler) http.Handler {
 		}
 		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", redactHeartbeatToken(r.URL.Path),
 			"remote", s.clientIP(r),
 			"status", status,
 			"bytes", lw.bytesWritten,
@@ -87,4 +88,18 @@ func (s *Server) logging(next http.Handler) http.Handler {
 		}
 		s.logger.Info("http request", attrs...)
 	})
+}
+
+// redactHeartbeatToken masks the token segment of /hb/{tenantSlug}/{token}
+// paths so heartbeat secrets do not end up in access logs.
+func redactHeartbeatToken(path string) string {
+	if !strings.HasPrefix(path, "/hb/") {
+		return path
+	}
+	rest := strings.TrimPrefix(path, "/hb/")
+	parts := strings.SplitN(rest, "/", 3)
+	if len(parts) >= 2 && parts[1] != "" {
+		parts[1] = "***"
+	}
+	return "/hb/" + strings.Join(parts, "/")
 }
