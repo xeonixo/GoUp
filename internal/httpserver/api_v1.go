@@ -74,6 +74,7 @@ func snapshotToAPIMonitor(snap monitor.Snapshot) apiMonitorDTO {
 			RetryIntervalSeconds: int(m.RetryInterval.Seconds()),
 			ConfirmAfter:         max(m.ConfirmAfter, 1),
 			RemindEveryMinutes:   m.RemindEveryMinutes,
+			CertWarningDays:      m.EffectiveCertWarningDays(),
 			ExecutorKind:         executorKind,
 			ExecutorRef:          m.ExecutorRef,
 		},
@@ -125,7 +126,7 @@ func exportRecordToCreateParams(rec monitorExportRecord) store.CreateMonitorPara
 		RemindEveryMinutes: sanitizeRemindEvery(rec.RemindEveryMinutes),
 		ExecutorKind:       executorKind,
 		ExecutorRef:        strings.TrimSpace(rec.ExecutorRef),
-		CertWarningDays:    7,
+		CertWarningDays:    rec.CertWarningDays, // 0 becomes the default in the store
 	}
 }
 
@@ -261,6 +262,19 @@ func (s *Server) handleAPIV1UpdateMonitor(w http.ResponseWriter, r *http.Request
 	if err := json.NewDecoder(r.Body).Decode(&rec); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid json body")
 		return
+	}
+	if rec.CertWarningDays == 0 {
+		// Clients written before this field existed omit it; keep the stored value.
+		current, err := appStore.GetMonitorSnapshot(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAPIError(w, http.StatusNotFound, "monitor not found")
+			return
+		}
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "unable to load monitor")
+			return
+		}
+		rec.CertWarningDays = current.Monitor.CertWarningDays
 	}
 	params := exportRecordToCreateParams(rec)
 	if err := appStore.UpdateMonitor(r.Context(), store.UpdateMonitorParams{ID: id, CreateMonitorParams: params}); err != nil {

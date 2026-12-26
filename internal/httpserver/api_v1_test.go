@@ -116,6 +116,36 @@ func TestAPIV1AuthScopesAndCRUD(t *testing.T) {
 		t.Fatalf("update body: %s", rec.Body.String())
 	}
 
+	// cert_warning_days: default on create, settable, kept when a PUT omits it.
+	if created.CertWarningDays != monitor.DefaultCertWarningDays {
+		t.Fatalf("default cert_warning_days = %d", created.CertWarningDays)
+	}
+	for _, step := range []struct {
+		name       string
+		send, want int
+		code       int
+	}{
+		{"set", 21, 21, http.StatusOK},
+		{"omitted keeps value", 0, 21, http.StatusOK},
+		{"out of range", 366, 21, http.StatusBadRequest},
+	} {
+		body := createBody
+		body.CertWarningDays = step.send // 0 is left out of the JSON
+		if rec := do(http.MethodPut, path, writePlain, body); rec.Code != step.code {
+			t.Fatalf("%s: %d %s", step.name, rec.Code, rec.Body.String())
+		}
+		var got apiMonitorDTO
+		if err := json.Unmarshal(do(http.MethodGet, path, readPlain, nil).Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.CertWarningDays != step.want {
+			t.Fatalf("%s: cert_warning_days = %d, want %d", step.name, got.CertWarningDays, step.want)
+		}
+	}
+	if rec := do(http.MethodPut, "/acme/api/v1/monitors/999999", writePlain, createBody); rec.Code != http.StatusNotFound {
+		t.Fatalf("update of unknown monitor: %d", rec.Code)
+	}
+
 	if err := env.st.RecordMonitorState(ctx, created.ID, monitor.StatusDown, "boom", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}

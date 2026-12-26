@@ -104,6 +104,7 @@ func (s *Server) handleMonitorImportPreview(w http.ResponseWriter, r *http.Reque
 			RetryIntervalSeconds: rec.RetryIntervalSeconds,
 			ConfirmAfter:         max(rec.ConfirmAfter, 1),
 			RemindEveryMinutes:   sanitizeRemindEvery(rec.RemindEveryMinutes),
+			CertWarningDays:      rec.CertWarningDays,
 			ExecutorKind:         executorKind,
 			ExecutorRef:          rec.ExecutorRef,
 		})
@@ -159,6 +160,7 @@ func (s *Server) handleMonitorImportConfirm(w http.ResponseWriter, r *http.Reque
 		retrySec, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("retry_interval_seconds_" + idx)))
 		retryCount, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("retry_count_" + idx)))
 		confirmAfter, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("confirm_after_" + idx)))
+		certWarningDays, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("cert_warning_days_" + idx)))
 		remindEvery, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("remind_every_" + idx)))
 
 		var expectedStatusCode *int
@@ -200,6 +202,7 @@ func (s *Server) handleMonitorImportConfirm(w http.ResponseWriter, r *http.Reque
 			RetryInterval:      time.Duration(retrySec) * time.Second,
 			ConfirmAfter:       confirmAfter,
 			RemindEveryMinutes: sanitizeRemindEvery(remindEvery),
+			CertWarningDays:    certWarningDays,
 			ExecutorKind:       executorKind,
 			ExecutorRef:        strings.TrimSpace(r.FormValue("executor_ref_" + idx)),
 		}

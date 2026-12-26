@@ -36,6 +36,7 @@ type monitorExportRecord struct {
 	RetryIntervalSeconds int    `json:"retry_interval_seconds"`
 	ConfirmAfter         int    `json:"confirm_after,omitempty"`
 	RemindEveryMinutes   int    `json:"remind_every_minutes,omitempty"`
+	CertWarningDays      int    `json:"cert_warning_days,omitempty"`
 	ExecutorKind         string `json:"executor_kind"`
 	ExecutorRef          string `json:"executor_ref"`
 }
@@ -74,6 +75,7 @@ type importPreviewRow struct {
 	RetryIntervalSeconds int
 	ConfirmAfter         int
 	RemindEveryMinutes   int
+	CertWarningDays      int
 	ExecutorKind         string
 	ExecutorRef          string
 }
@@ -143,6 +145,7 @@ func (s *Server) handleMonitorExport(w http.ResponseWriter, r *http.Request) {
 			RetryIntervalSeconds: int(m.RetryInterval.Seconds()),
 			ConfirmAfter:         max(m.ConfirmAfter, 1),
 			RemindEveryMinutes:   m.RemindEveryMinutes,
+			CertWarningDays:      m.EffectiveCertWarningDays(),
 			ExecutorKind:         executorKind,
 			ExecutorRef:          m.ExecutorRef,
 		})
