@@ -48,16 +48,15 @@ func BuildClientTLSConfig(certFile, keyFile, caFile string) (*tls.Config, error)
 }
 
 func newHTTPClient(cfg Config) (*http.Client, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
 	tlsCfg, err := BuildClientTLSConfig(cfg.TLSCertFile, cfg.TLSKeyFile, cfg.TLSCAFile)
 	if err != nil {
 		return nil, err
 	}
-	if tlsCfg != nil {
-		client.Transport = &http.Transport{
-			Proxy:           http.ProxyFromEnvironment,
-			TLSClientConfig: tlsCfg,
-		}
+	transport := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		TLSClientConfig:     tlsCfg,
+		TLSHandshakeTimeout: 10 * time.Second,
+		IdleConnTimeout:     30 * time.Second,
 	}
-	return client, nil
+	return &http.Client{Timeout: 30 * time.Second, Transport: transport}, nil
 }

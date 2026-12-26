@@ -14,6 +14,8 @@ type Config struct {
 	NodeID             string
 	BootstrapKey       string
 	InitialPollSeconds int
+	// Warnings carries non-fatal configuration problems the caller should log.
+	Warnings []string
 	// TLSCertFile / TLSKeyFile are an optional client certificate for mTLS to
 	// the control plane (REMOTE_NODE_TLS_CERT_FILE / REMOTE_NODE_TLS_KEY_FILE).
 	TLSCertFile string
@@ -44,7 +46,11 @@ func LoadConfigFromEnv() (Config, error) {
 		return Config{}, errors.New("REMOTE_NODE_TLS_CERT_FILE and REMOTE_NODE_TLS_KEY_FILE must be set together")
 	}
 	if raw := strings.TrimSpace(os.Getenv("REMOTE_NODE_POLL_SECONDS")); raw != "" {
-		if value, err := strconv.Atoi(raw); err == nil && value > 0 {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value <= 0 {
+			cfg.Warnings = append(cfg.Warnings,
+				fmt.Sprintf("invalid REMOTE_NODE_POLL_SECONDS %q; using default of %d seconds", raw, cfg.InitialPollSeconds))
+		} else {
 			cfg.InitialPollSeconds = value
 		}
 	}

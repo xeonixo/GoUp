@@ -14,6 +14,9 @@ type bootstrapResponse struct {
 	AccessToken         string `json:"access_token"`
 	AccessTokenExpires  string `json:"access_token_expires"`
 	PollIntervalSeconds int    `json:"poll_interval_seconds"`
+	// ServerTime is an optional RFC3339 timestamp used to detect clock skew;
+	// older control planes do not send it.
+	ServerTime string `json:"server_time,omitempty"`
 }
 
 type pollResponse struct {
@@ -22,6 +25,9 @@ type pollResponse struct {
 	AccessTokenExpires  string                `json:"access_token_expires"`
 	PollIntervalSeconds int                   `json:"poll_interval_seconds"`
 	AssignedMonitors    []assignedMonitorSpec `json:"assigned_monitors"`
+	// ServerTime is an optional RFC3339 timestamp used to detect clock skew;
+	// older control planes do not send it.
+	ServerTime string `json:"server_time,omitempty"`
 }
 
 type assignedMonitorSpec struct {
@@ -44,10 +50,31 @@ type assignedMonitorSpec struct {
 	PromExpectedValue  string `json:"prom_expected_value,omitempty"`
 	PromComparison     string `json:"prom_comparison,omitempty"`
 	GRPCService        string `json:"grpc_service,omitempty"`
+	// RetryCount, RetryIntervalSeconds and CertWarningDays are optional fields
+	// added by newer control planes. When absent (older server), their zero
+	// values preserve the previous behavior: no retries and the default
+	// certificate warning threshold.
+	RetryCount           int `json:"retry_count,omitempty"`
+	RetryIntervalSeconds int `json:"retry_interval_seconds,omitempty"`
+	CertWarningDays      int `json:"cert_warning_days,omitempty"`
 }
 
 type reportRequest struct {
 	Results []reportResult `json:"results"`
+}
+
+type reportResponse struct {
+	OK bool `json:"ok"`
+	// Accepted/Received are sent by newer control planes; older servers only
+	// return ok (+accepted).
+	Accepted int               `json:"accepted,omitempty"`
+	Received int               `json:"received,omitempty"`
+	Rejected []reportRejection `json:"rejected,omitempty"`
+}
+
+type reportRejection struct {
+	MonitorID int64  `json:"monitor_id"`
+	Reason    string `json:"reason"`
 }
 
 type reportResult struct {

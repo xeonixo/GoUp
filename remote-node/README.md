@@ -28,16 +28,28 @@ It authenticates once against the Control Plane bootstrap endpoint and receives 
 
 ### 2) Poll (get work)
 
-At a fixed interval (`REMOTE_NODE_POLL_SECONDS`), the agent calls `/node/poll` using the current access token.
+At a fixed interval (`REMOTE_NODE_POLL_SECONDS`, default 20s; the server can override it via `poll_interval_seconds`, clamped to a minimum of 5s), the agent calls `/node/poll` using the current access token.
 
 The poll response contains:
 
 - monitor assignments for this node
 - token rotation data (new short-lived token)
+- the effective poll interval
+- per monitor (optional, newer control planes): `retry_count`, `retry_interval_seconds` and `cert_warning_days` — when absent, the agent keeps its previous behavior (no retries, default certificate warning threshold)
+
+If a poll fails with 5xx/429 or a network error, the agent backs off exponentially (up to 5× the base interval, honoring a server `Retry-After` header) and resets the backoff after the next successful poll. On a 401 the agent re-authenticates via bootstrap once and retries the missed poll with the fresh token.
+
+If the control plane rejects bootstrap with 401/403 (node deleted or bootstrap key rotated/invalid), the agent exits with a clear error instead of retrying in an endless loop.
 
 ### 3) Execute + Report (send results)
 
-The agent executes assigned checks locally and sends batched results to `/node/report`.
+The agent executes assigned checks locally (checks that neither set a timeout get the same 60s default as the local runner) and sends **batched** results to `/node/report`:
+
+- Results are collected in memory and flushed once per scheduler tick in batches of at most **100 results per request** (the control-plane limit).
+- If a flush fails (network error, 5xx), results stay in a bounded in-memory pending buffer (capacity 100, FIFO; on overflow the oldest result is dropped with a warning) and are re-sent on the next tick — transient outages no longer leave silent gaps in your SLA history.
+- The agent evaluates the report response (`accepted`/`received`/`rejected`, where provided) and logs a warning — escalating to an error across consecutive cycles — when the control plane accepts none of the sent results.
+
+On shutdown (SIGTERM/SIGINT) the agent waits up to 5s for in-flight checks and performs a final report flush, so results computed right before a restart are not lost.
 
 The Control Plane stores those results in the same internal flows used for local checks:
 

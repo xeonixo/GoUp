@@ -17,6 +17,9 @@ func main() {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
+	for _, warning := range cfg.Warnings {
+		logger.Warn("configuration warning", "message", warning)
+	}
 
 	agent, err := remotenode.New(cfg, logger)
 	if err != nil {
