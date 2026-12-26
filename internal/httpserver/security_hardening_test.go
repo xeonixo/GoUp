@@ -113,7 +113,7 @@ func TestControlPlaneAdminCookieInvalidAfterPasswordChange(t *testing.T) {
 func TestDecodeRemoteNodeResultValidation(t *testing.T) {
 	now := time.Now().UTC()
 	longMessage := strings.Repeat("x", remoteNodeReportMaxMessageLen+50)
-	result, err := decodeRemoteNodeResult(remoteNodeResultPayload{
+	result, _, err := decodeRemoteNodeResult(remoteNodeResultPayload{
 		MonitorID: 1,
 		CheckedAt: now.Format(time.RFC3339),
 		Status:    string(monitor.StatusUp),
@@ -127,20 +127,44 @@ func TestDecodeRemoteNodeResultValidation(t *testing.T) {
 		t.Fatalf("message length = %d, want %d", len(result.Message), remoteNodeReportMaxMessageLen)
 	}
 
-	if _, err := decodeRemoteNodeResult(remoteNodeResultPayload{
+	if _, reason, err := decodeRemoteNodeResult(remoteNodeResultPayload{
 		MonitorID: 1,
 		CheckedAt: now.Add(remoteNodeReportMaxFutureSkew + time.Second).Format(time.RFC3339),
 		Status:    string(monitor.StatusUp),
 		LatencyMS: 12,
-	}, now); err == nil {
-		t.Fatalf("expected future timestamp to be rejected")
+	}, now); err == nil || reason != remoteNodeRejectOutsideTimeWindow {
+		t.Fatalf("expected future timestamp to be rejected as outside_time_window, got reason=%q err=%v", reason, err)
 	}
-	if _, err := decodeRemoteNodeResult(remoteNodeResultPayload{
+	if _, _, err := decodeRemoteNodeResult(remoteNodeResultPayload{
 		MonitorID: 1,
 		CheckedAt: now.Format(time.RFC3339),
 		Status:    string(monitor.StatusUp),
 		LatencyMS: -1,
 	}, now); err == nil {
 		t.Fatalf("expected negative latency to be rejected")
+	}
+	if _, _, err := decodeRemoteNodeResult(remoteNodeResultPayload{
+		MonitorID: 1,
+		CheckedAt: now.Add(-remoteNodeReportMaxPastSkew - time.Minute).Format(time.RFC3339),
+		Status:    string(monitor.StatusUp),
+		LatencyMS: 12,
+	}, now); err == nil {
+		t.Fatalf("expected timestamp beyond past skew to be rejected")
+	}
+	if _, reason, err := decodeRemoteNodeResult(remoteNodeResultPayload{
+		MonitorID: 1,
+		CheckedAt: now.Format(time.RFC3339),
+		Status:    "bogus",
+		LatencyMS: 12,
+	}, now); err == nil || reason != remoteNodeRejectInvalid {
+		t.Fatalf("expected unsupported status to be rejected as invalid, got reason=%q err=%v", reason, err)
+	}
+	if _, _, err := decodeRemoteNodeResult(remoteNodeResultPayload{
+		MonitorID: 1,
+		CheckedAt: now.Format(time.RFC3339),
+		Status:    string(monitor.StatusUp),
+		LatencyMS: remoteNodeReportMaxLatencyMS + 1,
+	}, now); err == nil {
+		t.Fatalf("expected oversized latency to be rejected")
 	}
 }

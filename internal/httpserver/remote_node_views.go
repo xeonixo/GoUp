@@ -13,6 +13,8 @@ type remoteNodeView struct {
 	Name            string
 	LastSeenAt      string
 	LastSeenAtRaw   string
+	LastAcceptedAt    string
+	LastAcceptedAtRaw string
 	AgentVersion    string
 	ServerVersion   string
 	VersionState    string
@@ -57,6 +59,10 @@ func buildRemoteNodeViews(items []store.RemoteNode, now time.Time, baseURL strin
 		if item.LastSeenAt != nil {
 			view.LastSeenAtRaw = item.LastSeenAt.UTC().Format(time.RFC3339)
 			view.LastSeenAt = view.LastSeenAtRaw
+		}
+		if item.LastAcceptedAt != nil {
+			view.LastAcceptedAtRaw = item.LastAcceptedAt.UTC().Format(time.RFC3339)
+			view.LastAcceptedAt = view.LastAcceptedAtRaw
 		}
 		if eventsByNode != nil {
 			events := eventsByNode[item.NodeID]
@@ -124,6 +130,10 @@ func remoteNodeEventLabel(eventType string) string {
 		return "Poll"
 	case "report":
 		return "Report"
+	case "report_rejected":
+		return "Report rejected"
+	case "monitor_stale":
+		return "Monitor stale"
 	default:
 		return strings.TrimSpace(eventType)
 	}

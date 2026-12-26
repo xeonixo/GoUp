@@ -18,8 +18,9 @@ type RemoteNode struct {
 	Name                    string
 	Enabled                 bool
 	HeartbeatTimeoutSeconds int
-	LastSeenAt              *time.Time
-	AccessTokenExpiresAt    *time.Time
+	LastSeenAt            *time.Time
+	LastAcceptedAt        *time.Time
+	AccessTokenExpiresAt  *time.Time
 	AgentVersion            string
 	AgentVersionSeenAt      *time.Time
 	CreatedAt               time.Time
@@ -149,7 +150,7 @@ func (s *ControlPlaneStore) ListRemoteNodesByTenant(ctx context.Context, tenantI
 		return []RemoteNode{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
 FROM remote_nodes
 WHERE tenant_id = ? AND enabled = 1
 ORDER BY name COLLATE NOCASE ASC, id ASC
@@ -175,7 +176,7 @@ ORDER BY name COLLATE NOCASE ASC, id ASC
 
 func (s *ControlPlaneStore) ListAllEnabledRemoteNodes(ctx context.Context) ([]RemoteNode, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
 FROM remote_nodes
 WHERE enabled = 1
 ORDER BY tenant_id ASC, name COLLATE NOCASE ASC, id ASC
@@ -205,7 +206,7 @@ func (s *ControlPlaneStore) GetRemoteNodeByTenantAndNodeID(ctx context.Context, 
 		return RemoteNode{}, errors.New("tenant id and node id are required")
 	}
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
 FROM remote_nodes
 WHERE tenant_id = ? AND node_id = ? AND enabled = 1
 `, tenantID, nodeID)
@@ -224,6 +225,7 @@ func scanRemoteNode(scanner interface{ Scan(dest ...any) error }) (RemoteNode, e
 		item                 RemoteNode
 		enabledRaw           int
 		lastSeenAt           sql.NullTime
+		lastAcceptedAt       sql.NullTime
 		accessTokenExpiresAt sql.NullTime
 		agentVersionSeenAt   sql.NullTime
 	)
@@ -235,6 +237,7 @@ func scanRemoteNode(scanner interface{ Scan(dest ...any) error }) (RemoteNode, e
 		&enabledRaw,
 		&item.HeartbeatTimeoutSeconds,
 		&lastSeenAt,
+		&lastAcceptedAt,
 		&accessTokenExpiresAt,
 		&item.CreatedAt,
 		&item.UpdatedAt,
@@ -247,6 +250,10 @@ func scanRemoteNode(scanner interface{ Scan(dest ...any) error }) (RemoteNode, e
 	if lastSeenAt.Valid {
 		value := lastSeenAt.Time.UTC()
 		item.LastSeenAt = &value
+	}
+	if lastAcceptedAt.Valid {
+		value := lastAcceptedAt.Time.UTC()
+		item.LastAcceptedAt = &value
 	}
 	if agentVersionSeenAt.Valid {
 		value := agentVersionSeenAt.Time.UTC()
@@ -264,6 +271,7 @@ func scanRemoteNodeRow(row *sql.Row) (RemoteNode, error) {
 		item                 RemoteNode
 		enabledRaw           int
 		lastSeenAt           sql.NullTime
+		lastAcceptedAt       sql.NullTime
 		accessTokenExpiresAt sql.NullTime
 		agentVersionSeenAt   sql.NullTime
 	)
@@ -275,6 +283,7 @@ func scanRemoteNodeRow(row *sql.Row) (RemoteNode, error) {
 		&enabledRaw,
 		&item.HeartbeatTimeoutSeconds,
 		&lastSeenAt,
+		&lastAcceptedAt,
 		&accessTokenExpiresAt,
 		&item.CreatedAt,
 		&item.UpdatedAt,
@@ -287,6 +296,10 @@ func scanRemoteNodeRow(row *sql.Row) (RemoteNode, error) {
 	if lastSeenAt.Valid {
 		value := lastSeenAt.Time.UTC()
 		item.LastSeenAt = &value
+	}
+	if lastAcceptedAt.Valid {
+		value := lastAcceptedAt.Time.UTC()
+		item.LastAcceptedAt = &value
 	}
 	if agentVersionSeenAt.Valid {
 		value := agentVersionSeenAt.Time.UTC()

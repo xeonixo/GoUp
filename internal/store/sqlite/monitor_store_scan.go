@@ -9,6 +9,42 @@ import (
 	"time"
 )
 
+// MonitorIDsExist reports which of the given monitor IDs exist in this tenant
+// store, regardless of executor or enabled state. The remote node report path
+// uses it to distinguish reports for unknown monitors from reports for
+// monitors that are simply not assigned to the reporting node.
+func (s *Store) MonitorIDsExist(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	existing := make(map[int64]bool)
+	uniqueIDs := dedupeMonitorIDs(ids)
+	for start := 0; start < len(uniqueIDs); start += monitorSnapshotByIDsChunk {
+		end := min(start+monitorSnapshotByIDsChunk, len(uniqueIDs))
+		placeholders := make([]string, 0, end-start)
+		args := make([]any, 0, end-start)
+		for _, id := range uniqueIDs[start:end] {
+			placeholders = append(placeholders, "?")
+			args = append(args, id)
+		}
+		rows, err := s.db.QueryContext(ctx, "SELECT id FROM monitors WHERE id IN ("+strings.Join(placeholders, ",")+")", args...)
+		if err != nil {
+			return nil, fmt.Errorf("check monitor ids: %w", err)
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan monitor id: %w", err)
+			}
+			existing[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate monitor ids: %w", err)
+		}
+		rows.Close()
+	}
+	return existing, nil
+}
+
 func (s *Store) ListMonitorsByExecutor(ctx context.Context, executorKind, executorRef string) ([]monitor.Monitor, error) {
 	executorKind = strings.ToLower(strings.TrimSpace(executorKind))
 	if executorKind == "" {
@@ -33,6 +69,8 @@ SELECT
 	expected_status_code,
 	expected_text,
 	notify_on_recovery,
+	retry_count,
+	retry_interval_seconds,
 	muted_until,
 	cert_warning_days,
 	confirm_after,
@@ -58,6 +96,8 @@ ORDER BY sort_order ASC, id ASC
 		var timeoutSeconds int
 		var enabledRaw int
 		var notifyOnRecovery int
+		var retryCount int
+		var retryIntervalSeconds int
 		var kindRaw string
 		var tlsModeRaw string
 		var expectedStatusCode sql.NullInt64
@@ -80,6 +120,8 @@ ORDER BY sort_order ASC, id ASC
 			&expectedStatusCode,
 			&item.ExpectedText,
 			&notifyOnRecovery,
+			&retryCount,
+			&retryIntervalSeconds,
 			&mutedUntil,
 			&item.CertWarningDays,
 			&item.ConfirmAfter,
@@ -99,6 +141,8 @@ ORDER BY sort_order ASC, id ASC
 		item.Timeout = time.Duration(timeoutSeconds) * time.Second
 		item.Enabled = enabledRaw == 1
 		item.NotifyOnRecovery = notifyOnRecovery == 1
+		item.RetryCount = retryCount
+		item.RetryInterval = time.Duration(retryIntervalSeconds) * time.Second
 		if item.ExecutorKind == "" {
 			item.ExecutorKind = "local"
 		}

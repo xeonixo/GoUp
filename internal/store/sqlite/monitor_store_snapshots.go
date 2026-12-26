@@ -22,6 +22,132 @@ func (s *Store) ListMonitorSnapshots(ctx context.Context) ([]monitor.Snapshot, e
 	return s.listMonitorSnapshotsWithoutResults(ctx)
 }
 
+// ListMonitorSnapshotsByIDs loads snapshots for the given monitor IDs only.
+// The remote node report path needs the previous results of a handful of
+// monitors; loading the whole tenant there wastes memory and locks.
+func (s *Store) ListMonitorSnapshotsByIDs(ctx context.Context, ids []int64) ([]monitor.Snapshot, error) {
+	uniqueIDs := dedupeMonitorIDs(ids)
+	if len(uniqueIDs) == 0 {
+		return []monitor.Snapshot{}, nil
+	}
+	snapshots, err := s.listMonitorSnapshotsByIDsWithResults(ctx, uniqueIDs)
+	if err == nil {
+		return snapshots, nil
+	}
+	if !isMalformedSQLiteError(err) {
+		return nil, err
+	}
+	return s.listMonitorSnapshotsByIDsWithoutResults(ctx, uniqueIDs)
+}
+
+// monitorSnapshotByIDsChunk keeps one IN (...) query below SQLite's variable
+// limit, independent of the driver build settings.
+const monitorSnapshotByIDsChunk = 500
+
+func dedupeMonitorIDs(ids []int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids))
+	unique := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique
+}
+
+func monitorIDFilterClause(ids []int64) (string, []any) {
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	return "WHERE m.id IN (" + strings.Join(placeholders, ",") + ") ", args
+}
+
+func (s *Store) listMonitorSnapshotsByIDsWithResults(ctx context.Context, ids []int64) ([]monitor.Snapshot, error) {
+	snapshots := make([]monitor.Snapshot, 0, len(ids))
+	for start := 0; start < len(ids); start += monitorSnapshotByIDsChunk {
+		end := min(start+monitorSnapshotByIDsChunk, len(ids))
+		where, args := monitorIDFilterClause(ids[start:end])
+		rows, err := s.db.QueryContext(ctx, monitorSnapshotSelect+where+"ORDER BY m.sort_order ASC, m.id ASC", args...)
+		if err != nil {
+			return nil, fmt.Errorf("list monitors by ids: %w", err)
+		}
+		for rows.Next() {
+			snapshot, err := scanMonitorSnapshot(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			snapshots = append(snapshots, snapshot)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate monitors by ids: %w", err)
+		}
+		rows.Close()
+	}
+	return snapshots, nil
+}
+
+const monitorSnapshotFallbackSelect = `
+SELECT
+	id,
+	name,
+	group_name,
+	sort_order,
+	executor_kind,
+	executor_ref,
+	kind,
+	target,
+	interval_seconds,
+	timeout_seconds,
+	enabled,
+	tls_mode,
+	expected_status_code,
+	expected_text,
+	notify_on_recovery,
+	retry_count,
+	retry_interval_seconds,
+	muted_until,
+	cert_warning_days,
+	confirm_after,
+	mute_start_status,
+	remind_every_minutes,
+	last_alert_at,
+	created_at,
+	updated_at,
+	heartbeat_token,
+	last_heartbeat_at,
+	last_heartbeat_ok,
+	COALESCE(config_json, '{}')
+FROM monitors
+`
+
+func (s *Store) listMonitorSnapshotsByIDsWithoutResults(ctx context.Context, ids []int64) ([]monitor.Snapshot, error) {
+	snapshots := make([]monitor.Snapshot, 0, len(ids))
+	for start := 0; start < len(ids); start += monitorSnapshotByIDsChunk {
+		end := min(start+monitorSnapshotByIDsChunk, len(ids))
+		where, args := monitorIDFilterClause(ids[start:end])
+		rows, err := s.db.QueryContext(ctx, monitorSnapshotFallbackSelect+where+"ORDER BY sort_order ASC, id ASC", args...)
+		if err != nil {
+			return nil, fmt.Errorf("list monitors by ids fallback: %w", err)
+		}
+		chunk, err := scanMonitorSnapshotFallbackRows(rows)
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, chunk...)
+	}
+	return snapshots, nil
+}
+
 const monitorSnapshotSelect = `
 SELECT
     m.id,
@@ -88,45 +214,15 @@ func (s *Store) listMonitorSnapshotsWithResults(ctx context.Context) ([]monitor.
 }
 
 func (s *Store) listMonitorSnapshotsWithoutResults(ctx context.Context) ([]monitor.Snapshot, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT
-    id,
-    name,
-    group_name,
-    sort_order,
-	executor_kind,
-	executor_ref,
-    kind,
-    target,
-    interval_seconds,
-    timeout_seconds,
-    enabled,
-    tls_mode,
-    expected_status_code,
-    expected_text,
-    notify_on_recovery,
-    retry_count,
-    retry_interval_seconds,
-    muted_until,
-    cert_warning_days,
-    confirm_after,
-    mute_start_status,
-    remind_every_minutes,
-    last_alert_at,
-    created_at,
-    updated_at,
-    heartbeat_token,
-    last_heartbeat_at,
-    last_heartbeat_ok,
-    COALESCE(config_json, '{}')
-FROM monitors
-ORDER BY sort_order ASC, id ASC
-`)
+	rows, err := s.db.QueryContext(ctx, monitorSnapshotFallbackSelect+"ORDER BY sort_order ASC, id ASC")
 	if err != nil {
 		return nil, fmt.Errorf("list monitors fallback: %w", err)
 	}
-	defer rows.Close()
+	return scanMonitorSnapshotFallbackRows(rows)
+}
 
+func scanMonitorSnapshotFallbackRows(rows *sql.Rows) ([]monitor.Snapshot, error) {
+	defer rows.Close()
 	snapshots := make([]monitor.Snapshot, 0)
 	for rows.Next() {
 		var (

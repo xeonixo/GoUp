@@ -540,6 +540,7 @@
   "admin.remote_nodes.heartbeat_timeout_label": "Heartbeat Timeout (Sek.)",
   "admin.remote_nodes.create_button": "+ Remote-Node erstellen",
   "admin.remote_nodes.last_seen_label": "Zuletzt gesehen",
+  "admin.remote_nodes.last_accepted_label": "Letztes angenommenes Ergebnis",
   "admin.remote_nodes.timeout_label": "Timeout",
   "admin.remote_nodes.protocol_label": "Protokoll",
   "admin.remote_nodes.online": "ONLINE",

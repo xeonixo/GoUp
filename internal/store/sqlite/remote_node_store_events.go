@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type RemoteNodeEvent struct {
@@ -98,17 +99,9 @@ func (s *ControlPlaneStore) InsertRemoteNodeEvent(ctx context.Context, tenantID 
 	if remoteIP == "" {
 		remoteIP = "unknown"
 	}
-	if len(remoteIP) > 128 {
-		remoteIP = remoteIP[:128]
-	}
-	userAgent = strings.TrimSpace(userAgent)
-	if len(userAgent) > 255 {
-		userAgent = userAgent[:255]
-	}
-	details = strings.TrimSpace(details)
-	if len(details) > 400 {
-		details = details[:400]
-	}
+	remoteIP = truncateAtRune(remoteIP, 128)
+	userAgent = truncateAtRune(strings.TrimSpace(userAgent), 255)
+	details = truncateAtRune(strings.TrimSpace(details), 400)
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO remote_node_events (
 	tenant_id,
@@ -172,4 +165,21 @@ LIMIT ?
 		return nil, fmt.Errorf("iterate remote node events: %w", err)
 	}
 	return items, nil
+}
+
+// truncateAtRune cuts s to at most limit bytes without splitting a UTF-8 rune in
+// half: plain byte slicing can produce invalid UTF-8 that later breaks the UI
+// and JSON encoding.
+func truncateAtRune(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	s = s[:limit]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }

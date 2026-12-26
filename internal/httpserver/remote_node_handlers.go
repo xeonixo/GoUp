@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -12,8 +13,16 @@ const (
 	remoteNodeReportBodyLimit      = 512 * 1024
 	remoteNodeReportMaxResults     = 100
 	remoteNodeReportMaxMessageLen  = 1000
-	remoteNodeReportMaxPastSkew    = 24 * time.Hour
-	remoteNodeReportMaxFutureSkew  = 10 * time.Minute
+	// The agent buffers pending results and flushes them, so legitimate delays are
+	// small; the rest of the window only tolerates clock skew between agent and
+	// server. It used to be 24h, which allowed nodes to poison the history with a
+	// full day of back-dated results.
+	remoteNodeReportMaxPastSkew = 2 * time.Hour
+	remoteNodeReportMaxFutureSkew = 10 * time.Minute
+	// remoteNodeReportMaxLatencyMS bounds latency_ms independently of the past-skew
+	// window so that shrinking the skew does not silently change latency validation.
+	// It keeps the previous effective limit (24h in milliseconds).
+	remoteNodeReportMaxLatencyMS = int64((24 * time.Hour) / time.Millisecond)
 	// remoteNodeReportProcessTimeout bounds storing and dispatching one report
 	// after the node may already have disconnected.
 	remoteNodeReportProcessTimeout = 2 * time.Minute
@@ -49,6 +58,11 @@ type remoteNodeMonitorPayload struct {
 	PromComparison     string `json:"prom_comparison,omitempty"`
 	GRPCService        string `json:"grpc_service,omitempty"`
 	NotifyOnRecovery   bool   `json:"notify_on_recovery"`
+	// Retry/cert fields are consumed by newer agents (snake_case, omitempty);
+	// older agents ignore them because they decode leniently.
+	RetryCount          int `json:"retry_count,omitempty"`
+	RetryIntervalSeconds int `json:"retry_interval_seconds,omitempty"`
+	CertWarningDays     int `json:"cert_warning_days,omitempty"`
 }
 
 type remoteNodeReportRequest struct {
@@ -65,4 +79,35 @@ type remoteNodeResultPayload struct {
 	TLSValid         *bool   `json:"tls_valid,omitempty"`
 	TLSNotAfter      *string `json:"tls_not_after,omitempty"`
 	TLSDaysRemaining *int    `json:"tls_days_remaining,omitempty"`
+}
+
+// Stable, small rejection reasons for the report response; agents log them.
+const (
+	remoteNodeRejectUnknownMonitor    = "unknown_monitor"
+	remoteNodeRejectNotAssigned       = "not_assigned"
+	remoteNodeRejectOutsideTimeWindow = "outside_time_window"
+	remoteNodeRejectStale             = "stale"
+	remoteNodeRejectInvalid           = "invalid"
+)
+
+type remoteNodeReportRejection struct {
+	MonitorID int64  `json:"monitor_id"`
+	Reason    string `json:"reason"`
+}
+
+// truncateAtRune cuts s to at most limit bytes without splitting a UTF-8 rune
+// in half: plain byte slicing can leave invalid UTF-8 that later breaks the UI
+// and JSON encoding.
+func truncateAtRune(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	s = s[:limit]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }

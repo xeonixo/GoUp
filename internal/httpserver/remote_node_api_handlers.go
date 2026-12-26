@@ -33,7 +33,7 @@ func (s *Server) handleRemoteNodeBootstrap(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	now := time.Now()
-	attemptKey := s.bootstrapAttemptKey(r, payload.NodeID)
+	attemptKey := s.bootstrapAttemptKey(r)
 	if allowed, _ := s.bootstrapAllowed(attemptKey, now); !allowed {
 		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return
@@ -56,6 +56,7 @@ func (s *Server) handleRemoteNodeBootstrap(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":                    true,
+		"server_time":           time.Now().UTC().Format(time.RFC3339),
 		"access_token":          accessToken,
 		"access_token_expires":  expiresAt.UTC().Format(time.RFC3339),
 		"poll_interval_seconds": remoteNodeDefaultPollIntervalS,
@@ -121,6 +122,9 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 			PromComparison:     item.PromComparison,
 			GRPCService:        item.GRPCService,
 			NotifyOnRecovery:   item.NotifyOnRecovery,
+			RetryCount:          item.RetryCount,
+			RetryIntervalSeconds: int(item.RetryInterval / time.Second),
+			CertWarningDays:     item.CertWarningDays,
 		})
 	}
 	accessToken, expiresAt, err := s.controlStore.IssueRemoteNodeAccessToken(r.Context(), node.ID, remoteNodeAccessTokenTTL)
@@ -145,6 +149,12 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Authentication happens before the JSON body is parsed: otherwise an
+	// unauthenticated client makes the server decode up to 512 KiB per request.
+	node, ok := s.authenticateRemoteNodeRequest(w, r)
+	if !ok {
+		return
+	}
 	var payload remoteNodeReportRequest
 	if err := decodeJSONStrict(w, r, &payload, remoteNodeReportBodyLimit); err != nil {
 		if err == errInvalidJSONPayload {
@@ -152,10 +162,6 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-	node, ok := s.authenticateRemoteNodeRequest(w, r)
-	if !ok {
 		return
 	}
 	if len(payload.Results) > remoteNodeReportMaxResults {
@@ -167,6 +173,8 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), remoteNodeReportProcessTimeout)
 	defer cancel()
 
+	// last_seen only proves reachability; last_accepted (touched below) proves
+	// that results actually made it into the tenant store.
 	_ = s.controlStore.TouchRemoteNodeLastSeen(ctx, node.ID, time.Now().UTC())
 
 	appStore, err := s.tenantStores.StoreForTenant(ctx, node.TenantID)
@@ -185,7 +193,13 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 		assignedByID[item.ID] = item
 	}
 
-	snapshots, err := appStore.ListMonitorSnapshots(ctx)
+	// Load last results only for the assigned monitors instead of every monitor
+	// of the tenant.
+	assignedIDs := make([]int64, 0, len(assigned))
+	for _, item := range assigned {
+		assignedIDs = append(assignedIDs, item.ID)
+	}
+	snapshots, err := appStore.ListMonitorSnapshotsByIDs(ctx, assignedIDs)
 	if err != nil {
 		http.Error(w, "unable to load monitor snapshots", http.StatusInternalServerError)
 		return
@@ -203,32 +217,82 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 	dispatcher := s.remoteNodeDispatcher(ctx, appStore, node.TenantID)
 
 	accepted := 0
+	rejections := make([]remoteNodeReportRejection, 0, len(payload.Results))
+	// Indexes into rejections whose monitor is not assigned to this node; their
+	// reason is resolved to unknown_monitor/not_assigned below.
+	unresolved := make([]int, 0)
 	for _, item := range payload.Results {
 		monitorConfig, ok := assignedByID[item.MonitorID]
 		if !ok {
+			unresolved = append(unresolved, len(rejections))
+			rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: remoteNodeRejectNotAssigned})
 			continue
 		}
-		result, err := decodeRemoteNodeResult(item, time.Now().UTC())
+		result, reason, err := decodeRemoteNodeResult(item, time.Now().UTC())
 		if err != nil {
+			rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: reason})
 			continue
 		}
 		result.MonitorID = monitorConfig.ID
-		if !dispatcher.ProcessResult(ctx, monitor.Snapshot{Monitor: monitorConfig, LastResult: previousByID[monitorConfig.ID]}, result) {
+		// Monotonicity guard: a result that does not advance the stored checked_at
+		// would poison the monitor history (duplicate or back-dated entries).
+		previous := previousByID[monitorConfig.ID]
+		if previous != nil && !result.CheckedAt.After(previous.CheckedAt) {
+			rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: remoteNodeRejectStale})
+			continue
+		}
+		if !dispatcher.ProcessResult(ctx, monitor.Snapshot{Monitor: monitorConfig, LastResult: previous}, result) {
+			rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: remoteNodeRejectInvalid})
 			continue
 		}
 		resultCopy := result
 		previousByID[monitorConfig.ID] = &resultCopy
 		accepted++
 	}
-	// Polls and fully accepted reports arrive every few seconds; only rejected results are worth an event row.
-	if accepted < len(payload.Results) {
-		_ = s.controlStore.InsertRemoteNodeEvent(ctx, node.TenantID, node.NodeID, "report", s.clientIP(r), strings.TrimSpace(r.UserAgent()), fmt.Sprintf("accepted=%d received=%d", accepted, len(payload.Results)), time.Now().UTC())
+	if len(unresolved) > 0 {
+		ids := make([]int64, 0, len(unresolved))
+		for _, idx := range unresolved {
+			ids = append(ids, rejections[idx].MonitorID)
+		}
+		existing, existErr := appStore.MonitorIDsExist(ctx, ids)
+		if existErr != nil {
+			s.logger.Warn("resolve rejected monitor ids failed", "node_id", node.NodeID, "error", existErr)
+		} else {
+			for _, idx := range unresolved {
+				if !existing[rejections[idx].MonitorID] {
+					rejections[idx].Reason = remoteNodeRejectUnknownMonitor
+				}
+			}
+		}
+	}
+
+	received := len(payload.Results)
+	if accepted > 0 {
+		if err := s.controlStore.TouchRemoteNodeLastAccepted(ctx, node.ID, time.Now().UTC()); err != nil {
+			s.logger.Warn("touch remote node last accepted failed", "node_id", node.NodeID, "error", err)
+		}
+	}
+	// A reachable node whose results are all rejected would otherwise look
+	// perfectly healthy ("stuttering" monitoring death), so the total rejection
+	// gets its own event type and a warning log.
+	if accepted < received {
+		eventType := "report"
+		details := fmt.Sprintf("accepted=%d received=%d", accepted, received)
+		if received > 0 && accepted == 0 {
+			eventType = "report_rejected"
+			s.logger.Warn("remote node report fully rejected", "node_id", node.NodeID, "received", received, "reasons", summarizeRemoteNodeRejections(rejections))
+		} else {
+			details += " rejected=" + summarizeRemoteNodeRejections(rejections)
+		}
+		_ = s.controlStore.InsertRemoteNodeEvent(ctx, node.TenantID, node.NodeID, eventType, s.clientIP(r), strings.TrimSpace(r.UserAgent()), details, time.Now().UTC())
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       true,
 		"accepted": accepted,
+		"received": received,
+		"rejected": rejections,
 	})
 }
 
@@ -240,13 +304,12 @@ func (s *Server) authenticateRemoteNodeRequest(w http.ResponseWriter, r *http.Re
 		http.Error(w, "too many failed authentication attempts", http.StatusTooManyRequests)
 		return store.RemoteNode{}, false
 	}
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-	if !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+	token := bearerTokenFromHeader(r)
+	if token == "" {
 		s.registerBootstrapFailure(attemptKey, now)
 		http.Error(w, "missing bearer token", http.StatusUnauthorized)
 		return store.RemoteNode{}, false
 	}
-	token := strings.TrimSpace(authHeader[len("Bearer "):])
 	node, err := s.controlStore.AuthenticateRemoteNodeAccessToken(r.Context(), token)
 	if err != nil {
 		s.registerBootstrapFailure(attemptKey, now)
@@ -286,7 +349,7 @@ func decodeJSONStrict(w http.ResponseWriter, r *http.Request, dst any, maxBytes 
 	return errInvalidJSONPayload
 }
 
-func decodeRemoteNodeResult(item remoteNodeResultPayload, now time.Time) (monitor.Result, error) {
+func decodeRemoteNodeResult(item remoteNodeResultPayload, now time.Time) (monitor.Result, string, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -294,26 +357,23 @@ func decodeRemoteNodeResult(item remoteNodeResultPayload, now time.Time) (monito
 	if strings.TrimSpace(item.CheckedAt) != "" {
 		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(item.CheckedAt))
 		if err != nil {
-			return monitor.Result{}, err
+			return monitor.Result{}, remoteNodeRejectInvalid, err
 		}
 		checkedAt = parsed.UTC()
 	}
 	if checkedAt.Before(now.Add(-remoteNodeReportMaxPastSkew)) || checkedAt.After(now.Add(remoteNodeReportMaxFutureSkew)) {
-		return monitor.Result{}, fmt.Errorf("checked_at outside accepted window")
+		return monitor.Result{}, remoteNodeRejectOutsideTimeWindow, fmt.Errorf("checked_at outside accepted window")
 	}
 	status := monitor.Status(strings.ToLower(strings.TrimSpace(item.Status)))
 	switch status {
 	case monitor.StatusUp, monitor.StatusDown, monitor.StatusDegraded:
 	default:
-		return monitor.Result{}, fmt.Errorf("unsupported status")
+		return monitor.Result{}, remoteNodeRejectInvalid, fmt.Errorf("unsupported status")
 	}
-	if item.LatencyMS < 0 || item.LatencyMS > int64(remoteNodeReportMaxPastSkew/time.Millisecond) {
-		return monitor.Result{}, fmt.Errorf("invalid latency")
+	if item.LatencyMS < 0 || item.LatencyMS > remoteNodeReportMaxLatencyMS {
+		return monitor.Result{}, remoteNodeRejectInvalid, fmt.Errorf("invalid latency")
 	}
-	message := strings.TrimSpace(item.Message)
-	if len(message) > remoteNodeReportMaxMessageLen {
-		message = message[:remoteNodeReportMaxMessageLen]
-	}
+	message := truncateAtRune(strings.TrimSpace(item.Message), remoteNodeReportMaxMessageLen)
 	result := monitor.Result{
 		MonitorID:        item.MonitorID,
 		CheckedAt:        checkedAt,
@@ -330,7 +390,31 @@ func decodeRemoteNodeResult(item remoteNodeResultPayload, now time.Time) (monito
 			result.TLSNotAfter = &value
 		}
 	}
-	return result, nil
+	return result, "", nil
+}
+
+func summarizeRemoteNodeRejections(rejections []remoteNodeReportRejection) string {
+	if len(rejections) == 0 {
+		return "none"
+	}
+	counts := make(map[string]int, len(rejections))
+	for _, item := range rejections {
+		counts[item.Reason]++
+	}
+	order := []string{
+		remoteNodeRejectUnknownMonitor,
+		remoteNodeRejectNotAssigned,
+		remoteNodeRejectOutsideTimeWindow,
+		remoteNodeRejectStale,
+		remoteNodeRejectInvalid,
+	}
+	parts := make([]string, 0, len(counts))
+	for _, reason := range order {
+		if count := counts[reason]; count > 0 {
+			parts = append(parts, fmt.Sprintf("%s:%d", reason, count))
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 func (s *Server) remoteNodeDispatcher(ctx context.Context, appStore *store.Store, tenantID int64) *monitor.Dispatcher {

@@ -62,6 +62,10 @@
           <strong data-role="last-seen">{{if .LastSeenAtRaw}}<span class="js-relative-age" data-utc="{{.LastSeenAtRaw}}">{{.LastSeenAt}}</span>{{else}}—{{end}}</strong>
         </div>
         <div class="remote-node-meta">
+          <span>{{index $.Translations "admin.remote_nodes.last_accepted_label"}}</span>
+          <strong data-role="last-accepted">{{if .LastAcceptedAtRaw}}<span class="js-relative-age" data-utc="{{.LastAcceptedAtRaw}}">{{.LastAcceptedAt}}</span>{{else}}—{{end}}</strong>
+        </div>
+        <div class="remote-node-meta">
           <span>{{index $.Translations "admin.remote_nodes.version_label"}}</span>
           <strong data-role="version">{{if .AgentVersion}}<code>{{.AgentVersion}}</code>{{if .VersionOutdated}} <span class="status-badge status-badge-warning" title="{{printf (index $.Translations "admin.remote_nodes.version_outdated_title") .ServerVersion .AgentVersion}}">{{index $.Translations "admin.remote_nodes.version_outdated"}}</span>{{end}}{{else}}—{{end}}</strong>
         </div>

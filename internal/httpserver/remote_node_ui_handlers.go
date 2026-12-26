@@ -60,8 +60,14 @@ func (s *Server) handleDeleteRemoteNode(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	appStore, err := s.appStore(r)
-	if err == nil {
-		_ = appStore.ReassignRemoteNodeMonitorsToLocal(r.Context(), nodeID)
+	if err != nil || appStore == nil {
+		// Deleting anyway would silently orphan the monitors assigned to this node.
+		http.Redirect(w, r, redirectBase+"?error="+url.QueryEscape("Tenant-Store konnte nicht geladen werden; Remote-Node wurde nicht gelöscht"), http.StatusSeeOther)
+		return
+	}
+	if err := appStore.ReassignRemoteNodeMonitorsToLocal(r.Context(), nodeID); err != nil {
+		http.Redirect(w, r, redirectBase+"?error="+url.QueryEscape("Zugewiesene Monitore konnten nicht lokal übernommen werden; Remote-Node wurde nicht gelöscht"), http.StatusSeeOther)
+		return
 	}
 	if err := s.controlStore.DeleteRemoteNodeByTenantAndNodeID(r.Context(), tenantID, nodeID); err != nil {
 		http.Redirect(w, r, redirectBase+"?error="+url.QueryEscape("Remote-Node konnte nicht gelöscht werden"), http.StatusSeeOther)
@@ -207,8 +213,14 @@ func (s *Server) handleAdminDeleteRemoteNode(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	appStore, err := s.tenantStores.StoreForTenant(r.Context(), tenantID)
-	if err == nil {
-		_ = appStore.ReassignRemoteNodeMonitorsToLocal(r.Context(), nodeID)
+	if err != nil || appStore == nil {
+		// Deleting anyway would silently orphan the monitors assigned to this node.
+		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/remote-nodes?error=%s", tenantID, url.QueryEscape("Tenant-Store konnte nicht geladen werden; Remote-Node wurde nicht gelöscht")), http.StatusSeeOther)
+		return
+	}
+	if err := appStore.ReassignRemoteNodeMonitorsToLocal(r.Context(), nodeID); err != nil {
+		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/remote-nodes?error=%s", tenantID, url.QueryEscape("Zugewiesene Monitore konnten nicht lokal übernommen werden; Remote-Node wurde nicht gelöscht")), http.StatusSeeOther)
+		return
 	}
 	if err := s.controlStore.DeleteRemoteNodeByTenantAndNodeID(r.Context(), tenantID, nodeID); err != nil {
 		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/remote-nodes?error=%s", tenantID, url.QueryEscape("Remote-Node konnte nicht gelöscht werden")), http.StatusSeeOther)

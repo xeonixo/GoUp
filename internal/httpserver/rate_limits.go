@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
@@ -100,12 +102,32 @@ func (s *Server) clearAdminAccessAttempts(key string) {
 	s.deletePersistedRateLimitAttempt(key)
 }
 
-func (s *Server) bootstrapAttemptKey(r *http.Request, nodeID string) string {
-	return "node-bootstrap|" + strings.ToLower(strings.TrimSpace(nodeID)) + "|" + s.rateLimitIP(r)
+// bootstrapAttemptKey is IP-only. The node ID comes from the request body, so
+// mixing it into the key lets a random-ID spray create one map entry plus one
+// synchronous SQLite upsert per request.
+func (s *Server) bootstrapAttemptKey(r *http.Request) string {
+	return "node-bootstrap|" + s.rateLimitIP(r)
 }
 
+// nodeBearerAttemptKey scopes bearer lockouts to the client IP plus a hash
+// prefix of the presented token. Keying on the IP alone lets a single failing
+// token lock out every node behind the same NAT egress address.
 func (s *Server) nodeBearerAttemptKey(r *http.Request) string {
-	return "node-bearer|" + s.rateLimitIP(r)
+	key := "node-bearer|" + s.rateLimitIP(r)
+	token := bearerTokenFromHeader(r)
+	if token == "" {
+		return key
+	}
+	sum := sha256.Sum256([]byte(token))
+	return key + "|" + hex.EncodeToString(sum[:])[:16]
+}
+
+func bearerTokenFromHeader(r *http.Request) string {
+	header := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(strings.ToLower(header), "bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(header[len("Bearer "):])
 }
 
 func (s *Server) bootstrapAllowed(key string, now time.Time) (bool, time.Duration) {

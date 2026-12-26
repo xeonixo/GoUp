@@ -23,13 +23,14 @@ func (s *ControlPlaneStore) AuthenticateRemoteNodeBootstrap(ctx context.Context,
 		item                    RemoteNode
 		enabledRaw              int
 		lastSeenAt              sql.NullTime
+		lastAcceptedAt          sql.NullTime
 		accessTokenExpiresAt    sql.NullTime
-		agentVersionSeenAt      sql.NullTime
+		agentVersionSeenAt       sql.NullTime
 		bootstrapKeyCiphertext  string
 		bootstrapKeyFingerprint string
 	)
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, bootstrap_key_ciphertext, bootstrap_key_fingerprint
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, bootstrap_key_ciphertext, bootstrap_key_fingerprint
 FROM remote_nodes
 WHERE node_id = ?
 `, nodeID).Scan(
@@ -40,6 +41,7 @@ WHERE node_id = ?
 		&enabledRaw,
 		&item.HeartbeatTimeoutSeconds,
 		&lastSeenAt,
+		&lastAcceptedAt,
 		&accessTokenExpiresAt,
 		&item.CreatedAt,
 		&item.UpdatedAt,
@@ -61,6 +63,10 @@ WHERE node_id = ?
 	if lastSeenAt.Valid {
 		value := lastSeenAt.Time.UTC()
 		item.LastSeenAt = &value
+	}
+	if lastAcceptedAt.Valid {
+		value := lastAcceptedAt.Time.UTC()
+		item.LastAcceptedAt = &value
 	}
 	if agentVersionSeenAt.Valid {
 		value := agentVersionSeenAt.Time.UTC()
@@ -109,43 +115,33 @@ func (s *ControlPlaneStore) IssueRemoteNodeAccessToken(ctx context.Context, node
 	expiresAt := now.Add(ttl)
 	previousGraceUntil := now.Add(remoteNodePreviousTokenGrace)
 
-	var (
-		currentFingerprint string
-		currentExpiresAt   sql.NullTime
-	)
-	err = s.db.QueryRowContext(ctx, `
-SELECT access_token_fingerprint, access_token_expires_at
-FROM remote_nodes
-WHERE id = ?
-`, nodeInternalID).Scan(&currentFingerprint, &currentExpiresAt)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("load current access token for rotation: %w", err)
-	}
-
-	previousFingerprint := ""
-	var previousExpires any
-	if strings.TrimSpace(currentFingerprint) != "" {
-		previousFingerprint = currentFingerprint
-		graceExpires := previousGraceUntil
-		if currentExpiresAt.Valid && currentExpiresAt.Time.UTC().Before(graceExpires) {
-			graceExpires = currentExpiresAt.Time.UTC()
-		}
-		previousExpires = graceExpires
-	}
-
-	_, err = s.db.ExecContext(ctx, `
+	// Single atomic statement: the previous-token slot is derived from the row
+	// state at update time, so two concurrent polls can never both chain onto the
+	// same stale current token and silently invalidate one of the issued tokens.
+	result, err := s.db.ExecContext(ctx, `
 UPDATE remote_nodes
 SET access_token_ciphertext = '',
 	access_token_fingerprint = ?,
 	access_token_expires_at = ?,
 	previous_access_token_ciphertext = '',
-	previous_access_token_fingerprint = ?,
-	previous_access_token_expires_at = ?,
+	previous_access_token_fingerprint = CASE WHEN TRIM(access_token_fingerprint) = '' THEN '' ELSE access_token_fingerprint END,
+	previous_access_token_expires_at = CASE
+		WHEN TRIM(access_token_fingerprint) = '' THEN NULL
+		WHEN access_token_expires_at IS NULL THEN ?
+		ELSE MIN(access_token_expires_at, ?)
+	END,
 	updated_at = ?
 WHERE id = ?
-`, fingerprint, expiresAt, previousFingerprint, previousExpires, now, nodeInternalID)
+`, fingerprint, expiresAt, previousGraceUntil, previousGraceUntil, now, nodeInternalID)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("store access token: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("store access token rows affected: %w", err)
+	}
+	if affected == 0 {
+		return "", time.Time{}, sql.ErrNoRows
 	}
 	return token, expiresAt, nil
 }
@@ -167,7 +163,7 @@ func (s *ControlPlaneStore) AuthenticateRemoteNodeAccessToken(ctx context.Contex
 
 func (s *ControlPlaneStore) authenticateRemoteNodeAccessTokenByFingerprint(ctx context.Context, token, fingerprint string, previous bool, now time.Time) (RemoteNode, error) {
 	query := `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, access_token_ciphertext, access_token_fingerprint
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, access_token_ciphertext, access_token_fingerprint
 FROM remote_nodes
 WHERE access_token_fingerprint = ?
 	AND enabled = 1
@@ -177,7 +173,7 @@ WHERE access_token_fingerprint = ?
 `
 	if previous {
 		query = `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, previous_access_token_ciphertext, previous_access_token_fingerprint
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, previous_access_token_ciphertext, previous_access_token_fingerprint
 FROM remote_nodes
 WHERE previous_access_token_fingerprint = ?
 	AND enabled = 1
@@ -197,6 +193,7 @@ WHERE previous_access_token_fingerprint = ?
 			item                 RemoteNode
 			enabledRaw           int
 			lastSeenAt           sql.NullTime
+			lastAcceptedAt       sql.NullTime
 			accessTokenExpiresAt sql.NullTime
 			agentVersionSeenAt   sql.NullTime
 			ciphertext           string
@@ -210,6 +207,7 @@ WHERE previous_access_token_fingerprint = ?
 			&enabledRaw,
 			&item.HeartbeatTimeoutSeconds,
 			&lastSeenAt,
+			&lastAcceptedAt,
 			&accessTokenExpiresAt,
 			&item.CreatedAt,
 			&item.UpdatedAt,
@@ -224,6 +222,10 @@ WHERE previous_access_token_fingerprint = ?
 		if lastSeenAt.Valid {
 			value := lastSeenAt.Time.UTC()
 			item.LastSeenAt = &value
+		}
+		if lastAcceptedAt.Valid {
+			value := lastAcceptedAt.Time.UTC()
+			item.LastAcceptedAt = &value
 		}
 		if agentVersionSeenAt.Valid {
 			value := agentVersionSeenAt.Time.UTC()
@@ -274,6 +276,27 @@ WHERE id = ?
 `, seenAt.UTC(), time.Now().UTC(), nodeInternalID)
 	if err != nil {
 		return fmt.Errorf("update remote node last_seen_at: %w", err)
+	}
+	return nil
+}
+
+// TouchRemoteNodeLastAccepted records when a node last delivered a report with at
+// least one accepted result. last_seen_at only proves reachability; this column
+// distinguishes reachable nodes whose results are all being rejected.
+func (s *ControlPlaneStore) TouchRemoteNodeLastAccepted(ctx context.Context, nodeInternalID int64, acceptedAt time.Time) error {
+	if nodeInternalID <= 0 {
+		return errors.New("node id is required")
+	}
+	if acceptedAt.IsZero() {
+		acceptedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+UPDATE remote_nodes
+SET last_accepted_at = ?, updated_at = ?
+WHERE id = ?
+`, acceptedAt.UTC(), time.Now().UTC(), nodeInternalID)
+	if err != nil {
+		return fmt.Errorf("update remote node last_accepted_at: %w", err)
 	}
 	return nil
 }

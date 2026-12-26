@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS remote_nodes (
 	access_token_fingerprint TEXT NOT NULL DEFAULT '',
 	access_token_expires_at DATETIME,
 	last_seen_at DATETIME,
+	last_accepted_at DATETIME,
 	agent_version TEXT NOT NULL DEFAULT '',
 	agent_version_seen_at DATETIME,
 	heartbeat_timeout_seconds INTEGER NOT NULL DEFAULT 120,
@@ -39,6 +40,9 @@ CREATE TABLE IF NOT EXISTS remote_nodes (
 		return err
 	}
 	if err := s.ensureRemoteNodeAgentVersionColumns(ctx); err != nil {
+		return err
+	}
+	if err := s.ensureRemoteNodeLastAcceptedColumn(ctx); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `
@@ -132,6 +136,20 @@ func (s *ControlPlaneStore) ensureRemoteNodePreviousAccessTokenColumns(ctx conte
 		if _, err := s.db.ExecContext(ctx, column.ddl); err != nil {
 			return fmt.Errorf("add remote_nodes %s column: %w", column.name, err)
 		}
+	}
+	return nil
+}
+
+func (s *ControlPlaneStore) ensureRemoteNodeLastAcceptedColumn(ctx context.Context) error {
+	hasColumn, err := s.tableHasColumn(ctx, "remote_nodes", "last_accepted_at")
+	if err != nil {
+		return fmt.Errorf("inspect remote_nodes last_accepted_at column: %w", err)
+	}
+	if hasColumn {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE remote_nodes ADD COLUMN last_accepted_at DATETIME`); err != nil {
+		return fmt.Errorf("add remote_nodes last_accepted_at column: %w", err)
 	}
 	return nil
 }
