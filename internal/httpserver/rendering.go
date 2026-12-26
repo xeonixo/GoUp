@@ -28,8 +28,6 @@ type pageData struct {
 	BackURL                           string
 	IsEdit                            bool
 	SettingsMode                      bool
-	AuthEnabled                       bool
-	AuthDisabled                      bool
 	OIDCTenantOnly                    bool
 	TrendValue                        string
 	TrendLabel                        string

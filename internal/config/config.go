@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// AuthMode only decides whether the optional global OIDC provider is registered.
+// Tenant pages always require a login. "disabled" and "local" mean the same and are
+// deprecated; they stay accepted so existing configurations keep starting.
 type AuthMode string
 
 const (

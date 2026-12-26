@@ -1,7 +1,6 @@
 package httpserver
 
 import (
-	"goup/internal/config"
 	store "goup/internal/store/sqlite"
 	"net/http"
 	"strings"
@@ -120,8 +119,6 @@ func (s *Server) loadDashboardPageData(r *http.Request, appStore *store.Store, t
 		Stats:            stats,
 		Notice:           noticeLocalized,
 		Error:            errorLocalized,
-		AuthEnabled:      s.cfg.Auth.Mode == config.AuthModeOIDC,
-		AuthDisabled:     s.cfg.Auth.Mode != config.AuthModeOIDC,
 		TrendValue:       selectedTrend.Value,
 		TrendLabel:       selectedTrend.Label,
 		TrendRanges:      buildTrendRangeOptions(selectedTrend),

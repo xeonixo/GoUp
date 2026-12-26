@@ -65,49 +65,52 @@ func (s *Server) requireUserManagement(next http.Handler) http.Handler {
 }
 
 // requireAdminWhenAuth blocks write operations that change trust boundaries for
-// authenticated non-admin users. When no session exists (auth-disabled tenant)
-// the request is passed through.
+// everyone but admins. Requests without a valid session are rejected.
 func (s *Server) requireAdminWhenAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, err := s.sessionForRequest(r)
-		if err == nil {
-			if tenantID := tenantIDFromRequest(r); tenantID > 0 && session.TenantID > 0 && session.TenantID != tenantID {
-				slug := tenantSlugFromRequest(r)
-				if slug != "" {
-					http.Redirect(w, r, "/"+slug+"/login", http.StatusSeeOther)
-				} else {
-					http.Redirect(w, r, "/", http.StatusSeeOther)
-				}
-				return
+		if err != nil {
+			http.Error(w, "forbidden: admin role required", http.StatusForbidden)
+			return
+		}
+		if tenantID := tenantIDFromRequest(r); tenantID > 0 && session.TenantID > 0 && session.TenantID != tenantID {
+			slug := tenantSlugFromRequest(r)
+			if slug != "" {
+				http.Redirect(w, r, "/"+slug+"/login", http.StatusSeeOther)
+			} else {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
 			}
-			if !strings.EqualFold(strings.TrimSpace(session.Role), "admin") {
-				http.Error(w, "forbidden: admin role required", http.StatusForbidden)
-				return
-			}
+			return
+		}
+		if !strings.EqualFold(strings.TrimSpace(session.Role), "admin") {
+			http.Error(w, "forbidden: admin role required", http.StatusForbidden)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
 // requireOperatorWhenAuth allows admin and operator write access for monitors,
-// groups, and maintenance. Viewers are rejected. Auth-disabled tenants pass through.
+// groups, and maintenance. Viewers and requests without a valid session are rejected.
 func (s *Server) requireOperatorWhenAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, err := s.sessionForRequest(r)
-		if err == nil {
-			if tenantID := tenantIDFromRequest(r); tenantID > 0 && session.TenantID > 0 && session.TenantID != tenantID {
-				slug := tenantSlugFromRequest(r)
-				if slug != "" {
-					http.Redirect(w, r, "/"+slug+"/login", http.StatusSeeOther)
-				} else {
-					http.Redirect(w, r, "/", http.StatusSeeOther)
-				}
-				return
+		if err != nil {
+			http.Error(w, "forbidden: operator role required", http.StatusForbidden)
+			return
+		}
+		if tenantID := tenantIDFromRequest(r); tenantID > 0 && session.TenantID > 0 && session.TenantID != tenantID {
+			slug := tenantSlugFromRequest(r)
+			if slug != "" {
+				http.Redirect(w, r, "/"+slug+"/login", http.StatusSeeOther)
+			} else {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
 			}
-			if !store.TenantRoleCanWrite(session.Role) {
-				http.Error(w, "forbidden: operator role required", http.StatusForbidden)
-				return
-			}
+			return
+		}
+		if !store.TenantRoleCanWrite(session.Role) {
+			http.Error(w, "forbidden: operator role required", http.StatusForbidden)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

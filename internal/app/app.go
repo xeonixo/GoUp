@@ -167,12 +167,9 @@ func New(ctx context.Context) (*App, error) {
 		return nil, err
 	}
 
-	logger.Info("initialized application", "control_db_path", filepath.Clean(cfg.ControlPlaneDBPath), "auth_mode", cfg.Auth.Mode)
+	logger.Info("initialized application", "control_db_path", filepath.Clean(cfg.ControlPlaneDBPath))
 
 	if !isLoopbackBind(cfg.Addr) {
-		if cfg.Auth.Mode == config.AuthModeDisabled {
-			logger.Warn("tenant auth is disabled (GOUP_AUTH_MODE=disabled) while binding to a non-loopback address; the tenant dashboard is reachable without login")
-		}
 		if cfg.MonitorAllowPrivate {
 			logger.Warn("monitors may reach private/loopback networks (GOUP_MONITOR_ALLOW_PRIVATE defaults to true); set it to false when hosting untrusted tenants")
 		}

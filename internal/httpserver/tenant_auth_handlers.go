@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"goup/internal/auth"
-	"goup/internal/config"
 	store "goup/internal/store/sqlite"
 	"net/http"
 	"net/url"
@@ -53,7 +52,6 @@ func (s *Server) handleTenantLoginPage(w http.ResponseWriter, r *http.Request) {
 		Title:          "Login · " + tenant.Name,
 		Error:          strings.TrimSpace(r.URL.Query().Get("error")),
 		Notice:         strings.TrimSpace(r.URL.Query().Get("notice")),
-		AuthEnabled:    s.cfg.Auth.Mode == config.AuthModeOIDC && hasOIDC,
 		User:           s.currentUser(r),
 		TenantSlug:     tenant.Slug,
 		TenantName:     tenant.Name,
