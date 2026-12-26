@@ -3,6 +3,7 @@
 package webpush
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"encoding/base64"
@@ -225,7 +226,9 @@ func (s *Sender) Send(ctx context.Context, sub store.PushSubscription, payload [
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 
-	resp, err := wp.SendNotificationWithContext(ctx, payload, &wp.Subscription{
+	// The library pads the payload in place, and devices with the same language share one
+	// payload while being sent to concurrently, so hand it a private copy.
+	resp, err := wp.SendNotificationWithContext(ctx, bytes.Clone(payload), &wp.Subscription{
 		Endpoint: sub.Endpoint,
 		Keys:     wp.Keys{P256dh: sub.P256dh, Auth: sub.Auth},
 	}, &wp.Options{
