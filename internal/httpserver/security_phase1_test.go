@@ -160,6 +160,32 @@ func TestSameOriginBypassOnlyForExactNodeAPIPaths(t *testing.T) {
 	}
 }
 
+func TestSameOriginBypassOnlyForAPIV1Paths(t *testing.T) {
+	s := &Server{cfg: config.Config{BaseURL: "https://goup.example.test"}}
+	h := s.requireSameOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	for path, want := range map[string]int{
+		"/acme/api/v1/monitors":                 http.StatusOK,
+		"/acme/api/v1/monitors/7/check-now":     http.StatusOK,
+		"/acme/api/v1":                          http.StatusForbidden,
+		"/acme/api/v10/monitors":                http.StatusForbidden,
+		"/api/v1/monitors":                      http.StatusForbidden,
+		"/acme/x/api/v1/monitors":               http.StatusForbidden,
+		"/acme/monitors/save":                   http.StatusForbidden,
+		"/acme/api/v1/../../monitors/save":      http.StatusForbidden,
+		"/acme/api/v1/../../settings/x/api/v1/": http.StatusForbidden,
+		"/acme//api/v1/monitors":                http.StatusForbidden,
+		"/admin/api/v1/monitors":                http.StatusForbidden,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.URL.Path = path
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("POST %s without Origin = %d, want %d", path, rec.Code, want)
+		}
+	}
+}
+
 func TestLogoutIsPostOnly(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

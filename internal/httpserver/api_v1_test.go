@@ -32,6 +32,9 @@ func TestAPIV1AuthScopesAndCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Includes the origin check: API clients such as curl send neither Origin nor Referer.
+	env.s.cfg.BaseURL = "https://goup.example.test"
+	handler := env.s.requireSameOrigin(http.HandlerFunc(env.s.handleRoot))
 	do := func(method, path, token string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		var reader *bytes.Reader
@@ -52,7 +55,7 @@ func TestAPIV1AuthScopesAndCRUD(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		rec := httptest.NewRecorder()
-		env.s.handleRoot(rec, req)
+		handler.ServeHTTP(rec, req)
 		return rec
 	}
 
@@ -80,6 +83,9 @@ func TestAPIV1AuthScopesAndCRUD(t *testing.T) {
 		Name: "API Created", Kind: string(monitor.KindTCP), Target: "127.0.0.1:9",
 		IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true, TLSMode: string(monitor.TLSModeNone),
 		ExecutorKind: "local", ConfirmAfter: 1,
+	}
+	if rec := do(http.MethodPost, "/acme/api/v1/monitors", "", createBody); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token must not create: %d", rec.Code)
 	}
 	if rec := do(http.MethodPost, "/acme/api/v1/monitors", readPlain, createBody); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("read token must not create: %d", rec.Code)

@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ func (s *Server) requireSameOrigin(next http.Handler) http.Handler {
 	expectedPort := strings.TrimSpace(expected.Port())
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isRemoteNodeAPIPath(r.URL.Path) {
+		if isRemoteNodeAPIPath(r.URL.Path) || isAPIV1Path(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -64,7 +65,7 @@ func (s *Server) requireSameOrigin(next http.Handler) http.Handler {
 
 		// Neither Origin nor Referer present on a mutating request: reject.
 		// Legitimate browser-initiated form submissions always include at least one.
-		// Non-browser API clients should supply Origin.
+		// Bearer-token API routes are exempt above.
 		http.Error(w, "origin or referer required", http.StatusForbidden)
 	})
 }
@@ -174,4 +175,12 @@ func isRemoteNodeAPIPath(path string) bool {
 		return true
 	}
 	return false
+}
+
+// isAPIV1Path reports whether p is /{slug}/api/v1/.... Those routes accept only
+// bearer tokens and ignore cookies, so a cross-site request cannot borrow a
+// session. Uncleaned paths ("..", "//") never match.
+func isAPIV1Path(p string) bool {
+	slug, rest, ok := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+	return ok && slug != "" && slug != "admin" && strings.HasPrefix(rest, "api/v1/") && path.Clean(p) == strings.TrimSuffix(p, "/")
 }
