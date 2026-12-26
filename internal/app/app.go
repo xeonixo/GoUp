@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,6 +165,15 @@ func New(ctx context.Context) (*App, error) {
 
 	logger.Info("initialized application", "control_db_path", filepath.Clean(cfg.ControlPlaneDBPath), "auth_mode", cfg.Auth.Mode)
 
+	if !isLoopbackBind(cfg.Addr) {
+		if cfg.Auth.Mode == config.AuthModeDisabled {
+			logger.Warn("tenant auth is disabled (GOUP_AUTH_MODE=disabled) while binding to a non-loopback address; the tenant dashboard is reachable without login")
+		}
+		if cfg.MonitorAllowPrivate {
+			logger.Warn("monitors may reach private/loopback networks (GOUP_MONITOR_ALLOW_PRIVATE defaults to true); set it to false when hosting untrusted tenants")
+		}
+	}
+
 	app = &App{
 		config:       cfg,
 		logger:       logger,
@@ -209,6 +219,22 @@ func (a *App) Close() error {
 		}
 	}
 	return firstErr
+}
+
+// isLoopbackBind reports whether the configured HTTP bind address listens
+// only on loopback interfaces. An empty host (e.g. ":8080") binds all
+// interfaces and counts as public.
+func isLoopbackBind(addr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		host = strings.TrimSpace(addr)
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func newLogger(level, format string) *slog.Logger {

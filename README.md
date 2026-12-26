@@ -205,7 +205,7 @@ Configuration is provided through environment variables, typically via `.env` an
 | `GOUP_MONITOR_WORKERS` | `4` | Maximum number of local monitor checks running concurrently |
 | `GOUP_TRUSTED_PROXIES` | _(empty)_ | Comma separated CIDRs/IPs of reverse proxies whose `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` headers are trusted. See [Running behind a reverse proxy](#running-behind-a-reverse-proxy). |
 | `GOUP_SETUP_TOKEN` | _(random)_ | Token required for the initial `/admin/setup` form. If unset, a random token is generated at startup and written to the server log while setup is pending. |
-| `GOUP_MONITOR_ALLOW_PRIVATE` | `true` | Allow monitors to reach private/loopback networks. Cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`) are always blocked. |
+| `GOUP_MONITOR_ALLOW_PRIVATE` | `true` | Allow monitors to reach private/loopback networks. Cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`) are always blocked. **Set to `false` when hosting untrusted tenants** — tenant users could otherwise probe your internal network. The server logs a warning at startup when this stays enabled on a non-loopback bind. |
 | `GOUP_ALLOW_PRIVATE_INTEGRATIONS` | `false` | Allow the Matrix homeserver URL and OIDC issuer URLs to point at private/loopback addresses. Default is public https only (SSRF protection). **Set to `true` if your Keycloak/Matrix runs on your LAN.** |
 | `GOUP_AUDIT_RETENTION_DAYS` | `90` | How long control-plane `audit_events` are retained before maintenance prunes them |
 | `GOUP_REMOTE_NODE_ALLOW_INSECURE` | `false` | Remote-node agent only: permit a plain `http://` control-plane URL (otherwise https is required, except `localhost`/`127.0.0.1`). |
@@ -218,6 +218,7 @@ Configuration is provided through environment variables, typically via `.env` an
 | `GOUP_SSO_SECRET_KEY` | Required encryption key for stored secrets, including OIDC client secrets, TOTP secrets, notification secrets, and remote-node secrets. |
 | `GOUP_SSO_SECRET_KEY_PREVIOUS` | Optional previous SSO encryption key used only while rotating to a new `GOUP_SSO_SECRET_KEY`. Prefer this over relying on the legacy session-key decrypt fallback. |
 | `GOUP_CONTROL_PLANE_ADMIN_KEY` | Required HMAC key for control-plane admin cookies under `/admin/*`. |
+| `GOUP_AUTH_MODE` | Tenant dashboard authentication: `local` (login with per-tenant users) or `oidc`. **The default is `disabled`**, which serves the tenant dashboard without any login — intended for single-tenant, network-isolated (homelab) setups. If the instance is reachable by anyone you do not fully trust, set `local` or `oidc`; a startup warning reminds you when auth is disabled on a non-loopback bind. |
 
 All three keys must be at least 32 characters, must be different from each
 other and must not be the `replace-with-...` placeholders from the example
