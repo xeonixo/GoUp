@@ -47,7 +47,7 @@ func (s *Server) handleSettingsRemoteNodes(w http.ResponseWriter, r *http.Reques
 		AdminTenant:  tenant,
 		RemoteNodes:  buildRemoteNodeViews(nodes, time.Now().UTC(), s.cfg.BaseURL, groupRemoteNodeEventsByNode(events, 8)),
 		AppBase:      s.tenantAppBase(r),
-		Notice:       strings.TrimSpace(r.URL.Query().Get("notice")),
+		Notice:       remoteNodeNoticeFromQuery(r),
 		Error:        strings.TrimSpace(r.URL.Query().Get("error")),
 		SettingsMode: true,
 	})

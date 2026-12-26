@@ -153,7 +153,7 @@ func (s *Server) handleAdminRemoteNodesOverview(w http.ResponseWriter, r *http.R
 		User:                s.currentUser(r),
 		ControlPlaneAdmin:   true,
 		AdminRemoteNodeRows: rows,
-		Notice:              strings.TrimSpace(r.URL.Query().Get("notice")),
+		Notice:              remoteNodeNoticeFromQuery(r),
 		Error:               strings.TrimSpace(r.URL.Query().Get("error")),
 	})
 }

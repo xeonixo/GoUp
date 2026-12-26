@@ -40,7 +40,7 @@ func (s *Server) handleCreateRemoteNode(w http.ResponseWriter, r *http.Request) 
 	}
 	controlPlaneURL := strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/")
 	notice := fmt.Sprintf("Remote-Node erstellt. REMOTE_NODE_ID=%s  REMOTE_NODE_BOOTSTRAP_KEY=%s  REMOTE_NODE_CONTROL_PLANE_URL=%s", node.NodeID, bootstrapKey, controlPlaneURL)
-	http.Redirect(w, r, redirectBase+"?notice="+url.QueryEscape(notice), http.StatusSeeOther)
+	s.redirectWithSecretFlash(w, r, redirectBase, notice)
 }
 
 func (s *Server) handleDeleteRemoteNode(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +100,7 @@ func (s *Server) handleRotateRemoteNodeBootstrapKey(w http.ResponseWriter, r *ht
 	}
 	controlPlaneURL := strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/")
 	notice := fmt.Sprintf("Bootstrap-Key rotiert. REMOTE_NODE_ID=%s  REMOTE_NODE_BOOTSTRAP_KEY=%s  REMOTE_NODE_CONTROL_PLANE_URL=%s", nodeID, bootstrapKey, controlPlaneURL)
-	http.Redirect(w, r, redirectBase+"?notice="+url.QueryEscape(notice), http.StatusSeeOther)
+	s.redirectWithSecretFlash(w, r, redirectBase, notice)
 }
 
 func (s *Server) remoteNodeManageRedirectBase(r *http.Request) string {
@@ -150,7 +150,7 @@ func (s *Server) handleAdminRemoteNodesList(w http.ResponseWriter, r *http.Reque
 		ControlPlaneAdmin: true,
 		AdminTenant:       tenant,
 		RemoteNodes:       buildRemoteNodeViews(nodes, time.Now().UTC(), s.cfg.BaseURL, groupRemoteNodeEventsByNode(events, 8)),
-		Notice:            strings.TrimSpace(r.URL.Query().Get("notice")),
+		Notice:            remoteNodeNoticeFromQuery(r),
 		Error:             strings.TrimSpace(r.URL.Query().Get("error")),
 	})
 }
@@ -189,7 +189,7 @@ func (s *Server) handleAdminCreateRemoteNode(w http.ResponseWriter, r *http.Requ
 	controlPlaneURL := strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/")
 	notice := fmt.Sprintf("Remote-Node erstellt. REMOTE_NODE_ID=%s  REMOTE_NODE_BOOTSTRAP_KEY=%s  REMOTE_NODE_CONTROL_PLANE_URL=%s", node.NodeID, bootstrapKey, controlPlaneURL)
 	s.writeAudit(r, "remote_node.create", "tenant", tenantID, fmt.Sprintf("node_id=%s name=%s", node.NodeID, node.Name))
-	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/remote-nodes?notice=%s", tenantID, url.QueryEscape(notice)), http.StatusSeeOther)
+	s.redirectWithSecretFlash(w, r, fmt.Sprintf("/admin/tenants/%d/remote-nodes", tenantID), notice)
 }
 
 func (s *Server) handleAdminDeleteRemoteNode(w http.ResponseWriter, r *http.Request) {
@@ -259,5 +259,5 @@ func (s *Server) handleAdminRotateRemoteNodeBootstrapKey(w http.ResponseWriter, 
 	controlPlaneURL := strings.TrimRight(strings.TrimSpace(s.cfg.BaseURL), "/")
 	notice := fmt.Sprintf("Bootstrap-Key rotiert. REMOTE_NODE_ID=%s  REMOTE_NODE_BOOTSTRAP_KEY=%s  REMOTE_NODE_CONTROL_PLANE_URL=%s", nodeID, bootstrapKey, controlPlaneURL)
 	s.writeAudit(r, "remote_node.bootstrap.rotate", "tenant", tenantID, fmt.Sprintf("node_id=%s", nodeID))
-	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/remote-nodes?notice=%s", tenantID, url.QueryEscape(notice)), http.StatusSeeOther)
+	s.redirectWithSecretFlash(w, r, fmt.Sprintf("/admin/tenants/%d/remote-nodes", tenantID), notice)
 }
