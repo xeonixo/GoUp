@@ -135,25 +135,25 @@ func (s *Server) requireAPIToken(scopes ...string) func(http.Handler) http.Handl
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tenantID := tenantIDFromRequest(r)
 			if tenantID <= 0 {
-				http.NotFound(w, r)
+				writeAPIError(w, http.StatusNotFound, "not found")
 				return
 			}
 			limiterKey := "api-v1|" + s.rateLimitIP(r)
 			if allowed, wait := s.bootstrapAllowed(limiterKey, time.Now()); !allowed {
 				w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-				http.Error(w, "too many failed attempts", http.StatusTooManyRequests)
+				writeAPIError(w, http.StatusTooManyRequests, "too many failed attempts")
 				return
 			}
 			ok, err := s.controlStore.AuthenticateAPITokenWithScopes(r.Context(), tenantID, bearerToken(r), scopes...)
 			if err != nil {
 				s.logger.Error("api v1 token lookup failed", "tenant_id", tenantID, "error", err)
-				http.Error(w, "internal error", http.StatusInternalServerError)
+				writeAPIError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
 			if !ok {
 				s.registerBootstrapFailure(limiterKey, time.Now())
 				w.Header().Set("WWW-Authenticate", `Bearer realm="goup-api"`)
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				writeAPIError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -170,6 +170,38 @@ func writeAPIJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeAPIError(w http.ResponseWriter, status int, message string) {
 	writeAPIJSON(w, status, map[string]string{"error": message})
+}
+
+// decodeAPIMonitor reads a monitor from the request body and rejects unknown fields, so
+// that typos do not go unnoticed. "id" is accepted and ignored: clients send back what they read.
+func decodeAPIMonitor(r *http.Request) (monitorExportRecord, error) {
+	var dto apiMonitorDTO
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&dto); err != nil {
+		if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return monitorExportRecord{}, fmt.Errorf("unknown field %s", field)
+		}
+		return monitorExportRecord{}, errors.New("invalid json body")
+	}
+	return dto.monitorExportRecord, nil
+}
+
+// apiPositiveParam reads an optional positive number from the query; 0 means it is not set.
+func apiPositiveParam(r *http.Request, name string) (int64, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("%s must be a positive number", name)
+	}
+	return v, nil
+}
+
+func (s *Server) handleAPIV1NotFound(w http.ResponseWriter, _ *http.Request) {
+	writeAPIError(w, http.StatusNotFound, "unknown endpoint or method")
 }
 
 func (s *Server) handleAPIV1ListMonitors(w http.ResponseWriter, r *http.Request) {
@@ -196,9 +228,9 @@ func (s *Server) handleAPIV1CreateMonitor(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusInternalServerError, "unable to resolve tenant")
 		return
 	}
-	var rec monitorExportRecord
-	if err := json.NewDecoder(r.Body).Decode(&rec); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid json body")
+	rec, err := decodeAPIMonitor(r)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	params := exportRecordToCreateParams(rec)
@@ -258,9 +290,9 @@ func (s *Server) handleAPIV1UpdateMonitor(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusInternalServerError, "unable to resolve tenant")
 		return
 	}
-	var rec monitorExportRecord
-	if err := json.NewDecoder(r.Body).Decode(&rec); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid json body")
+	rec, err := decodeAPIMonitor(r)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if rec.CertWarningDays == 0 {
@@ -341,7 +373,20 @@ func (s *Server) handleAPIV1MonitorIncidents(w http.ResponseWriter, r *http.Requ
 		writeAPIError(w, http.StatusInternalServerError, "unable to load monitor")
 		return
 	}
-	items, err := appStore.ListMonitorIncidents(r.Context(), id, 50)
+	limit, err := apiPositiveParam(r, "limit")
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	before, err := apiPositiveParam(r, "before")
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if limit == 0 {
+		limit = 50
+	}
+	items, err := appStore.ListMonitorIncidentsBefore(r.Context(), id, before, min(int(limit), 500))
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "unable to list incidents")
 		return
@@ -373,7 +418,11 @@ func (s *Server) handleAPIV1MonitorResults(w http.ResponseWriter, r *http.Reques
 		writeAPIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	limit, err := apiPositiveParam(r, "limit")
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	appStore, err := s.appStore(r)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "unable to resolve tenant")
@@ -387,7 +436,7 @@ func (s *Server) handleAPIV1MonitorResults(w http.ResponseWriter, r *http.Reques
 		writeAPIError(w, http.StatusInternalServerError, "unable to load monitor")
 		return
 	}
-	items, err := appStore.ListMonitorResults(r.Context(), id, limit)
+	items, err := appStore.ListMonitorResults(r.Context(), id, int(limit))
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "unable to list results")
 		return

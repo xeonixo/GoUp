@@ -218,22 +218,29 @@ type MonitorIncident struct {
 
 // ListMonitorIncidents returns a monitor's most recent incidents, newest first.
 func (s *Store) ListMonitorIncidents(ctx context.Context, monitorID int64, limit int) ([]MonitorIncident, error) {
+	return s.ListMonitorIncidentsBefore(ctx, monitorID, 0, limit)
+}
+
+// ListMonitorIncidentsBefore is ListMonitorIncidents starting after the incident beforeID,
+// the last one of the previous page; 0 starts with the newest.
+func (s *Store) ListMonitorIncidentsBefore(ctx context.Context, monitorID, beforeID int64, limit int) ([]MonitorIncident, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, started_at, resolved_at, cause
 FROM incidents
-WHERE monitor_id = ?
-ORDER BY started_at DESC
-LIMIT ?
-`, monitorID, limit)
+WHERE monitor_id = ?1
+  AND (?2 = 0 OR (started_at, id) < (SELECT started_at, id FROM incidents WHERE id = ?2 AND monitor_id = ?1))
+ORDER BY started_at DESC, id DESC
+LIMIT ?3
+`, monitorID, beforeID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list monitor incidents: %w", err)
 	}
 	defer rows.Close()
 
-	items := make([]MonitorIncident, 0, limit)
+	items := make([]MonitorIncident, 0)
 	for rows.Next() {
 		var item MonitorIncident
 		var resolvedAt sql.NullTime

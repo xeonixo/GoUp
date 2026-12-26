@@ -212,6 +212,7 @@ func (s *Server) buildAppMux() http.Handler {
 	// Versioned automation API: bearer tokens only (no session cookie).
 	apiRead := s.requireAPIToken(store.APITokenScopeMonitorsRead, store.APITokenScopeMonitorsWrite)
 	apiWrite := s.requireAPIToken(store.APITokenScopeMonitorsWrite)
+	mux.Handle("/api/v1/", apiRead(http.HandlerFunc(s.handleAPIV1NotFound)))
 	mux.Handle("GET /api/v1/monitors", apiRead(http.HandlerFunc(s.handleAPIV1ListMonitors)))
 	mux.Handle("POST /api/v1/monitors", apiWrite(http.HandlerFunc(s.handleAPIV1CreateMonitor)))
 	mux.Handle("GET /api/v1/monitors/{id}", apiRead(http.HandlerFunc(s.handleAPIV1GetMonitor)))
