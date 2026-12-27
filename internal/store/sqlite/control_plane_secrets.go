@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -112,9 +113,12 @@ func decryptProviderSecret(key []byte, ciphertext string) (string, error) {
 	return string(plaintext), nil
 }
 
+// ErrSecretUnreadable means a stored secret cannot be decrypted with the configured keys.
+var ErrSecretUnreadable = errors.New("stored secret cannot be decrypted")
+
 func (s *ControlPlaneStore) decryptSecret(ciphertext string) (string, error) {
 	if len(s.secretKey) == 0 {
-		return "", fmt.Errorf("secret key is not configured")
+		return "", fmt.Errorf("%w: secret key is not configured", ErrSecretUnreadable)
 	}
 	plaintext, err := decryptProviderSecret(s.secretKey, ciphertext)
 	if err == nil {
@@ -126,5 +130,5 @@ func (s *ControlPlaneStore) decryptSecret(ciphertext string) (string, error) {
 			return plaintext, nil
 		}
 	}
-	return "", err
+	return "", fmt.Errorf("%w: %w", ErrSecretUnreadable, err)
 }

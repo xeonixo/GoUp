@@ -283,8 +283,9 @@ func TestNotifyRecoveryNormalUrgencyWithDowntimeAndCategoryFilter(t *testing.T) 
 	if _, err := e.cp.UpdatePushSubscriptionPrefs(context.Background(), e.tenant.ID, e.user.UserID, sub.ID, store.PushPrefs{Down: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.notifier.Notify(context.Background(), transition(monitor.StatusDown, monitor.StatusUp, time.Now().Add(time.Hour))); err != nil {
-		t.Fatal(err)
+	// Nobody is to be told, which is not a failure: the dispatcher must not record one.
+	if err := e.notifier.Notify(context.Background(), transition(monitor.StatusDown, monitor.StatusUp, time.Now().Add(time.Hour))); !errors.Is(err, monitor.ErrNoRecipients) {
+		t.Fatalf("filtered category: err = %v, want ErrNoRecipients", err)
 	}
 	if len(e.server.requests) != 1 {
 		t.Fatalf("filtered category was still sent (%d requests)", len(e.server.requests))
@@ -296,8 +297,9 @@ func TestNotifyGoneSubscriptionIsDeleted(t *testing.T) {
 	e.addDevice(t, "/gone")
 	e.server.status["/gone"] = http.StatusGone
 
-	if err := e.notifier.Notify(context.Background(), transition(monitor.StatusUp, monitor.StatusDown, time.Now())); err != nil {
-		t.Fatalf("a 410 is not a retryable error: %v", err)
+	// The device is deleted, and nobody got the alert: that must not count as delivered.
+	if err := e.notifier.Notify(context.Background(), transition(monitor.StatusUp, monitor.StatusDown, time.Now())); err == nil {
+		t.Fatal("a 410 that leaves no recipient must be reported, not recorded as delivered")
 	}
 	subs, _ := e.cp.ListUserPushSubscriptions(context.Background(), e.tenant.ID, e.user.UserID)
 	if len(subs) != 0 {

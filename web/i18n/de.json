@@ -1405,6 +1405,7 @@
   "status_page.subscribe.unavailable": "E-Mail-Abonnements sind derzeit nicht verfügbar.",
   "status_page.subscribe.invalid": "Bitte geben Sie eine gültige E-Mail an und wählen Sie mindestens einen Dienst.",
   "status_page.subscribe.confirm_failed": "Bestätigungslink ist ungültig oder abgelaufen.",
+  "status_page.subscribe.unsubscribe_title": "Status-Updates per E-Mail",
   "status_page.subscribe.unsubscribe_failed": "Abmelde-Link ist ungültig.",
   "email.status_subscribe.confirm_subject": "Status-Abonnement bestätigen",
   "email.status_subscribe.confirm_intro": "Bitte bestätigen Sie Ihr Abonnement für Status-Updates.",

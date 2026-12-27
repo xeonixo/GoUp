@@ -1,92 +1,18 @@
 package notify
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"log/slog"
-	"net"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"goup/internal/monitor"
+	"goup/internal/notify/email/smtptest"
 	store "goup/internal/store/sqlite"
 )
-
-// fakeSMTP accepts every mail and keeps its text.
-type fakeSMTP struct {
-	net.Listener
-	mu    sync.Mutex
-	mails []string
-}
-
-func startFakeSMTP(t *testing.T) *fakeSMTP {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeSMTP{Listener: ln}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go f.serve(conn)
-		}
-	}()
-	return f
-}
-
-func (f *fakeSMTP) serve(conn net.Conn) {
-	defer conn.Close()
-	r := bufio.NewReader(conn)
-	reply := func(s string) { _, _ = io.WriteString(conn, s+"\r\n") }
-	reply("220 test")
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			return
-		}
-		switch strings.ToUpper(strings.Fields(line + " x")[0]) {
-		case "DATA":
-			reply("354 go")
-			var mail strings.Builder
-			for {
-				l, err := r.ReadString('\n')
-				if err != nil {
-					return
-				}
-				if strings.TrimRight(l, "\r\n") == "." {
-					break
-				}
-				mail.WriteString(l)
-			}
-			f.mu.Lock()
-			f.mails = append(f.mails, mail.String())
-			f.mu.Unlock()
-			reply("250 ok")
-		case "QUIT":
-			reply("221 bye")
-			return
-		default:
-			reply("250 ok")
-		}
-	}
-}
-
-func (f *fakeSMTP) take() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	mails := f.mails
-	f.mails = nil
-	return mails
-}
 
 func TestCheckChannelsWarnsAboutBrokenChannel(t *testing.T) {
 	ctx := context.Background()
@@ -110,11 +36,11 @@ func TestCheckChannelsWarnsAboutBrokenChannel(t *testing.T) {
 	must(err)
 	// E-mail alerts are off: the warning has to arrive anyway.
 	must(cp.SaveUserNotificationSettings(ctx, tenant.ID, admin.UserID, false, true, "https://matrix.example.org", "!room:example.org", "token"))
-	smtp := startFakeSMTP(t)
+	smtp := smtptest.Start(t)
 	setSMTP := func(port int) {
 		must(cp.UpsertGlobalSMTPSettings(ctx, store.GlobalSMTPSettings{Host: "127.0.0.1", Port: port, FromEmail: "goup@example.org", TLSMode: "none"}, "secret"))
 	}
-	port := smtp.Addr().(*net.TCPAddr).Port
+	port := smtp.Port
 	setSMTP(port)
 	matrixID, _, err := EnsureSystemEndpoints(ctx, app)
 	must(err)
@@ -130,13 +56,13 @@ func TestCheckChannelsWarnsAboutBrokenChannel(t *testing.T) {
 	check := func(after time.Duration, wantMails, wantFaults int, contains ...string) {
 		t.Helper()
 		must(CheckChannels(ctx, logger, cp, app, Options{TenantID: tenant.ID, TenantSlug: "acme", BaseURL: "https://goup.example"}, start.Add(after)))
-		mails := smtp.take()
+		mails := smtp.Take()
 		if len(mails) != wantMails {
-			t.Fatalf("after %v: %d mails, want %d: %q", after, len(mails), wantMails, mails)
+			t.Fatalf("after %v: %d mails, want %d: %+v", after, len(mails), wantMails, mails)
 		}
 		for _, want := range contains {
-			if !strings.Contains(mails[0], want) {
-				t.Fatalf("mail lacks %q:\n%s", want, mails[0])
+			if !strings.Contains(mails[0].Subject+mails[0].Body, want) {
+				t.Fatalf("mail lacks %q:\n%s", want, mails[0].Raw)
 			}
 		}
 		faults, err := app.ChannelFaults(ctx)
@@ -176,4 +102,71 @@ func TestCheckChannelsWarnsAboutBrokenChannel(t *testing.T) {
 	check(60*time.Hour, 1, 1)
 	must(cp.SaveUserNotificationSettings(ctx, tenant.ID, admin.UserID, false, false, "", "", ""))
 	check(90*time.Hour, 0, 0)
+}
+
+// A changed encryption key makes the stored channel secrets unreadable. The warning must still say
+// that the channel is broken, and it must go on with the other channels.
+func TestCheckChannelsReportsUnreadableSecrets(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	cp, err := store.OpenControlPlane(ctx, filepath.Join(dir, "cp.db"))
+	must(err)
+	defer cp.Close()
+	must(cp.ConfigureSecretKey("first-secret-key-0123456789"))
+	app, err := store.Open(ctx, filepath.Join(dir, "acme.db"))
+	must(err)
+	defer app.Close()
+	tenant, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
+	must(err)
+	admin, err := cp.CreateLocalUserForTenant(ctx, tenant.ID, "admin", "correct-horse-battery", "admin@example.org", "Admin", "admin")
+	must(err)
+	// Mail alerts are in use; the admin can also be reached by Matrix.
+	must(cp.SaveUserNotificationSettings(ctx, tenant.ID, admin.UserID, true, false, "", "", ""))
+	smtp := smtptest.Start(t)
+	must(cp.UpsertGlobalSMTPSettings(ctx, store.GlobalSMTPSettings{Host: "127.0.0.1", Port: smtp.Port, FromEmail: "goup@example.org", TLSMode: "none"}, "secret"))
+	matrixID, emailID, err := EnsureSystemEndpoints(ctx, app)
+	must(err)
+	monitorID, err := app.CreateMonitor(ctx, store.CreateMonitorParams{Name: "Web", Kind: monitor.KindHTTPS, Target: "https://example.com", Interval: time.Minute, Timeout: 10 * time.Second, Enabled: true, TLSMode: monitor.TLSModeTLS})
+	must(err)
+
+	// The key changed. The Matrix token is stored again with the new key, the SMTP password is not.
+	must(cp.ConfigureSecretKey("second-secret-key-0123456789"))
+	must(cp.SaveUserNotificationSettings(ctx, tenant.ID, admin.UserID, true, true, "https://matrix.example.org", "!room:example.org", "token"))
+	for range 3 {
+		must(app.RecordNotificationEvent(ctx, monitorID, emailID, "status_transition_email", nil, "decrypt smtp password: cipher: message authentication failed"))
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	opts := Options{TenantID: tenant.ID, TenantSlug: "acme", BaseURL: "https://goup.example"}
+	// The failed events must be older than the retries the dispatcher still runs.
+	now := time.Now().UTC().Add(30 * time.Minute)
+	if err := CheckChannels(ctx, logger, cp, app, opts, now); err != nil {
+		t.Fatalf("one channel with unreadable secrets must not abort the check: %v", err)
+	}
+	faults, err := app.ChannelFaults(ctx)
+	must(err)
+	if len(faults) != 1 || faults[0].Kind != "email" || !strings.Contains(faults[0].Error, "cannot be decrypted") {
+		t.Fatalf("faults = %+v, want only the e-mail channel reported", faults)
+	}
+
+	// Now the Matrix token cannot be read either: both channels are reported, still without an error.
+	must(cp.ConfigureSecretKey("third-secret-key-0123456789"))
+	must(app.RecordNotificationEvent(ctx, monitorID, matrixID, "status_transition", nil, "matrix 403"))
+	if err := CheckChannels(ctx, logger, cp, app, opts, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	faults, err = app.ChannelFaults(ctx)
+	must(err)
+	if len(faults) != 2 {
+		t.Fatalf("faults = %+v, want both channels reported", faults)
+	}
+	if len(smtp.Take()) != 0 {
+		t.Fatal("with the wrong key no mail can be sent")
+	}
 }

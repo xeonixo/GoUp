@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"fmt"
+	emailnotify "goup/internal/notify/email"
 	store "goup/internal/store/sqlite"
 	"net/http"
 	"net/url"
@@ -85,7 +86,9 @@ func (s *Server) handleAdminSMTPSettingsTest(w http.ResponseWriter, r *http.Requ
 	}
 
 	body := statusPageTr(s.translationsForLanguage(s.requestLanguage(r)), "test_message.smtp", "This is a test message from the GoUp control plane. The global SMTP configuration works.")
-	if err := sendSMTPMail(cfg, recipient, "GoUp SMTP Test", body); err != nil {
+	// Same subject characters as a real alert, so the test fails where alerts would.
+	message := emailnotify.Message{To: recipient, Subject: "[TEST] GoUp SMTP Test: UP → DOWN", Body: body}
+	if err := emailnotify.Send(r.Context(), cfg, message); err != nil {
 		s.logger.Warn("smtp test failed", "recipient", recipient, "error", err)
 		http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP-Test fehlgeschlagen: "+err.Error()), http.StatusSeeOther)
 		return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	emailnotify "goup/internal/notify/email"
 	matrixnotify "goup/internal/notify/matrix"
 	store "goup/internal/store/sqlite"
 	"net/http"
@@ -236,8 +237,11 @@ func (s *Server) sendProfileEmailTest(ctx context.Context, r *http.Request, tena
 	if strings.TrimSpace(cfg.Password) == "" {
 		return fmt.Errorf("SMTP Passwort ist nicht konfiguriert")
 	}
-	return sendSMTPMail(cfg, recipient, s.settingsFlash(r, "test_message.subject", "GoUp test notification"),
-		s.settingsFlash(r, "test_message.email", "This is a test notification from GoUp. The email channel works."))
+	return emailnotify.Send(ctx, cfg, emailnotify.Message{
+		To:      recipient,
+		Subject: s.settingsFlash(r, "test_message.subject", "GoUp test notification"),
+		Body:    s.settingsFlash(r, "test_message.email", "This is a test notification from GoUp. The email channel works."),
+	})
 }
 
 func (s *Server) sendProfileMatrixTest(ctx context.Context, r *http.Request, tenantID, userID int64) error {

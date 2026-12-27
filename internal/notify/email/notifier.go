@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"goup/internal/monitor"
+	"goup/internal/notify/delivery"
 	store "goup/internal/store/sqlite"
 )
 
@@ -85,34 +86,26 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 		dashURL = n.baseURL + "/" + n.tenantSlug + "/"
 	}
 
-	bundles := make(map[string]struct {
-		subject string
-		body    string
-	})
-
-	var sendErrors []string
-	for _, recipient := range recipients {
-		bundle, ok := bundles[recipient.language]
-		if !ok {
-			translations := emailTranslationsForLanguage(recipient.language)
-			bundle = struct {
-				subject string
-				body    string
-			}{
-				subject: buildStatusTransitionSubject(transition, translations),
-				body:    buildHTMLEmail(transition, dashURL, translations),
+	err = delivery.Each(ctx, delivery.SharedServer, recipients,
+		func(r emailRecipient) string {
+			return delivery.Key(n.EventType(), n.tenantID, strings.ToLower(r.email), transition)
+		},
+		func(ctx context.Context, r emailRecipient) error {
+			translations := emailTranslationsForLanguage(r.language)
+			err := Send(ctx, deliveryCfg, Message{
+				To:      r.email,
+				Subject: buildStatusTransitionSubject(transition, translations),
+				Body:    buildHTMLEmail(transition, dashURL, translations),
+				HTML:    true,
+			})
+			if err != nil {
+				return fmt.Errorf("%s: %w", r.email, err)
 			}
-			bundles[recipient.language] = bundle
-		}
-
-		if err := sendSMTPMail(deliveryCfg, recipient.email, bundle.subject, bundle.body); err != nil {
-			sendErrors = append(sendErrors, recipient.email+": "+err.Error())
-		}
+			return nil
+		})
+	if err != nil {
+		return fmt.Errorf("email delivery failed: %w", err)
 	}
-	if len(sendErrors) > 0 {
-		return fmt.Errorf("email delivery failed: %s", strings.Join(sendErrors, "; "))
-	}
-
 	return nil
 }
 

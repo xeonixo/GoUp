@@ -20,6 +20,7 @@ import (
 	wp "github.com/SherClockHolmes/webpush-go"
 
 	"goup/internal/netguard"
+	"goup/internal/notify/delivery"
 	store "goup/internal/store/sqlite"
 )
 
@@ -28,8 +29,7 @@ import (
 const EnvVAPIDSubject = "GOUP_VAPID_SUBJECT"
 
 const (
-	sendTimeout    = 10 * time.Second
-	sendConcurrent = 4
+	sendTimeout = 10 * time.Second
 	// MaxEndpointLength bounds stored endpoint URLs.
 	MaxEndpointLength = 2048
 )
@@ -216,6 +216,9 @@ type SendResult struct {
 
 // Send posts one payload to one subscription without touching the database.
 func (s *Sender) Send(ctx context.Context, sub store.PushSubscription, payload []byte, opts SendOptions) (gone bool, err error) {
+	if sub.Unreadable {
+		return false, fmt.Errorf("device keys: %w", store.ErrSecretUnreadable)
+	}
 	if err := s.checkEndpoint(sub.Endpoint); err != nil {
 		return false, fmt.Errorf("endpoint rejected: %w", err)
 	}
@@ -250,39 +253,31 @@ func (s *Sender) Send(ctx context.Context, sub store.PushSubscription, payload [
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 		return true, fmt.Errorf("subscription expired (http %d)", resp.StatusCode)
 	default:
-		return false, fmt.Errorf("push service answered http %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return false, delivery.RateLimited(resp, 0, fmt.Errorf("push service answered http %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet))))
 	}
 }
 
-// Deliver sends payloadFor(sub) to every subscription with a small worker pool, deletes
-// subscriptions the push service reports as gone and records success/error per device.
+// Deliver sends payloadFor(sub) to every subscription concurrently, deletes subscriptions the push
+// service reports as gone and records success/error per device. Users who lose their last device
+// that way are told on another channel.
 func (s *Sender) Deliver(ctx context.Context, subs []store.PushSubscription, payloadFor func(store.PushSubscription) []byte, opts func(store.PushSubscription) SendOptions) []SendResult {
 	results := make([]SendResult, len(subs))
-	sem := make(chan struct{}, sendConcurrent)
-	var wg sync.WaitGroup
-	for i := range subs {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(i int) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			sub := subs[i]
-			gone, err := s.Send(ctx, sub, payloadFor(sub), opts(sub))
-			results[i] = SendResult{Subscription: sub, Gone: gone, Err: err}
+	delivery.Parallel(ctx, delivery.OwnServers, len(subs), func(ctx context.Context, i int) {
+		sub := subs[i]
+		gone, err := s.Send(ctx, sub, payloadFor(sub), opts(sub))
+		results[i] = SendResult{Subscription: sub, Gone: gone, Err: err}
 
-			// Bookkeeping must survive an expired request context.
-			bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			switch {
-			case gone:
-				_ = s.controlStore.DeletePushSubscriptionByID(bg, sub.ID)
-			case err != nil:
-				_ = s.controlStore.RecordPushResult(bg, sub.ID, false, err.Error())
-			default:
-				_ = s.controlStore.RecordPushResult(bg, sub.ID, true, "")
-			}
-		}(i)
-	}
-	wg.Wait()
+		// Bookkeeping must survive an expired request context.
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		switch {
+		case gone:
+			_ = s.controlStore.DeletePushSubscriptionByID(bg, sub.ID)
+		case err != nil:
+			_ = s.controlStore.RecordPushResult(bg, sub.ID, false, err.Error())
+		default:
+			_ = s.controlStore.RecordPushResult(bg, sub.ID, true, "")
+		}
+	})
 	return results
 }

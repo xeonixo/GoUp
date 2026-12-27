@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	emailnotify "goup/internal/notify/email"
 	store "goup/internal/store/sqlite"
 	"net/http"
 	"net/url"
@@ -140,7 +141,7 @@ func (s *Server) handleTenantPasswordResetRequest(w http.ResponseWriter, r *http
 	// Send asynchronously so the response time does not reveal whether the
 	// account exists.
 	go func(tenantID, userID int64, recipient string) {
-		if err := sendSMTPMail(deliveryCfg, recipient, subject, body); err != nil {
+		if err := emailnotify.Send(context.Background(), deliveryCfg, emailnotify.Message{To: recipient, Subject: subject, Body: body}); err != nil {
 			s.logger.Error("send password reset mail failed", "tenant_id", tenantID, "user_id", userID, "error", err)
 		}
 	}(tenant.ID, localUser.UserID, localUser.Email)

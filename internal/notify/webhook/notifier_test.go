@@ -371,3 +371,44 @@ func TestReminderUsesReminderEventAndOutageFields(t *testing.T) {
 		t.Fatalf("retry event = %q err=%v", gotEvent, err)
 	}
 }
+
+// A rate limited webhook must ask for the wait the server named instead of retrying at once.
+func TestDeliverReportsRateLimitWait(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "42")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	notifier := NewNotifier(
+		stubStore{endpoints: []store.WebhookEndpoint{{
+			ID:             7,
+			Name:           "Primary",
+			Enabled:        true,
+			URL:            server.URL,
+			TimeoutSeconds: 5,
+		}}},
+		stubSecrets{secret: "secret"},
+		3,
+	)
+	notifier.validateURL = func(raw string) (*url.URL, error) { return url.Parse(raw) }
+	notifier.newHTTPClient = func(timeout time.Duration) *http.Client {
+		client := server.Client()
+		client.Timeout = timeout
+		return client
+	}
+
+	results, err := notifier.NotifyAll(context.Background(), monitor.Transition{
+		Monitor:   monitor.Monitor{ID: 11, Name: "API", Kind: monitor.KindHTTPS, Target: "https://api.example.com/health"},
+		Previous:  monitor.StatusUp,
+		Current:   monitor.StatusDown,
+		CheckedAt: time.Now(),
+	})
+	if err != nil || len(results) != 1 {
+		t.Fatalf("results = %+v, err = %v", results, err)
+	}
+	var later interface{ RetryAfter() time.Duration }
+	if !errors.As(results[0].Error, &later) || later.RetryAfter() != 42*time.Second {
+		t.Fatalf("err = %v, want a 42s wait", results[0].Error)
+	}
+}

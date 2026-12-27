@@ -1,0 +1,7 @@
+{{define "content"}}
+<section class="card stack narrow">
+  <h1>{{.Title}}</h1>
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
+</section>
+{{end}}

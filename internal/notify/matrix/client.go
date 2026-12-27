@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"goup/internal/netguard"
+	"goup/internal/notify/delivery"
 )
 
 type Client struct {
@@ -150,7 +151,11 @@ func (c *Client) sendEvent(ctx context.Context, payload map[string]any) (string,
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("matrix send failed with status %s", resp.Status)
+		var limit struct {
+			RetryAfterMS int64 `json:"retry_after_ms"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&limit)
+		return "", delivery.RateLimited(resp, time.Duration(min(limit.RetryAfterMS, 1<<32))*time.Millisecond, fmt.Errorf("matrix send failed with status %s", resp.Status))
 	}
 
 	var out struct {

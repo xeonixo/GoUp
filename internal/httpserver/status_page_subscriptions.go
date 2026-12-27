@@ -1,7 +1,9 @@
 package httpserver
 
 import (
+	"context"
 	"fmt"
+	emailnotify "goup/internal/notify/email"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -115,7 +117,7 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 	}, "\n")
 
 	go func(recipient string) {
-		if err := sendSMTPMail(deliveryCfg, recipient, subject, body); err != nil {
+		if err := emailnotify.Send(context.Background(), deliveryCfg, emailnotify.Message{To: recipient, Subject: subject, Body: body}); err != nil {
 			s.logger.Error("send status page confirm mail failed", "error", err)
 		}
 	}(email)
@@ -171,7 +173,8 @@ func (s *Server) handleStatusPageSubscribeConfirm(w http.ResponseWriter, r *http
 	s.statusPageRedirect(w, r, slug, "notice", "status_page.subscribe.confirmed")
 }
 
-// handleStatusPageUnsubscribe removes a subscription via emailed link.
+// handleStatusPageUnsubscribe removes a subscription via emailed link. It answers with a page of its
+// own, because the status page may be disabled or protected.
 func (s *Server) handleStatusPageUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, HEAD, POST")
@@ -193,11 +196,19 @@ func (s *Server) handleStatusPageUnsubscribe(w http.ResponseWriter, r *http.Requ
 		_ = r.ParseForm()
 		token = strings.TrimSpace(r.FormValue("token"))
 	}
+	lang := statusPageLanguage(r)
+	tr := s.translationsForLanguage(lang)
+	data := pageData{UILanguage: lang, HideTopbar: true, Title: statusPageTr(tr, "status_page.subscribe.unsubscribe_title", "Status updates by email")}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := appStore.UnsubscribeStatusPageSubscription(r.Context(), token); err != nil {
-		s.statusPageRedirect(w, r, slug, "error", "status_page.subscribe.unsubscribe_failed")
-		return
+		data.Error = statusPageTr(tr, "status_page.subscribe.unsubscribe_failed", "Unsubscribe link is invalid.")
+		w.WriteHeader(http.StatusNotFound)
+	} else {
+		data.Notice = statusPageTr(tr, "status_page.subscribe.unsubscribed", "You have been unsubscribed.")
 	}
-	s.statusPageRedirect(w, r, slug, "notice", "status_page.subscribe.unsubscribed")
+	s.render(w, "status_unsubscribe", data)
 }
 
 // resolveStatusPageFlash maps query keys like status_page.subscribe.check_email to translated text.

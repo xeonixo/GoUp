@@ -1405,6 +1405,7 @@
   "status_page.subscribe.unavailable": "Email subscriptions are currently unavailable.",
   "status_page.subscribe.invalid": "Please enter a valid email and select at least one service.",
   "status_page.subscribe.confirm_failed": "Confirmation link is invalid or expired.",
+  "status_page.subscribe.unsubscribe_title": "Status updates by email",
   "status_page.subscribe.unsubscribe_failed": "Unsubscribe link is invalid.",
   "email.status_subscribe.confirm_subject": "Confirm your status subscription",
   "email.status_subscribe.confirm_intro": "Please confirm your subscription to status updates.",

@@ -8,6 +8,10 @@ Email delivery is configured in the admin UI by the control-plane admin.
 
 GoUp sends notifications to tenant users who have email notifications enabled.
 
+The SMTP mode decides how the connection is encrypted: `tls` connects with TLS, `starttls` requires the server to offer STARTTLS (if it does not, the mail is not sent and the failure shows up as a broken channel) and `none` sends unencrypted. Every mail carries `Date` and `Message-ID`, non-ASCII subjects and sender names are encoded as required by the mail standards, and umlaut domains are converted to their ASCII form. A server that accepts the connection and never answers is given up after the deadline of the call and counts as a failed delivery, so it cannot block monitoring.
+
+Each recipient is tried on its own. A rejected address therefore fails only for itself, and a retry reaches only the recipients that are still missing the message. A status page subscriber whose address the mail server permanently rejects does not make the delivery fail, but a list where nobody could be reached does.
+
 ## Matrix
 
 Each user can configure Matrix settings in their profile at `/{tenantSlug}/settings/profile`, including:
@@ -15,6 +19,8 @@ Each user can configure Matrix settings in their profile at `/{tenantSlug}/setti
 - homeserver URL
 - room ID
 - access token
+
+Every user is tried on its own homeserver, so one unreachable or rejecting homeserver does not keep the others from their alert; a retry only reaches the users who are still missing it.
 
 GoUp keeps one message per outage: reminders and the recovery edit the original alert. Matrix clients normally do not notify about edits, so only the first alert makes a sound. Use another channel as well if you rely on being notified about reminders or recoveries.
 
@@ -27,7 +33,11 @@ If three notifications in a row cannot be delivered through a channel, retries i
 - The dashboard shows a warning the whole time.
 - If no other channel can deliver the warning, GoUp logs an error and tries again every hour. Set up at least two channels so that a warning can reach you.
 
-A channel that nobody uses any more, or a disabled webhook, does not cause warnings. Status page subscriptions are not covered. Notifications that failed are not sent again later.
+A channel that nobody uses any more, or a disabled webhook, does not cause warnings. Status page subscriptions are not covered. Subscribers of a disabled status page get no incident mail. Notifications that failed are not sent again later.
+
+A channel whose stored secrets cannot be read (for example after a changed `GOUP_SSO_SECRET_KEY`) counts as broken: nothing can be delivered through it, and the warning says so. The other channels are still checked, and the warning is retried every hour until another channel can carry it.
+
+When a channel answers with HTTP 429 and asks for a wait (`Retry-After` or Matrix `retry_after_ms`), GoUp waits that long before the next attempt instead of using up one of the three retries right away.
 
 ## Webhooks
 

@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"goup/internal/monitor"
+	"goup/internal/notify/delivery"
 	store "goup/internal/store/sqlite"
 )
 
@@ -21,7 +21,6 @@ const (
 
 	pushTTLSeconds = 24 * 60 * 60
 	maxBodyRunes   = 160
-	dedupeTTL      = 2 * time.Hour
 )
 
 // Category is the user-facing event class a device can opt in/out of.
@@ -124,7 +123,8 @@ func (n *Notifier) EventType() string { return EventType }
 // To avoid duplicates a (device, transition) pair that succeeded is remembered in memory for
 // two hours and skipped on retries. Notify therefore returns an error when any device failed
 // transiently (so only the failed devices are retried), and nil when everything that could be
-// delivered was delivered. Expired subscriptions (404/410) are deleted and are not an error.
+// delivered was delivered. Expired subscriptions (404/410) are deleted; they are only an error if
+// nobody else received the message.
 // After a process restart a retry may re-push once; that is accepted.
 func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) error {
 	if !n.Enabled() {
@@ -138,21 +138,27 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 		return monitor.ErrNoRecipients
 	}
 	category := CategoryOf(transition)
-	tag := MonitorTag(n.tenantID, transition.Monitor.ID)
-	dedupeKey := fmt.Sprintf("%s|%s|%d|%v", tag, transition.Current, transition.CheckedAt.Unix(), transition.CatchUp || transition.Reminder)
+	keyFor := func(subID int64) string { return delivery.Key(EventType, n.tenantID, subID, transition) }
 
 	var subs []store.PushSubscription
 	langs := make(map[int64]string)
+	reached := false
 	for _, t := range targets {
-		if !Wants(t.PushSubscription, category) || deliveredRecently(t.ID, dedupeKey) {
+		if !Wants(t.PushSubscription, category) {
+			continue
+		}
+		if delivery.Delivered(keyFor(t.ID)) {
+			reached = true
 			continue
 		}
 		langs[t.ID] = normalizeLanguage(t.PreferredLanguage)
 		subs = append(subs, t.PushSubscription)
 	}
 	if len(subs) == 0 {
-		// Nobody wants this category, or every device already received it.
-		return nil
+		if reached {
+			return nil // every device already received it
+		}
+		return monitor.ErrNoRecipients // nobody wants this category
 	}
 
 	badge, downtime, latency := n.details(ctx, transition)
@@ -173,18 +179,24 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 		func(sub store.PushSubscription) []byte { return payloads[langs[sub.ID]] },
 		func(store.PushSubscription) SendOptions { return SendOptions{TTL: pushTTLSeconds, Urgency: urgency} })
 
-	var failures []string
-	for _, r := range results {
+	failures := make([]error, len(results))
+	failed := false
+	for i, r := range results {
 		switch {
 		case r.Gone:
 		case r.Err != nil:
-			failures = append(failures, fmt.Sprintf("subscription %d: %v", r.Subscription.ID, r.Err))
+			failures[i] = fmt.Errorf("subscription %d: %w", r.Subscription.ID, r.Err)
+			failed = true
 		default:
-			markDelivered(r.Subscription.ID, dedupeKey)
+			delivery.MarkDelivered(keyFor(r.Subscription.ID))
+			reached = true
 		}
 	}
-	if len(failures) > 0 {
-		return fmt.Errorf("web push delivery failed: %s", strings.Join(failures, "; "))
+	if failed {
+		return fmt.Errorf("web push delivery failed: %w", delivery.Join(ctx, failures))
+	}
+	if !reached {
+		return fmt.Errorf("web push delivery failed: every registered device has expired")
 	}
 	return nil
 }

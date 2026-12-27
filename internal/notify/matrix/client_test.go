@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newMatrixTestClient(t *testing.T, handler http.HandlerFunc) *Client {
@@ -111,6 +113,30 @@ func TestSendAddressesConfiguredRoom(t *testing.T) {
 		}
 		if want := base + "/_matrix/client/v3/rooms/!room:example.org/send/m.room.message/"; !strings.HasPrefix(path, want) {
 			t.Fatalf("path = %q, want prefix %q", path, want)
+		}
+	}
+}
+
+// Synapse answers 429 with retry_after_ms; the dispatcher needs to know how long to wait.
+func TestSendReportsRateLimitWait(t *testing.T) {
+	t.Setenv("GOUP_ALLOW_PRIVATE_INTEGRATIONS", "true")
+	for _, tc := range []struct {
+		name string
+		body string
+		want time.Duration
+	}{
+		{"body", `{"errcode":"M_LIMIT_EXCEEDED","retry_after_ms":2500}`, 2500 * time.Millisecond},
+		{"header", `{"errcode":"M_LIMIT_EXCEEDED"}`, 7 * time.Second},
+	} {
+		client := newMatrixTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, tc.body)
+		})
+		err := client.SendMessage(context.Background(), "hi")
+		var later interface{ RetryAfter() time.Duration }
+		if !errors.As(err, &later) || later.RetryAfter() != tc.want {
+			t.Errorf("%s: err = %v, want a wait of %v", tc.name, err, tc.want)
 		}
 	}
 }
