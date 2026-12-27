@@ -234,13 +234,13 @@ Implemented middleware controls include:
 
 - TLS metadata extraction (validity, expiration, remaining days)
 - Expected HTTP status code and expected text checks
-- Dual-stack network handling in selected checkers, including secure DNS (parallel IPv4 and IPv6; one family failing is degraded)
+- Dual-stack network handling in selected checkers, including secure DNS (parallel IPv4 and IPv6; a zero-address family is neutral `n/a`, at least one up family with no failures is up, and one up family plus a resolved family that failed connect/protocol checks is degraded)
 - SMTP/IMAP TLS and STARTTLS paths
 - Result + state event persistence and transition-triggered notifications
 
 ## 8.3 Execution model
 
-Current runner iteration is sequential per due monitor. This is simple and deterministic, but can delay checks under high monitor count or long timeout scenarios.
+The runner ticks every 5 seconds, collects all due monitors and dispatches their checks through a bounded pool of workers (four by default, `GOUP_MONITOR_WORKERS`), so a slow or timing-out target does not hold up the rest of the due set. Checks beyond the pool wait for a free slot; which monitors are due is deterministic, the order in which their checks finish is not.
 
 ---
 
@@ -345,19 +345,19 @@ Severity scale: Critical / High / Medium / Low / Info
 
 ---
 
-### 11.4 Medium – Sequential due-check execution can produce drift under load
+### 11.4 Medium – Due-check bursts can produce drift under load
 
 **Evidence**
 
-- `internal/monitor/runner.go`: loops snapshots sequentially, each with timeout-bound check.
+- `internal/monitor/runner.go`: every 5 seconds it collects all due snapshots and dispatches them through a bounded worker pool (`GOUP_MONITOR_WORKERS`, four by default); checks beyond the pool wait for a free slot.
 
 **Risk**
 
-- Check latency and schedule drift when many monitors are due simultaneously.
+- When more checks are due than there are worker slots, later checks start late and their results drift from the schedule; slow or timing-out targets keep their slot for the full check deadline.
 
 **Recommendation**
 
-- Introduce worker pool (bounded parallelism) with per-tenant queueing.
+- Per-tenant queueing and smoothing of due-check bursts keep one tenant's burst from delaying the others.
 - Preserve rate limits and avoid DB write bursts by batching or smoothing.
 
 ---

@@ -96,6 +96,17 @@ Changes since 0.8.0:
 | Check results of heartbeat, `.de` WHOIS and one SMTP message | German | English, like all other results | Adjust filters that match the text of notifications or webhooks |
 | `goup backup` | Tenants without a database file were skipped silently | The command fails and names them; the rest is saved | Check scripts that run backups |
 | `/readyz` | Reasons contained the full error of a tenant database | A short note; details are in the server log | Adjust monitoring that reads the text |
+| HTTPS response bodies | Bodies over 1 MiB could be truncated and still pass | Bodies over 1 MiB are `down`, with or without assertions | Reduce the response size or monitor a smaller endpoint |
+| Prometheus queries | The first sample could pass; other 2xx and 3xx responses were accepted | Exactly one numeric sample and HTTP 200 are required; multiple samples, non-200 responses and 3xx are `down` | Narrow the query to one series and use a direct, non-redirecting endpoint |
+| Dual-stack families | One absent family could make the monitor `degraded` | A zero-address family is neutral `n/a`; one up family with no failed family is `up`, while a resolved family that fails connect/protocol checks makes it `degraded` | Review expected status and alert changes for single-family hosts |
+| TLS metadata | A peer certificate could set `tls_valid=true` without verification | `tls_valid` is true only when certificate verification ran and succeeded; insecure modes report false | Update clients that used the field as proof of certificate presence |
+| SMTP protocol checks | A banner or TLS handshake alone could report `up` | Every SMTP mode requires successful EHLO, repeated after STARTTLS | Ensure the mail server accepts EHLO before and after upgrade |
+| UDP tunnel probes | Tunnel success could make a failed UDP probe `up` | The optional tunnel probe is AND-combined: both must succeed for `up`; tunnel failure degrades a responsive UDP probe | Check both the UDP service and tunnel path |
+| WHOIS registration state | No-match replies could remain `degraded` | Recognized unregistered/no-match replies are `down` for every TLD | Update alert filters that distinguished the old status |
+| WHOIS reply validation | An expiry from a record for another domain could be trusted | A present `Domain:`/`Domain Name:` field must match the queried name; mismatches are `down` without expiry metadata | Check registry and referral responses if a monitor reports a mismatch |
+| Heartbeat retries | Non-up heartbeat results could be retried by the runner | The runner does not retry heartbeat monitors | Do not rely on automatic runner retries for push monitors |
+| Heartbeat endpoint errors | Some operational failures could return a normal endpoint response | Operational lookup and notifier-construction failures return `503` | Treat `503` as a GoUp operational failure, not a job result |
+| Heartbeat clock skew | Future timestamps could be accepted as normal | Future ping/monitor timestamps produce `unknown` with a clock-skew message | Synchronize the job, server, and monitor clocks |
 
 Deprecated, but still accepted:
 

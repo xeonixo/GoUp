@@ -40,7 +40,7 @@ curl -fsS https://goup.example.com/hb/{tenantSlug}/{token}/fail
 
 ### IPv4, IPv6, and dual-stack
 
-For `https`, `tcp`, `icmp`, `udp`, and secure DNS (`sdns`), the UI can select the IP family when a hostname is used:
+For `https`, `tcp`, `grpc`, `icmp`, `smtp`, `imap`, `udp`, and secure DNS (`sdns`), the UI can select the IP family when a hostname is used:
 
 - `IPv4`
 - `IPv6`
@@ -48,7 +48,27 @@ For `https`, `tcp`, `icmp`, `udp`, and secure DNS (`sdns`), the UI can select th
 
 When the target is already a literal IP address, no family selection is required.
 
-Secure DNS checks a hostname on IPv4 and IPv6 in parallel when dual stack is selected. Both families up is up, one family up is degraded, both down is down. A literal resolver address is contacted on that address only.
+For the dual-stack aggregators used by HTTPS, TCP, SMTP/IMAP, ICMP, UDP, and secure DNS, a family with zero resolved addresses is neutral `n/a`, not down. At least one working family with no failed family is up. One working family plus one family that resolved but failed to connect or complete its protocol check is degraded; no working family is down.
+
+Secure DNS checks a hostname on IPv4 and IPv6 in parallel when dual stack is selected, using the aggregation contract above. A literal resolver address is contacted on that address only.
+
+TCP checks both hostname families concurrently under one absolute deadline. Literal IPv4 and IPv6 addresses, including scoped IPv6 addresses such as `[fe80::1%lo0]:443`, are checked only on their own family.
+
+### TCP TLS modes
+
+TCP supports `none` (plaintext), `tls` (verified immediate TLS), and `tls_insecure` (immediate TLS without certificate verification). The `_ipv4` and `_ipv6` suffixes select a family, for example `tls_insecure_ipv4`.
+
+The legacy `starttls` and `starttls_insecure` values are aliases for **immediate TLS without certificate verification**. They do not perform STARTTLS negotiation or a plaintext protocol upgrade. Prefer `tls_insecure` for new monitors; the aliases remain only for backward compatibility.
+
+### gRPC health checks
+
+A gRPC target must implement `grpc.health.v1.Health`. GoUp calls `Health/Check` with the optional configured service name. A server without the health service reports that it does not implement `grpc.health.v1.Health`; an unknown service name reports that the service is not registered.
+
+The persisted IPv4/IPv6 family is enforced. The create/edit UI exposes the IPv4/IPv6/Dual Stack family selector and the certificate-expiry warning row for gRPC monitors. In dual-stack mode gRPC reports up when either family can serve the health check; unlike TCP, it does not report degraded merely because the other resolved family fails. TLS modes use the same values as TCP, and peer certificate metadata is recorded so certificate-expiry warnings can mark a healthy endpoint degraded. Each check has its own deadline, defaulting to 10 seconds when the monitor timeout is not positive.
+
+### ICMP echo checks
+
+ICMP sends three echo probes per target and reports up when at least one reply arrives. It uses privileged ICMP sockets when available and falls back to unprivileged `udp4`/`udp6` sockets on permission errors. Targets refused by the monitor network policy are not probed. IPv6 literals keep their scope zone (for example `fe80::1%en0`), so a link-local target is probed on the named interface when the network policy allows private targets; a zone on an IPv4 address is rejected.
 
 ### Secure DNS (DoH, DoT, DoQ, DoH3)
 
@@ -90,12 +110,24 @@ Current UDP monitors support the following active probe types in the UI:
 - DNS reachability
 - NTP check
 
+DNS probes validate the response with the DNS wire parser, including its transaction ID, QR flag, opcode, and question name/type/class. A matching `REFUSED` response intentionally counts as reachable because it proves that a DNS service answered; malformed and mismatched packets are down.
+
+NTP probes send a version-4 client request with a random nonzero transmit timestamp. The response must also use NTP version exactly 4; legacy version-3 servers are down. It must be a synchronized server response with a nonzero stratum, a matching originate timestamp, and a nonzero transmit timestamp.
+
+Legacy `wireguard` modes remain backend-compatible, but only the current supported modes are exposed in the create/edit UI. The WireGuard-named probe is a **generic UDP reachability probe, not a WireGuard handshake**: any received datagram counts as a UDP response, while a timeout or recognized refusal is down. An optional TCP/HTTP tunnel probe is AND-combined with that UDP result: up requires both probes to succeed, tunnel success cannot make a failed UDP probe up, and tunnel failure degrades an otherwise responsive UDP probe. Tunnel HTTP probes do not use environment proxies.
+
+For hostnames, plain and explicit dual modes use the same parsed family behavior. IPv4 and IPv6 attempts run concurrently under one absolute deadline. A family with zero resolved addresses is `n/a`, not down: at least one working family with no failed family is up, one working family plus one failed family is degraded, and no working family is down. Scoped IPv6 literals are checked only as IPv6 literals.
+
 Suggested default ports:
 
 - DNS: `53`
 - NTP: `123`
 
-Legacy UDP monitor modes remain backend-compatible, but only the current supported modes are exposed in the create/edit UI.
+### WHOIS domain expiry
+
+WHOIS resolves the authoritative server through IANA and caches the referral per TLD for 24 hours. Concurrent cold-cache lookups for the same TLD share one IANA query. If a reply contains a `Domain:` or `Domain Name:` field, it must name the queried domain in punycode or original IDN form; a mismatch is down and its expiry is not trusted.
+
+An IANA transport or referral failure remains down, but its message starts with `WHOIS IANA referral lookup failed` so operators can distinguish check infrastructure from domain state. Ambiguous numeric slash dates are interpreted as DD/MM/YYYY; a registrar using MM/DD/YYYY can therefore produce a wrong expiry.
 
 ## Dashboard behavior
 
