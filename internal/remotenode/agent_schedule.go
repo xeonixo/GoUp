@@ -7,6 +7,10 @@ import (
 	"goup/internal/monitor"
 )
 
+// scheduleBackwardStepTolerance is how far the wall clock may move backwards between
+// two sweeps before the schedule is re-derived (see dueAssignments).
+const scheduleBackwardStepTolerance = 2 * time.Second
+
 func (a *Agent) updateAssignments(assigned []assignedMonitorSpec, now time.Time) {
 	a.scheduleMu.Lock()
 	defer a.scheduleMu.Unlock()
@@ -46,6 +50,23 @@ func (a *Agent) dispatchDueChecks(ctx context.Context, now time.Time) {
 func (a *Agent) dueAssignments(now time.Time) []assignedMonitorSpec {
 	a.scheduleMu.Lock()
 	defer a.scheduleMu.Unlock()
+
+	// A backward clock step (NTP correction, VM resume) would leave every nextDue in the
+	// future of the new now: checks silently stop until the wall clock catches up. A
+	// step beyond the tolerance re-derives the schedule from the new time; small
+	// slewing adjustments are ignored so the cascade stays stable.
+	if !a.lastSweepWall.IsZero() && now.Before(a.lastSweepWall.Add(-scheduleBackwardStepTolerance)) {
+		a.logger.Warn("agent clock stepped backwards; re-deriving the check schedule",
+			"step_back", a.lastSweepWall.Sub(now).String())
+		for monitorID, state := range a.schedule {
+			if state.inFlight {
+				continue
+			}
+			item := a.assignments[monitorID]
+			state.nextDue = monitor.CascadedDueAtOrAfter(monitorID, normalizedAssignedInterval(item), now)
+		}
+	}
+	a.lastSweepWall = now
 
 	due := make([]assignedMonitorSpec, 0)
 	for monitorID, item := range a.assignments {

@@ -126,6 +126,9 @@ type Agent struct {
 	scheduleMu  sync.Mutex
 	schedule    map[int64]*remoteScheduleState
 	assignments map[int64]assignedMonitorSpec
+	// lastSweepWall is the wall-clock time of the last scheduler sweep; guarded by
+	// scheduleMu and used to detect backward clock steps.
+	lastSweepWall time.Time
 	// capacityWarn and unknownKinds are guarded by scheduleMu.
 	capacityWarn map[int64]time.Time
 	unknownKinds map[string]struct{}
