@@ -247,6 +247,7 @@
   "dashboard.group_icon.search_placeholder": "e.g. mailcow, nextcloud, postgres",
   "dashboard.live.connected": "Live connection active",
   "dashboard.live.disconnected": "Live connection disconnected",
+  "dashboard.live.stale": "No connection · data from {time}",
   "dashboard.pagination.summary": "Page {current} of {totalPages} · {totalItems} entries",
   "dashboard.pagination.prev": "← Previous",
   "dashboard.pagination.next": "Next →",
