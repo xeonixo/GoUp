@@ -1,6 +1,6 @@
 # GoUp – Maßnahmenplan für Release 1.0.0
 
-**Stand:** 2026-12-27, zum Release `v0.9.2`. Erledigte Punkte sind durchgestrichen oder als „Erledigt“ markiert. Die „Ausgangslage“ zeigt den Zustand davor.
+**Stand:** 2026-12-27, zum Release `v0.9.3`. Erledigte Punkte sind durchgestrichen oder als „Erledigt“ markiert. Die „Ausgangslage“ zeigt den Zustand davor.
 
 ## Kurzfassung
 
