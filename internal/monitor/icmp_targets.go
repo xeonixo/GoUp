@@ -5,99 +5,164 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
 
+// errICMPFamilyUnavailable marks a resolution result where the requested
+// address family has no (usable) addresses. Dual-stack checks treat such a
+// family as neutral ("n/a") instead of down: a host with only A records is not
+// unhealthy.
+var errICMPFamilyUnavailable = errors.New("icmp address family has no addresses")
+
+// errICMPTargetBlocked is returned when the monitor network policy refuses the
+// target (cloud metadata endpoints, or private/link-local addresses when
+// GOUP_MONITOR_ALLOW_PRIVATE=false).
+var errICMPTargetBlocked = errors.New("target address is blocked")
+
+// icmpLookupIPAddr resolves a hostname. It is a variable so tests can stub DNS.
+var icmpLookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
+
 type resolvedICMPTarget struct {
 	ip            net.IP
+	zone          string
 	network       string
 	protocol      icmpProtocol
 	replyProtocol int
 }
 
+func (t resolvedICMPTarget) address() string {
+	if t.zone != "" {
+		return t.ip.String() + "%" + t.zone
+	}
+	return t.ip.String()
+}
+
+// resolveICMPTargets normalises the target and returns the addresses to probe.
+//
+// Literal addresses define their own family: a configured IPv4/IPv6 preference
+// is ignored for them (the UI already forces "auto" for literals; API/import
+// rows can still carry a mismatching family, see the store-validation leftover).
+//
+// Addresses rejected by the monitor network policy are dropped. When nothing
+// usable remains the returned error wraps errICMPTargetBlocked. When a
+// hostname resolves but the requested family has no addresses the error wraps
+// errICMPFamilyUnavailable.
 func resolveICMPTargets(ctx context.Context, target string, family icmpAddressFamily) ([]resolvedICMPTarget, error) {
 	host, err := normalizeICMPTarget(target)
 	if err != nil {
 		return nil, err
 	}
 
-	if ip := net.ParseIP(host); ip != nil {
-		if ip4 := ip.To4(); ip4 != nil {
-			if family == icmpAddressFamilyIPv6 {
-				return nil, errors.New("icmp family is IPv6 but target is IPv4")
-			}
-			return []resolvedICMPTarget{{
-				ip:            ip4,
-				network:       "ip4:icmp",
-				protocol:      icmpProtocol{requestType: ipv4.ICMPTypeEcho, replyType: ipv4.ICMPTypeEchoReply},
-				replyProtocol: 1,
-			}}, nil
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+		resolved, err := icmpTargetForIPWithZone(net.IP(addr.AsSlice()), addr.Zone())
+		if err != nil {
+			return nil, err
 		}
-		if family == icmpAddressFamilyIPv4 {
-			return nil, errors.New("icmp family is IPv4 but target is IPv6")
-		}
-		return []resolvedICMPTarget{{
-			ip:            ip,
-			network:       "ip6:ipv6-icmp",
-			protocol:      icmpProtocol{requestType: ipv6.ICMPTypeEchoRequest, replyType: ipv6.ICMPTypeEchoReply},
-			replyProtocol: 58,
-		}}, nil
+		return []resolvedICMPTarget{resolved}, nil
 	}
 
-	resolver := net.DefaultResolver
-	ips, err := resolver.LookupIPAddr(ctx, host)
+	ips, err := icmpLookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, err
 	}
 	if len(ips) == 0 {
-		return nil, errors.New("no ip addresses found")
+		return nil, fmt.Errorf("no IP addresses for %s: %w", host, errICMPFamilyUnavailable)
 	}
 
-	v4 := make([]resolvedICMPTarget, 0, len(ips))
-	v6 := make([]resolvedICMPTarget, 0, len(ips))
-
-	for _, candidate := range ips {
-		ip := candidate.IP
-		if ip4 := ip.To4(); ip4 != nil {
-			v4 = append(v4, resolvedICMPTarget{
-				ip:            ip4,
-				network:       "ip4:icmp",
-				protocol:      icmpProtocol{requestType: ipv4.ICMPTypeEcho, replyType: ipv4.ICMPTypeEchoReply},
-				replyProtocol: 1,
-			})
-			continue
+	v4, v6, blocked, splitErr := splitICMPTargets(ips)
+	if splitErr != nil {
+		return nil, splitErr
+	}
+	if len(v4)+len(v6) == 0 {
+		if blocked > 0 {
+			return nil, fmt.Errorf("%w: every address of %s is refused by the monitor network policy", errICMPTargetBlocked, host)
 		}
-		v6 = append(v6, resolvedICMPTarget{
-			ip:            ip,
-			network:       "ip6:ipv6-icmp",
-			protocol:      icmpProtocol{requestType: ipv6.ICMPTypeEchoRequest, replyType: ipv6.ICMPTypeEchoReply},
-			replyProtocol: 58,
-		})
+		return nil, fmt.Errorf("no usable IP addresses for %s: %w", host, errICMPFamilyUnavailable)
 	}
 
-	if family == icmpAddressFamilyIPv4 {
+	switch family {
+	case icmpAddressFamilyIPv4:
 		if len(v4) == 0 {
-			return nil, errors.New("no IPv4 addresses found")
+			return nil, fmt.Errorf("no IPv4 addresses for %s: %w", host, errICMPFamilyUnavailable)
 		}
 		return v4, nil
-	}
-	if family == icmpAddressFamilyIPv6 {
+	case icmpAddressFamilyIPv6:
 		if len(v6) == 0 {
-			return nil, errors.New("no IPv6 addresses found")
+			return nil, fmt.Errorf("no IPv6 addresses for %s: %w", host, errICMPFamilyUnavailable)
 		}
 		return v6, nil
 	}
 
-	targets := append(v4, v6...)
-	if len(targets) == 0 {
-		return nil, errors.New("no usable ip addresses found")
-	}
-
+	targets := make([]resolvedICMPTarget, 0, len(v4)+len(v6))
+	targets = append(targets, v4...)
+	targets = append(targets, v6...)
 	return targets, nil
+}
+
+// icmpTargetForIP builds the probe descriptor for an address, applying the
+// monitor network policy. The error wraps errICMPTargetBlocked when the address
+// may not be contacted.
+func icmpTargetForIP(ip net.IP) (resolvedICMPTarget, error) {
+	if !monitorAllowsIP(ip) {
+		return resolvedICMPTarget{}, fmt.Errorf("%w: %s is refused by the monitor network policy", errICMPTargetBlocked, ip)
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return resolvedICMPTarget{
+			ip:            ip4,
+			network:       "ip4:icmp",
+			protocol:      icmpProtocol{requestType: ipv4.ICMPTypeEcho, replyType: ipv4.ICMPTypeEchoReply},
+			replyProtocol: 1,
+		}, nil
+	}
+	return resolvedICMPTarget{
+		ip:            ip,
+		network:       "ip6:ipv6-icmp",
+		protocol:      icmpProtocol{requestType: ipv6.ICMPTypeEchoRequest, replyType: ipv6.ICMPTypeEchoReply},
+		replyProtocol: 58,
+	}, nil
+}
+
+func icmpTargetForIPWithZone(ip net.IP, zone string) (resolvedICMPTarget, error) {
+	target, err := icmpTargetForIP(ip)
+	if err != nil {
+		return resolvedICMPTarget{}, err
+	}
+	if zone != "" {
+		if target.ip.To4() != nil {
+			return resolvedICMPTarget{}, fmt.Errorf("icmp target zone %q cannot be used with an IPv4 address", zone)
+		}
+		target.zone = zone
+	}
+	return target, nil
+}
+
+func splitICMPTargets(ips []net.IPAddr) (v4 []resolvedICMPTarget, v6 []resolvedICMPTarget, blocked int, err error) {
+	v4 = make([]resolvedICMPTarget, 0, len(ips))
+	v6 = make([]resolvedICMPTarget, 0, len(ips))
+	for _, candidate := range ips {
+		target, targetErr := icmpTargetForIPWithZone(candidate.IP, candidate.Zone)
+		if targetErr != nil {
+			if errors.Is(targetErr, errICMPTargetBlocked) {
+				blocked++
+				continue
+			}
+			return nil, nil, blocked, targetErr
+		}
+		if target.ip.To4() != nil {
+			v4 = append(v4, target)
+			continue
+		}
+		v6 = append(v6, target)
+	}
+	return v4, v6, blocked, nil
 }
 
 func normalizeICMPTarget(raw string) (string, error) {
@@ -125,8 +190,8 @@ func normalizeICMPTarget(raw string) (string, error) {
 		return "", errors.New("target is required")
 	}
 
-	if ip := net.ParseIP(target); ip != nil {
-		return ip.String(), nil
+	if addr, err := netip.ParseAddr(target); err == nil {
+		return addr.String(), nil
 	}
 
 	if strings.ContainsAny(target, " /\\@") {
@@ -148,10 +213,26 @@ func icmpAddressFamilyFromTLSMode(mode TLSMode) icmpAddressFamily {
 }
 
 func isLiteralICMPTarget(target string) bool {
-	value := strings.TrimSpace(target)
-	value = strings.Trim(value, "[]")
-	if value == "" {
+	host, err := normalizeICMPTarget(target)
+	if err != nil {
 		return false
 	}
-	return net.ParseIP(value) != nil
+	_, err = netip.ParseAddr(host)
+	return err == nil
+}
+
+func icmpFamilyLookupIsNeutral(err error) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return dnsErr.IsNotFound && !dnsErr.IsTimeout && !dnsErr.IsTemporary
+	}
+	var addrErr *net.AddrError
+	if errors.As(err, &addrErr) && addrErr.Err == "no suitable address found" {
+		return true
+	}
+	var unknownNetwork net.UnknownNetworkError
+	if errors.As(err, &unknownNetwork) {
+		return true
+	}
+	return errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EPROTONOSUPPORT)
 }
