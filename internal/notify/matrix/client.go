@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,12 +133,9 @@ func (c *Client) sendEvent(ctx context.Context, payload map[string]any) (string,
 
 	// Rebuild from validated scheme/host (and any existing base path) — never
 	// concatenate the raw homeserver string into a URL that could shift authority.
-	basePath := strings.TrimSuffix(parsed.EscapedPath(), "/")
-	endpointURL := &url.URL{
-		Scheme: parsed.Scheme,
-		Host:   parsed.Host,
-		Path:   fmt.Sprintf("%s/_matrix/client/v3/rooms/%s/send/m.room.message/%d", basePath, url.PathEscape(c.roomID), time.Now().UnixNano()),
-	}
+	// JoinPath takes escaped elements; setting URL.Path would escape the room ID twice.
+	endpointURL := (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path, RawPath: parsed.RawPath}).
+		JoinPath("_matrix/client/v3/rooms", url.PathEscape(c.roomID), "send/m.room.message", strconv.FormatInt(time.Now().UnixNano(), 10))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpointURL.String(), bytes.NewReader(payloadBytes))
 	if err != nil {
 		return "", err

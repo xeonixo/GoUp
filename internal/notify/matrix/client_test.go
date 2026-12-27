@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -91,5 +92,25 @@ func TestEditFormattedPayload(t *testing.T) {
 
 	if err := client.EditFormatted(context.Background(), "", "x", ""); err == nil {
 		t.Fatal("edit without event id must fail")
+	}
+}
+
+// The room ID must arrive exactly as configured. Encoded twice, the homeserver sees another room
+// and answers 403.
+func TestSendAddressesConfiguredRoom(t *testing.T) {
+	t.Setenv("GOUP_ALLOW_PRIVATE_INTEGRATIONS", "true")
+	for _, base := range []string{"", "/base"} {
+		var path string
+		client := newMatrixTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			path = r.URL.Path
+			_, _ = fmt.Fprint(w, `{"event_id":"$1"}`)
+		})
+		client.homeserverURL += base
+		if err := client.SendMessage(context.Background(), "hi"); err != nil {
+			t.Fatal(err)
+		}
+		if want := base + "/_matrix/client/v3/rooms/!room:example.org/send/m.room.message/"; !strings.HasPrefix(path, want) {
+			t.Fatalf("path = %q, want prefix %q", path, want)
+		}
 	}
 }
