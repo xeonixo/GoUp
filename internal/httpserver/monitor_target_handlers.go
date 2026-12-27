@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -32,9 +33,13 @@ func (s *Server) handleDeleteMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = appStore.DeleteMonitor(r.Context(), id)
+	_, finished, err := s.deleteMonitors(r, appStore, []int64{id})
+	if !finished {
+		s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?notice="+url.QueryEscape("Monitor pausiert, er wird im Hintergrund gelöscht"))
+		return
+	}
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Monitor wurde nicht gefunden"))
 			return
 		}

@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const deleteResultsBatch = 500
+
 type CreateMonitorParams struct {
 	Name               string
 	Group              string
@@ -181,7 +183,32 @@ WHERE id = ?
 	return nil
 }
 
+// DeleteMonitor removes a monitor with its history. That can be hundreds of
+// thousands of results and take a minute on a slow disk, so the results go in
+// small batches: the store has a single connection, and checks and pages get
+// their turn in between. The monitor is paused first and stays paused if the
+// deletion is interrupted; deleting it again continues.
 func (s *Store) DeleteMonitor(ctx context.Context, id int64) error {
+	if err := s.SetMonitorEnabled(ctx, id, false); err != nil {
+		return err
+	}
+	for {
+		result, err := s.db.ExecContext(ctx, `
+DELETE FROM monitor_results
+WHERE id IN (SELECT id FROM monitor_results WHERE monitor_id = ? LIMIT ?)`, id, deleteResultsBatch)
+		if err != nil {
+			return fmt.Errorf("delete monitor results: %w", err)
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("delete monitor results rows affected: %w", err)
+		}
+		if deleted < deleteResultsBatch {
+			break
+		}
+	}
+
+	// Everything else, and results that came in meanwhile, goes by ON DELETE CASCADE.
 	result, err := s.db.ExecContext(ctx, `DELETE FROM monitors WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete monitor: %w", err)

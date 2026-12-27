@@ -968,6 +968,8 @@
   "flash.monitor_not_found": "Monitor wurde nicht gefunden",
   "flash.monitor_updated": "Monitor aktualisiert",
   "flash.monitor_delete_failed": "Monitor konnte nicht gelöscht werden",
+  "flash.monitor_delete_running": "Monitor pausiert, er wird im Hintergrund gelöscht",
+  "flash.monitors_delete_running": "Die Monitore werden im Hintergrund gelöscht",
   "flash.monitor_deleted": "Monitor gelöscht",
   "flash.monitor_update_failed": "Monitor konnte nicht aktualisiert werden",
   "flash.monitor_paused": "Monitor pausiert",

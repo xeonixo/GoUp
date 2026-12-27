@@ -1,11 +1,13 @@
 package httpserver
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"goup/internal/monitor"
+	store "goup/internal/store/sqlite"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -104,10 +106,11 @@ func (s *Server) handleBulkMonitorAction(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	case "delete":
-		for _, id := range ids {
-			if err := appStore.DeleteMonitor(r.Context(), id); err == nil {
-				updated++
-			}
+		var finished bool
+		if updated, finished, _ = s.deleteMonitors(r, appStore, ids); !finished {
+			s.writeAudit(r, "monitor.bulk.delete", "tenant", tenantIDFromRequest(r), fmt.Sprintf("monitor_ids=%v in background", ids))
+			s.dashboardActionRedirect(w, r, base+"?notice="+url.QueryEscape("Die Monitore werden im Hintergrund gelöscht"))
+			return
 		}
 	case "unmute":
 		updated, err = appStore.SetMonitorsMutedUntil(r.Context(), ids, nil)
@@ -146,6 +149,44 @@ func (s *Server) handleBulkMonitorAction(w http.ResponseWriter, r *http.Request)
 	}
 	s.writeAudit(r, "monitor.bulk."+action, "tenant", tenantIDFromRequest(r), fmt.Sprintf("monitor_ids=%v updated=%d", ids, updated))
 	s.dashboardActionRedirect(w, r, base+"?notice="+url.QueryEscape(fmt.Sprintf("%d Monitor(e) aktualisiert", updated)))
+}
+
+// deleteMonitorsWait is how long a request waits for a deletion before it goes on in the background.
+var deleteMonitorsWait = 5 * time.Second
+
+// deleteMonitors deletes the monitors one after the other. It goes on when the browser gives up or
+// the deletion takes longer than deleteMonitorsWait; finished is false in the latter case. The error
+// is the first one, all are logged.
+func (s *Server) deleteMonitors(r *http.Request, appStore *store.Store, ids []int64) (deleted int64, finished bool, err error) {
+	type outcome struct {
+		deleted int64
+		err     error
+	}
+	ctx := context.WithoutCancel(r.Context())
+	done := make(chan outcome, 1)
+	go func() {
+		var out outcome
+		for _, id := range ids {
+			start := time.Now()
+			err := appStore.DeleteMonitor(ctx, id)
+			if err == nil {
+				out.deleted++
+				s.logger.Info("monitor deleted", "monitor_id", id, "duration", time.Since(start).Round(time.Millisecond))
+				continue
+			}
+			s.logger.Error("monitor could not be deleted", "monitor_id", id, "error", err)
+			if out.err == nil {
+				out.err = err
+			}
+		}
+		done <- out
+	}()
+	select {
+	case out := <-done:
+		return out.deleted, true, out.err
+	case <-time.After(deleteMonitorsWait):
+		return 0, false, nil
+	}
 }
 
 // dashboardActionRedirect finishes a dashboard action. Form posts get the usual redirect with

@@ -83,6 +83,8 @@ var flashMessageTranslationKeys = map[string]string{
 	"Monitor aktualisiert. Die gewählte Remote-Node ist derzeit offline.":         "flash.monitor_updated_node_offline",
 	"Gruppe konnte nicht neu zugewiesen werden":                                   "flash.group_reassign_failed",
 	"Monitor konnte nicht gelöscht werden":                                        "flash.monitor_delete_failed",
+	"Monitor pausiert, er wird im Hintergrund gelöscht":                           "flash.monitor_delete_running",
+	"Die Monitore werden im Hintergrund gelöscht":                                 "flash.monitors_delete_running",
 	"Monitor gelöscht":                                                            "flash.monitor_deleted",
 	"Monitor konnte nicht aktualisiert werden":                                    "flash.monitor_update_failed",
 	"Monitor pausiert":                                                            "flash.monitor_paused",

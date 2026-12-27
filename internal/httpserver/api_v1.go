@@ -337,7 +337,8 @@ func (s *Server) handleAPIV1DeleteMonitor(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusInternalServerError, "unable to resolve tenant")
 		return
 	}
-	if err := appStore.DeleteMonitor(r.Context(), id); err != nil {
+	// Goes on when the client gives up; repeating the request then answers 404.
+	if err := appStore.DeleteMonitor(context.WithoutCancel(r.Context()), id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeAPIError(w, http.StatusNotFound, "monitor not found")
 			return
