@@ -47,6 +47,21 @@ func TestAPIV1Contract(t *testing.T) {
 	if rec := do(http.MethodPut, mon, token, read.Body.String()); rec.Code != http.StatusOK || rec.Body.String() != read.Body.String() {
 		t.Errorf("read and send back: %d\n got %s\nwant %s", rec.Code, rec.Body.String(), read.Body.String())
 	}
+	for _, body := range []string{
+		`{"name":"h","kind":"https","target":"https://example.com","tls_mode":"tls","interval_seconds":60,"timeout_seconds":5,"request_headers":"X-Test: 1","request_body":"b"}`,
+		`{"name":"g","kind":"grpc","target":"example.com:443","tls_mode":"tls","interval_seconds":60,"timeout_seconds":5,"grpc_service":"svc"}`,
+		`{"name":"p","kind":"prometheus","target":"https://example.com","tls_mode":"tls","interval_seconds":60,"timeout_seconds":5,"prom_query":"up","prom_expected_value":"1"}`,
+		`{"name":"q","kind":"prometheus","target":"https://example.com/api/v1/query?query=up","tls_mode":"tls","interval_seconds":60,"timeout_seconds":5,"prom_expected_value":"1","prom_comparison":"gt"}`,
+	} {
+		created := do(http.MethodPost, "/monitors", token, body)
+		var dto struct{ ID int64 }
+		if err := json.Unmarshal(created.Body.Bytes(), &dto); err != nil || dto.ID == 0 {
+			t.Fatalf("create %s: %d %s", body, created.Code, created.Body)
+		}
+		if rec := do(http.MethodPut, fmt.Sprintf("/monitors/%d", dto.ID), token, created.Body.String()); rec.Code != http.StatusOK || rec.Body.String() != created.Body.String() {
+			t.Errorf("send back: %d\n got %s\nwant %s", rec.Code, rec.Body, created.Body)
+		}
+	}
 
 	typo := strings.Replace(read.Body.String(), `"enabled"`, `"enabeld"`, 1)
 	wantError("PUT typo", do(http.MethodPut, mon, token, typo), http.StatusBadRequest, "enabeld")

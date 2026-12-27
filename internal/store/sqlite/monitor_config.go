@@ -75,6 +75,8 @@ func applyMonitorConfigJSON(item *monitor.Monitor, raw string) {
 	item.CheckMode = monitor.NormalizeHTTPSCheckMode(cfg.CheckMode)
 	item.PromQuery = strings.TrimSpace(cfg.Query)
 	item.PromExpectedValue = strings.TrimSpace(cfg.ExpectedValue)
-	item.PromComparison = monitor.NormalizePromComparison(cfg.Comparison)
+	if item.Kind == monitor.KindPrometheus { // other kinds have no comparison, and saving one is refused
+		item.PromComparison = monitor.NormalizePromComparison(cfg.Comparison)
+	}
 	item.GRPCService = strings.TrimSpace(cfg.Service)
 }
