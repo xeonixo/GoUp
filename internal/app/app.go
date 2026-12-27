@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"goup/internal/auth"
 	"goup/internal/config"
@@ -31,6 +32,9 @@ type App struct {
 	// recorded the online/offline state of every node; that sweep must not
 	// fire transitions or events (Fix: no offline re-alerts after a restart).
 	remoteNodeHeartbeatSeeded bool
+	// staleWatchStartedAt gates the stale monitor warning; see
+	// runStaleMonitorWatch for the startup grace period.
+	staleWatchStartedAt time.Time
 }
 
 // ServeStartupPage answers HTTP requests until New has opened, and if needed
@@ -208,6 +212,7 @@ func (a *App) Run(ctx context.Context) error {
 		go a.runMaintenance(ctx)
 		go a.runRunnerReconcile(ctx)
 		go a.runChannelHealth(ctx)
+		go a.runStaleMonitorWatch(ctx)
 	}
 	a.logger.Info("starting server", "addr", a.config.Addr)
 	return a.server.Run(ctx)
