@@ -234,7 +234,7 @@ func (s *Server) heartbeatDispatcher(ctx context.Context, appStore *store.Store,
 	if err != nil {
 		return nil, fmt.Errorf("build notifiers for tenant %d: %w", tenantID, err)
 	}
-	return monitor.NewDispatcher(s.logger, appStore, notifiers...), nil
+	return monitor.NewTenantDispatcher(s.logger, appStore, tenantID, notifiers...), nil
 }
 
 // lookupHeartbeatMonitor resolves {tenantSlug}/{token} to a heartbeat monitor and its store,

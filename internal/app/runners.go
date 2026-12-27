@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -156,6 +157,8 @@ func buildTenantRunner(ctx context.Context, logger *slog.Logger, controlStore *s
 		return nil, err
 	}
 	runner := monitorrunner.NewRunner(logger, ts, notifiers...)
+	// Namespace the dispatch lock with the tenant: monitor IDs are per-tenant sequences.
+	runner.Dispatcher.SetLockNamespace(strconv.FormatInt(tenant.ID, 10))
 	runner.SetWorkers(cfg.MonitorWorkers)
 	return runner, nil
 }

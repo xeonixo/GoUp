@@ -302,7 +302,7 @@ func (a *App) buildTenantDispatcher(ctx context.Context, appStore *store.Store, 
 	if err != nil {
 		return nil, fmt.Errorf("build notifiers for tenant %d: %w", tenantID, err)
 	}
-	return monitorrunner.NewDispatcher(a.logger, appStore, notifiers...), nil
+	return monitorrunner.NewTenantDispatcher(a.logger, appStore, tenantID, notifiers...), nil
 }
 
 // dispatchRemoteNodeUnknownResults saves an unknown result for each monitor that

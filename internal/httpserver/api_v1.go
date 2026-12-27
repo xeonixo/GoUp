@@ -604,7 +604,7 @@ func (s *Server) runMonitorCheckNow(ctx context.Context, appStore *store.Store, 
 	// heartbeat path, and applies the same freshness gate before writing state, so a
 	// manual result cannot overwrite the state of a newer scheduled result or reopen
 	// an incident the newer result already closed.
-	unlock := monitor.LockMonitorDispatch(snap.Monitor.ID)
+	unlock := monitor.LockMonitorDispatch(strconv.FormatInt(tenantID, 10), snap.Monitor.ID)
 	defer unlock()
 	if err := appStore.SaveMonitorResult(ctx, result); err != nil {
 		return monitor.Result{}, fmt.Errorf("unable to store check result")

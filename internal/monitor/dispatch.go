@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -21,9 +22,21 @@ type Dispatcher struct {
 	notifyRetryInterval time.Duration
 	maintenance         MaintenanceChecker
 	now                 func() time.Time
+	lockNamespace       string
 }
 
 func NewDispatcher(logger *slog.Logger, store Store, notifiers ...Notifier) *Dispatcher {
+	return newDispatcher(logger, store, "", notifiers...)
+}
+
+// NewTenantDispatcher namespaces the per-monitor dispatch lock with the tenant. Monitor IDs
+// are per-tenant SQLite sequences, so without the namespace the same numeric ID in two
+// tenants would serialize against each other process-wide.
+func NewTenantDispatcher(logger *slog.Logger, store Store, tenantID int64, notifiers ...Notifier) *Dispatcher {
+	return newDispatcher(logger, store, strconv.FormatInt(tenantID, 10), notifiers...)
+}
+
+func newDispatcher(logger *slog.Logger, store Store, lockNamespace string, notifiers ...Notifier) *Dispatcher {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -34,6 +47,7 @@ func NewDispatcher(logger *slog.Logger, store Store, notifiers ...Notifier) *Dis
 		notifyMaxRetries:    3,
 		notifyRetryInterval: 5 * time.Minute,
 		now:                 time.Now,
+		lockNamespace:       lockNamespace,
 	}
 	if checker, ok := store.(MaintenanceChecker); ok {
 		d.maintenance = checker
@@ -69,20 +83,32 @@ type HeartbeatResultStore interface {
 // Notifier implementations run while the monitor's lock is held: they must never
 // synchronously trigger result dispatch for the same monitor (self-deadlock on this
 // non-reentrant mutex); asynchronous paths merely wait for the lock to be released.
-var monitorDispatchLocks sync.Map // map[int64]*sync.Mutex
+var monitorDispatchLocks sync.Map // map[string]*sync.Mutex, key namespace|monitorID
+
+// dispatchLockKey builds the process-wide lock key. The namespace separates tenants:
+// monitor IDs are per-tenant sequences, so the same numeric ID in two tenants must not
+// share a lock.
+func dispatchLockKey(namespace string, monitorID int64) string {
+	return namespace + "|" + strconv.FormatInt(monitorID, 10)
+}
 
 // lockMonitorDispatch locks the side effects of one monitor and returns the release function.
-func lockMonitorDispatch(monitorID int64) func() {
-	value, _ := monitorDispatchLocks.LoadOrStore(monitorID, &sync.Mutex{})
+func lockMonitorDispatch(namespace string, monitorID int64) func() {
+	key := dispatchLockKey(namespace, monitorID)
+	value, _ := monitorDispatchLocks.LoadOrStore(key, &sync.Mutex{})
 	mu := value.(*sync.Mutex)
 	mu.Lock()
 	return mu.Unlock
 }
 
 // LockMonitorDispatch exposes the per-monitor dispatch lock for callers outside this
-// package that persist results and state directly (manual "check now"). Acquire it
-// before saving and hold it until every state write is done.
-func LockMonitorDispatch(monitorID int64) func() { return lockMonitorDispatch(monitorID) }
+// package that persist results and state directly (manual "check now"). The namespace is
+// the tenant identifier, so the manual check shares the lock with the tenant's runner,
+// heartbeat and remote-node paths. Acquire it before saving and hold it until every state
+// write is done.
+func LockMonitorDispatch(namespace string, monitorID int64) func() {
+	return lockMonitorDispatch(namespace, monitorID)
+}
 
 // resultHandling selects the optional parts of result processing.
 type resultHandling struct {
@@ -163,7 +189,7 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 	// freshness re-read below through the last state, incident and notification side effect: a
 	// result that saves while this one holds the lock waits here, and a result that saved before
 	// this one was dispatched has already advanced the latest columns.
-	unlock := lockMonitorDispatch(snapshot.Monitor.ID)
+	unlock := lockMonitorDispatch(d.lockNamespace, snapshot.Monitor.ID)
 	defer unlock()
 
 	// Re-read the freshness after the save and immediately before the state writes below. Those

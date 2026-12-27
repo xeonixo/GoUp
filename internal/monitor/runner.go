@@ -59,6 +59,13 @@ func NewRunner(logger *slog.Logger, store Store, notifiers ...Notifier) *Runner 
 	return r
 }
 
+// SetLockNamespace namespaces the process-wide per-monitor dispatch lock (see
+// NewTenantDispatcher). Runners for different tenants must not share locks, because
+// monitor IDs are only unique within their tenant.
+func (d *Dispatcher) SetLockNamespace(namespace string) {
+	d.lockNamespace = namespace
+}
+
 func (r *Runner) SetWorkers(workers int) {
 	if workers <= 0 {
 		workers = 1
