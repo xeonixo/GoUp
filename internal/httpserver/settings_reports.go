@@ -35,7 +35,7 @@ func (s *Server) handleSettingsReports(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, "settings_reports", pageData{
-		Title:        "Settings · Reports · GoUp",
+		Title:        "Einstellungen · Reports · GoUp",
 		User:         user,
 		IsAdmin:      sessionIsAdmin(user),
 		CanWrite:     sessionCanWrite(user),

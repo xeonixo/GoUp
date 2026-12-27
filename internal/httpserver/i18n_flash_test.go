@@ -17,7 +17,7 @@ import (
 // fields listed below; a message that reaches a redirect another way must be added here.
 func TestFlashMessagesAreMapped(t *testing.T) {
 	calls := map[string]bool{"QueryEscape": true, "redirectDashboardPath": true, "webhooksRedirect": true, "redirectWithSecretFlash": true, "fail": true}
-	funcs := map[string]bool{"parseMonitorForm": true, "parseSMTPSettingsForm": true, "localUserSaveErrorMessage": true, "storeUploadedGroupIcon": true, "persistSelectedDashboardIcon": true}
+	funcs := map[string]bool{"parseMonitorForm": true, "parseSMTPSettingsForm": true, "localUserSaveErrorMessage": true, "storeUploadedGroupIcon": true, "storeUploadedStatusLogo": true, "sendProfileEmailTest": true, "sendProfileMatrixTest": true, "persistSelectedDashboardIcon": true}
 	names := map[string]bool{"notice": true, "msg": true, "message": true, "Notice": true, "Error": true}
 
 	catalog, err := loadTranslationCatalog(web.FS, "i18n")
@@ -61,7 +61,7 @@ func TestFlashMessagesAreMapped(t *testing.T) {
 				return true
 			}
 			found++
-			sample := strings.NewReplacer("%d", "12", "%s", "x").Replace(text)
+			sample := strings.NewReplacer("%d", "12", "%s", "x", "%w", "x").Replace(text)
 			if strings.HasSuffix(sample, " ") {
 				sample += "details"
 			}

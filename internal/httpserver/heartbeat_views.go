@@ -25,7 +25,14 @@ func (s *Server) applyHeartbeatURLs(r *http.Request, views []monitorView) {
 	user := s.currentUser(r)
 	canWrite := sessionCanWrite(user)
 	slug := s.tenantSlugForRequest(r)
+	translations := s.translationsForRequest(r)
 	for i := range views {
+		if views[i].KindValue == string(monitor.KindHeartbeat) {
+			views[i].TargetLabel = heartbeatSubtitle(translations, monitor.Monitor{
+				Interval: time.Duration(views[i].IntervalSeconds) * time.Second,
+				Timeout:  time.Duration(views[i].TimeoutSeconds) * time.Second,
+			})
+		}
 		if views[i].HeartbeatToken == "" {
 			continue
 		}
@@ -44,9 +51,10 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-// heartbeatSubtitle is the card subtitle of a heartbeat monitor, e.g. "Heartbeat · alle 1d · Toleranz 5m".
-func heartbeatSubtitle(item monitor.Monitor) string {
-	return fmt.Sprintf("Heartbeat · alle %s · Toleranz %s", formatCompactDuration(item.Interval), formatCompactDuration(item.Timeout))
+// heartbeatSubtitle is the card subtitle of a heartbeat monitor, e.g. "Heartbeat · every 1d · grace 5m".
+func heartbeatSubtitle(translations map[string]string, item monitor.Monitor) string {
+	return translateFlashMessage(translations, "dashboard.heartbeat_subtitle", "Heartbeat · {interval} · +{grace}", map[string]string{
+		"interval": formatCompactDuration(item.Interval), "grace": formatCompactDuration(item.Timeout)})
 }
 
 // formatCompactDuration renders whole periods compactly: 90s, 5m, 2h, 1d, 1h30m.

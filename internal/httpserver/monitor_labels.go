@@ -96,7 +96,7 @@ func parseMonitorExecutorSelection(raw string) (executorKind string, executorRef
 
 func monitorTargetLabel(item monitor.Monitor) string {
 	if item.Kind == monitor.KindHeartbeat {
-		return heartbeatSubtitle(item)
+		return heartbeatSubtitle(nil, item)
 	}
 	if item.Kind == monitor.KindDNS {
 		parsed := monitor.ParseDNSTarget(item.Target)

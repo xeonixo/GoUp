@@ -115,10 +115,10 @@ Dabei gefunden:
 
 | ID | Maßnahme | Aufwand |
 |---|---|---|
-| S1 | ~~Tests für kritische Abläufe~~ Erledigt: Login, OIDC, TOTP, Tenant-Trennung und Rollenrechte je Route. Eine neue Route ohne festgelegte Rechte lässt den Test scheitern. Rest: Ein TOTP-Code lässt sich innerhalb von 90 Sekunden erneut verwenden | L |
+| S1 | ~~Tests für kritische Abläufe~~ Erledigt: Login, OIDC, TOTP, Tenant-Trennung und Rollenrechte je Route. Eine neue Route ohne festgelegte Rechte lässt den Test scheitern. Ein TOTP-Code gilt nur noch einmal | L |
 | S2 | ~~Browser-Rauchtest für das neue UI~~ Erledigt: `e2e/`, läuft lokal und auf GitHub (`scripts/test.sh browser`) | M |
-| S3 | Belastungstest: Wie viele Monitore schafft eine Instanz mit 4 Workern je Tenant? Ergebnis als Empfehlung in die README | M |
-| S4 | ~~Fehlende Übersetzungen von Meldungen~~ Erledigt: 35 Meldungen ergänzt, Prüfergebnisse von WHOIS, Heartbeat und SMTP einheitlich englisch (**Release Notes**: betrifft Filter auf Benachrichtigungstexte). Rest: Seitentitel, Test-E-Mails, Untertitel der Heartbeat-Karten, Fehler beim Logo-Upload | S |
+| S3 | ~~Belastungstest~~ Erledigt: Der Planer startete je 5 Sekunden nur so viele Prüfungen, wie es Worker gibt (48 pro Minute). Behoben, jetzt rund 2000 pro Minute; Empfehlung in `docs/operations.md` | M |
+| S4 | ~~Fehlende Übersetzungen von Meldungen~~ Erledigt: 35 Meldungen ergänzt, Prüfergebnisse von WHOIS, Heartbeat und SMTP einheitlich englisch (**Release Notes**: betrifft Filter auf Benachrichtigungstexte). Auch Seitentitel, Testnachrichten, Heartbeat-Karten und Fehler beim Logo-Upload sind übersetzt | S |
 | S5 | Barrierefreiheit des neuen UI prüfen: Tastatur, Fokus, Kontrast | M |
 
 ## Bewusst nach 1.0

@@ -252,7 +252,7 @@ func localizeFlashMessage(translations map[string]string, message string) string
 	}
 	for prefix, key := range flashMessagePrefixKeys {
 		if details, ok := strings.CutPrefix(message, prefix); ok {
-			return translateFlashMessage(translations, key, message, map[string]string{"details": details})
+			return translateFlashMessage(translations, key, message, map[string]string{"details": localizeFlashMessage(translations, details)})
 		}
 	}
 	return message

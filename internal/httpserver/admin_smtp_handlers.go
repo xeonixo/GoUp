@@ -84,7 +84,7 @@ func (s *Server) handleAdminSMTPSettingsTest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	body := "Dies ist eine Testnachricht aus der GoUp Control Plane.\n\nWenn diese Nachricht angekommen ist, funktioniert die globale SMTP-Konfiguration."
+	body := statusPageTr(s.translationsForLanguage(s.requestLanguage(r)), "test_message.smtp", "This is a test message from the GoUp control plane. The global SMTP configuration works.")
 	if err := sendSMTPMail(cfg, recipient, "GoUp SMTP Test", body); err != nil {
 		s.logger.Warn("smtp test failed", "recipient", recipient, "error", err)
 		http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP-Test fehlgeschlagen: "+err.Error()), http.StatusSeeOther)

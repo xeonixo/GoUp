@@ -136,6 +136,9 @@ func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
 	}
 	data.Error = localizeFlashMessage(data.Translations, data.Error)
 	data.Notice = localizeFlashMessage(data.Translations, data.Notice)
+	if name != "monitor_detail" && name != "status_page" { // these titles are chosen by users
+		data.Title = localizePageTitle(data.Translations, data.Title)
+	}
 	data.Version = version.Version
 	applyAdminNav(&data, name)
 	applySettingsNav(&data, name)

@@ -103,7 +103,7 @@ func (s *Server) handleAdminProvidersOverview(w http.ResponseWriter, r *http.Req
 	}
 
 	s.render(w, "admin_providers_overview", pageData{
-		Title:             "OCID-Provider · GoUp",
+		Title:             "OIDC-Provider · GoUp",
 		User:              s.currentUser(r),
 		ControlPlaneAdmin: true,
 		AdminProviderRows: rows,

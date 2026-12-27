@@ -205,8 +205,11 @@ func TestHeartbeatPathsExemptFromSameOriginAndBodyLimited(t *testing.T) {
 }
 
 func TestHeartbeatSubtitle(t *testing.T) {
-	got := heartbeatSubtitle(monitor.Monitor{Interval: 24 * time.Hour, Timeout: 5 * time.Minute})
-	if got != "Heartbeat · alle 1d · Toleranz 5m" {
-		t.Fatalf("subtitle = %q", got)
+	server := renderTestServer(t)
+	for lang, want := range map[string]string{"de": "Heartbeat · alle 1d · Toleranz 5m", "en": "Heartbeat · every 1d · grace 5m"} {
+		got := heartbeatSubtitle(server.translationsForLanguage(lang), monitor.Monitor{Interval: 24 * time.Hour, Timeout: 5 * time.Minute})
+		if got != want {
+			t.Errorf("%s: subtitle = %q", lang, got)
+		}
 	}
 }

@@ -224,8 +224,8 @@ func (s *Server) sendProfileEmailTest(ctx context.Context, r *http.Request, tena
 	if strings.TrimSpace(cfg.Password) == "" {
 		return fmt.Errorf("SMTP Passwort ist nicht konfiguriert")
 	}
-	body := "Dies ist eine Testbenachrichtigung von GoUp.\n\nWenn du diese Nachricht erhalten hast, funktioniert der E-Mail-Kanal."
-	return sendSMTPMail(cfg, recipient, "GoUp Testbenachrichtigung", body)
+	return sendSMTPMail(cfg, recipient, s.settingsFlash(r, "test_message.subject", "GoUp test notification"),
+		s.settingsFlash(r, "test_message.email", "This is a test notification from GoUp. The email channel works."))
 }
 
 func (s *Server) sendProfileMatrixTest(ctx context.Context, r *http.Request, tenantID, userID int64) error {
@@ -252,7 +252,8 @@ func (s *Server) sendProfileMatrixTest(ctx context.Context, r *http.Request, ten
 		return fmt.Errorf("Matrix Homeserver URL abgelehnt: %w", err)
 	}
 	client := matrixnotify.New(homeserverURL, accessToken, roomID)
-	return client.SendMessage(ctx, "GoUp Testbenachrichtigung\n\nWenn du diese Nachricht erhalten hast, funktioniert der Matrix-Kanal.")
+	return client.SendMessage(ctx, s.settingsFlash(r, "test_message.subject", "GoUp test notification")+"\n\n"+
+		s.settingsFlash(r, "test_message.matrix", "The Matrix channel works."))
 }
 
 func (s *Server) handleSettingsProfilePassword(w http.ResponseWriter, r *http.Request) {
