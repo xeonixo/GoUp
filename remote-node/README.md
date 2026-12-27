@@ -161,5 +161,5 @@ Only monitors with executor `remote:<node_id>` are executed by that agent.
 ## Bootstrap key rotation
 
 - You can rotate the bootstrap key per node in the tenant dashboard.
-- After rotation, only the new key can bootstrap future sessions.
-- Already running nodes with valid access tokens continue until re-bootstrap is needed.
+- Rotation ends the access of the running node at once: its access token is rejected, and its next bootstrap with the old key fails and the agent exits.
+- Give the new key to the node (the dialog shows the matching environment variables) and start it again; only the new key can bootstrap future sessions.

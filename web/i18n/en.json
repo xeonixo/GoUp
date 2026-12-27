@@ -1006,7 +1006,7 @@
   "flash.too_many_failed_attempts_wait": "Too many failed attempts. Please try again in {minutes} minute(s).",
   "flash.monitor_created": "{kind} monitor created",
   "flash.remote_node_created": "Remote node created. {details}",
-  "flash.bootstrap_key_rotated": "Bootstrap key rotated. {details}",
+  "flash.bootstrap_key_rotated": "Bootstrap key rotated. This disconnects a running node, which now needs the new key. {details}",
   "flash.monitors_imported": "{count} monitor(s) imported",
   "flash.import_no_data": "No data provided",
   "flash.import_invalid_json": "Invalid JSON format",

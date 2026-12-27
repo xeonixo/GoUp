@@ -129,10 +129,18 @@ func (s *ControlPlaneStore) RotateRemoteNodeBootstrapKey(ctx context.Context, te
 	}
 	bootstrapFingerprint := remoteNodeTokenFingerprint(bootstrapKey)
 
+	// Rotation ends the node's access at once: whoever holds an access token
+	// (possibly from a leak) has to bootstrap with the new key.
 	result, err := s.db.ExecContext(ctx, `
 UPDATE remote_nodes
 SET bootstrap_key_ciphertext = '',
 	bootstrap_key_fingerprint = ?,
+	access_token_ciphertext = '',
+	access_token_fingerprint = '',
+	access_token_expires_at = NULL,
+	previous_access_token_ciphertext = '',
+	previous_access_token_fingerprint = '',
+	previous_access_token_expires_at = NULL,
 	updated_at = ?
 WHERE tenant_id = ? AND node_id = ? AND enabled = 1
 `, bootstrapFingerprint, time.Now().UTC(), tenantID, nodeID)
