@@ -565,6 +565,8 @@ func (a *Agent) runCheck(ctx context.Context, item assignedMonitorSpec, schedule
 // the worker slot (or the whole process).
 func (a *Agent) runCheckerGuarded(ctx context.Context, checker monitor.Checker, mon monitor.Monitor, timeout time.Duration) monitor.Result {
 	startedAt := time.Now()
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	resultCh := make(chan monitor.Result, 1)
 
 	go func() {
@@ -580,13 +582,13 @@ func (a *Agent) runCheckerGuarded(ctx context.Context, checker monitor.Checker, 
 				a.logger.Error("remote monitor checker panicked", "monitor_id", mon.ID, "kind", mon.Kind, "panic", recovered)
 			}
 		}()
-		resultCh <- checker.Check(ctx, mon)
+		resultCh <- checker.Check(runCtx, mon)
 	}()
 
 	select {
 	case result := <-resultCh:
 		return result
-	case <-ctx.Done():
+	case <-runCtx.Done():
 		return monitor.Result{
 			MonitorID: mon.ID,
 			CheckedAt: time.Now().UTC(),

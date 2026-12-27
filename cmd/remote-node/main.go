@@ -7,10 +7,13 @@ import (
 	"os/signal"
 	"syscall"
 
+	"goup/internal/config"
+	"goup/internal/monitor"
 	"goup/internal/remotenode"
 )
 
 func main() {
+	monitor.SetAllowPrivateTargets(config.MonitorAllowPrivateFromEnv())
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg, err := remotenode.LoadConfigFromEnv()
 	if err != nil {

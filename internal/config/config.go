@@ -100,7 +100,7 @@ func Load() (Config, error) {
 		MonitorWorkers:       envIntOrDefault("GOUP_MONITOR_WORKERS", 4),
 		SetupToken:           strings.TrimSpace(os.Getenv("GOUP_SETUP_TOKEN")),
 
-		MonitorAllowPrivate:      envBoolOrDefault("GOUP_MONITOR_ALLOW_PRIVATE", true),
+		MonitorAllowPrivate:      MonitorAllowPrivateFromEnv(),
 		AllowPrivateIntegrations: envBoolOrDefault("GOUP_ALLOW_PRIVATE_INTEGRATIONS", false),
 		AuditRetentionDays:       envIntOrDefault("GOUP_AUDIT_RETENTION_DAYS", 90),
 		TLSCertFile:              strings.TrimSpace(os.Getenv("GOUP_TLS_CERT_FILE")),
@@ -258,6 +258,12 @@ func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
 		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
 	}
 	return out, nil
+}
+
+// MonitorAllowPrivateFromEnv reads the monitor network policy shared by the
+// control plane and remote-node processes.
+func MonitorAllowPrivateFromEnv() bool {
+	return envBoolOrDefault("GOUP_MONITOR_ALLOW_PRIVATE", true)
 }
 
 func envBoolOrDefault(key string, fallback bool) bool {
