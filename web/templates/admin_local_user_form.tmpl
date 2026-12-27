@@ -12,8 +12,8 @@
     </div>
   </div>
 
-  {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
-  {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
 
   <form method="POST" action="{{.FormAction}}" class="admin-form admin-panel card stack{{if .SettingsMode}} settings-panel{{end}}" autocomplete="on">
     <input type="hidden" name="user_id" value="{{if .IsEdit}}{{.AdminLocalUser.UserID}}{{end}}">

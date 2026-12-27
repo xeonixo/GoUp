@@ -9,8 +9,8 @@
       <p class="muted">{{index $.Translations "admin.setup.subtitle"}}</p>
     </div>
 
-    {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
-    {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
+    {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+    {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
 
     <form method="POST" action="/admin/setup" class="stack login-form" autocomplete="on">
       <label for="setup_token">{{index $.Translations "admin.setup.token_label"}}</label>

@@ -10,8 +10,8 @@
     </div>
     <a href="/admin/system" class="button button-secondary">{{index $.Translations "admin.system.refresh"}}</a>
   </div>
-  {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
-  {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
 
   <section class="card stack system-card">
     <h2>{{index $.Translations "admin.system.process"}}</h2>
@@ -188,7 +188,7 @@
 
   <section class="card stack system-card">
     <h2>{{index $.Translations "admin.nav.remote_nodes"}}</h2>
-    {{if $v.RemoteNodes.Err}}<div class="notice error">{{$v.RemoteNodes.Err}}</div>{{end}}
+    {{if $v.RemoteNodes.Err}}<div class="notice error" role="alert">{{$v.RemoteNodes.Err}}</div>{{end}}
     <dl class="system-facts">
       <div><dt>{{index $.Translations "admin.system.total"}}</dt><dd>{{$v.RemoteNodes.Total}}</dd></div>
       <div><dt>{{index $.Translations "admin.system.online"}}</dt><dd><span class="status-badge status-badge-success">{{$v.RemoteNodes.Online}}</span></dd></div>

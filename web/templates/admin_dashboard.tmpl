@@ -8,8 +8,8 @@
     </div>
     <a href="/admin/tenants" class="button">{{index $.Translations "admin.dashboard.manage_tenants"}}</a>
   </div>
-  {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
-  {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
 
   <div class="stats-grid admin-stats-grid">
     <article class="card stat-card stat-card-primary">

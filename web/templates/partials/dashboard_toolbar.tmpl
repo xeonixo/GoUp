@@ -29,5 +29,5 @@
   {{if .CanWrite}}
   <button type="button" class="button button-small button-secondary" id="bulk-toggle" aria-pressed="false">{{index $.Translations "dashboard.bulk.select"}}</button>
   {{end}}
-  <p class="muted compact board-filter-empty" id="board-filter-empty" hidden>{{index $.Translations "dashboard.filter.no_matches"}}</p>
+  <p class="muted compact board-filter-empty" id="board-filter-empty" role="status" hidden>{{index $.Translations "dashboard.filter.no_matches"}}</p>
 </div>{{end}}

@@ -30,13 +30,13 @@
             {{$i := .Index}}
             <tr>
               <td data-label="{{index $.Translations "monitors.import.col_skip"}}">
-                <input type="checkbox" name="skip_{{$i}}" id="skip_{{$i}}">
+                <input type="checkbox" aria-label="{{index $.Translations "monitors.import.col_skip"}}: {{.Name}}" name="skip_{{$i}}" id="skip_{{$i}}">
               </td>
               <td data-label="{{index $.Translations "monitors.import.col_name"}}">
-                <input type="text" name="name_{{$i}}" value="{{.Name}}" required class="input-compact">
+                <input type="text" aria-label="{{index $.Translations "monitors.import.col_name"}}" name="name_{{$i}}" value="{{.Name}}" required class="input-compact">
               </td>
               <td data-label="{{index $.Translations "monitors.import.col_group"}}">
-                <input type="text" name="group_{{$i}}" value="{{.Group}}" class="input-compact">
+                <input type="text" aria-label="{{index $.Translations "monitors.import.col_group"}}: {{.Name}}" name="group_{{$i}}" value="{{.Group}}" class="input-compact">
               </td>
               <td data-label="{{index $.Translations "monitors.import.col_kind"}}">
                 <span class="status-badge">{{.Kind}}</span>
@@ -64,16 +64,16 @@
                 <input type="hidden" name="executor_ref_{{$i}}"           value="{{.ExecutorRef}}">
               </td>
               <td data-label="{{index $.Translations "monitors.import.col_target"}}">
-                <input type="text" name="target_{{$i}}" value="{{.Target}}" required class="input-compact">
+                <input type="text" aria-label="{{index $.Translations "monitors.import.col_target"}}: {{.Name}}" name="target_{{$i}}" value="{{.Target}}" required class="input-compact">
               </td>
               <td data-label="{{index $.Translations "monitors.import.col_interval"}}">
-                <input type="number" name="interval_seconds_{{$i}}" value="{{.IntervalSeconds}}" min="15" class="input-narrow">
+                <input type="number" aria-label="{{index $.Translations "monitors.import.col_interval"}}: {{.Name}}" name="interval_seconds_{{$i}}" value="{{.IntervalSeconds}}" min="15" class="input-narrow">
               </td>
               <td data-label="{{index $.Translations "monitors.import.col_timeout"}}">
-                <input type="number" name="timeout_seconds_{{$i}}" value="{{.TimeoutSeconds}}" min="1" class="input-narrow">
+                <input type="number" aria-label="{{index $.Translations "monitors.import.col_timeout"}}: {{.Name}}" name="timeout_seconds_{{$i}}" value="{{.TimeoutSeconds}}" min="1" class="input-narrow">
               </td>
               <td data-label="{{index $.Translations "monitors.import.col_enabled"}}">
-                <input type="checkbox" name="enabled_{{$i}}" {{if .Enabled}}checked{{end}}>
+                <input type="checkbox" aria-label="{{index $.Translations "monitors.import.col_enabled"}}: {{.Name}}" name="enabled_{{$i}}" {{if .Enabled}}checked{{end}}>
               </td>
             </tr>
             {{end}}

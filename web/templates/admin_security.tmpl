@@ -14,8 +14,8 @@
       <p class="muted">{{index $.Translations "admin.security.username_label"}}: <strong>{{.AdminUsername}}</strong></p>
     </div>
 
-    {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
-    {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
+    {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+    {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
 
     <form method="POST" action="/admin/security" class="stack login-form" autocomplete="on">
       <label for="current_password">{{index $.Translations "admin.security.current_password_required_label"}}</label>

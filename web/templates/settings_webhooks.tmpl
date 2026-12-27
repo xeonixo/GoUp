@@ -2,8 +2,8 @@
 <div class="admin-section settings-section">
   {{template "settings_nav" .}}
 
-  {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
-  {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
 
   {{if .NewWebhookSecret}}
   <div class="notice warning stack">

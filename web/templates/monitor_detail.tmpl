@@ -1,8 +1,8 @@
 {{define "content"}}
 {{with .MonitorDetail}}
 <div class="monitor-detail">
-  {{if $.Notice}}<div class="notice success">{{$.Notice}}</div>{{end}}
-  {{if $.Error}}<div class="notice error">{{$.Error}}</div>{{end}}
+  {{if $.Notice}}<div class="notice success" role="status">{{$.Notice}}</div>{{end}}
+  {{if $.Error}}<div class="notice error" role="alert">{{$.Error}}</div>{{end}}
   <header class="monitor-detail-header">
     <div class="monitor-detail-title">
       <h1>{{.Monitor.Name}}</h1>

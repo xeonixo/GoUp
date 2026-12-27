@@ -2,8 +2,8 @@
 <div class="admin-section admin-console" id="remote-nodes-page" data-live-base="/admin/tenants/{{.AdminTenant.ID}}/remote-nodes/live" data-expired-redirect="/admin/access" data-i18n-online="{{index $.Translations "admin.remote_nodes.online"}}" data-i18n-offline="{{index $.Translations "admin.remote_nodes.offline"}}" data-i18n-entries="{{index $.Translations "admin.remote_nodes.entries"}}" data-server-version="{{.Version}}" data-i18n-outdated="{{index $.Translations "admin.remote_nodes.version_outdated"}}" data-i18n-outdated-title="{{index $.Translations "admin.remote_nodes.version_outdated_title"}}" data-i18n-from="{{index $.Translations "admin.remote_nodes.from"}}">
   {{template "admin_nav" .}}
 
-  {{if .Notice}}<div class="notice success">{{.Notice}}</div>{{end}}
-  {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
   {{if .RemoteNodeProvisioningVars}}
   <section class="remote-node-env-card card" aria-label="{{index $.Translations "admin.remote_nodes.provisioning_title"}}">
     <div class="remote-node-env-header">

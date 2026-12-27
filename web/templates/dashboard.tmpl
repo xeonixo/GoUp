@@ -18,10 +18,10 @@
 {{define "content"}}
 <h1 class="sr-only">{{index $.Translations "settings.nav.dashboard"}}</h1>
 {{if .Notice}}
-<section class="notice success">{{.Notice}}</section>
+<section class="notice success" role="status">{{.Notice}}</section>
 {{end}}
 {{if .Error}}
-<section class="notice error">{{.Error}}</section>
+<section class="notice error" role="alert">{{.Error}}</section>
 {{end}}
 
 <div id="dashboard-page" data-app-base="{{$.AppBase}}" data-trend-value="{{.TrendValue}}" data-state-owner="{{if .User}}{{if .User.Email}}{{.User.Email}}{{else}}{{.User.Name}}{{end}}{{end}}" data-is-admin="{{if .CanWrite}}1{{else}}0{{end}}">
