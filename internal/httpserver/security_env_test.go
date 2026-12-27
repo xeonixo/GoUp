@@ -87,7 +87,7 @@ func newSecEnv(t *testing.T) *secEnv {
 		return &secTenant{Tenant: tenant, mark: mark, st: st, users: map[string]store.LocalUser{},
 			cookies: map[string][]*http.Cookie{}, tokens: map[string]string{}, tokenIDs: map[string]int64{}}
 	}
-	e.a, e.b = open("acme", "apple"), open("globex", "zebra")
+	e.a, e.b = open("acme", "walrus"), open("globex", "zebra")
 	manager := store.NewTenantStoreManager(e.cp, e.a.Tenant, e.a.st)
 	t.Cleanup(func() { manager.Close() })
 
@@ -185,15 +185,19 @@ func (e *secEnv) seed(tn *secTenant, extra int) {
 	must(err)
 	tn.nodeToken, _, err = e.cp.IssueRemoteNodeAccessToken(ctx, tn.node.ID, time.Hour)
 	must(err)
+	must(e.cp.UpdateRemoteNodeAgentVersion(ctx, tn.node.ID, tn.mark, time.Now().UTC()))
 	p = web("remote")
 	p.ExecutorKind, p.ExecutorRef = "remote", tn.node.NodeID
 	tn.remoteID = add(p)
 
 	now := time.Now().UTC()
 	for _, id := range []int64{tn.monitorID, tn.heartbeatID, tn.remoteID} {
-		must(tn.st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: now.Add(-2 * time.Hour),
-			Status: monitor.StatusDown, Latency: time.Millisecond, Message: tn.mark + " outage"}))
-		must(tn.st.RecordMonitorState(ctx, id, monitor.StatusDown, tn.mark+" outage", now.Add(-2*time.Hour)))
+		for i, status := range []monitor.Status{monitor.StatusUp, monitor.StatusDown} {
+			at := now.Add(time.Duration(i-3) * time.Hour)
+			must(tn.st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: at, Status: status,
+				Latency: time.Millisecond, Message: tn.mark + " result"}))
+			must(tn.st.RecordMonitorState(ctx, id, status, tn.mark+" result", at))
+		}
 	}
 
 	for range extra + 1 {

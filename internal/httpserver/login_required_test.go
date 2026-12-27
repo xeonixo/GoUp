@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -16,32 +14,19 @@ import (
 // Every tenant route needs a login or an API token, whatever GOUP_AUTH_MODE says.
 // The routes are read from the source so that new ones are covered automatically.
 func TestTenantRoutesRequireLoginInEveryAuthMode(t *testing.T) {
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, body, ok := strings.Cut(string(src), "func (s *Server) buildAppMux()")
-	if !ok {
-		t.Fatal("buildAppMux not found")
-	}
-	body, _, _ = strings.Cut(body, "\n}\n")
-	routes := regexp.MustCompile(`mux\.Handle(?:Func)?\("(?:([A-Z]+) )?([^"]+)"`).FindAllStringSubmatch(body, -1)
-	if len(routes) < 50 {
-		t.Fatalf("only %d routes found", len(routes))
-	}
+	routes := sourceRoutes(t, "buildAppMux", 50)
 	env := newStatusTestEnv(t)
-	wildcard := regexp.MustCompile(`\{[^}]+\}`)
 
 	for m, mode := range []config.AuthMode{config.AuthModeDisabled, config.AuthModeLocal, config.AuthModeOIDC} {
 		env.s.cfg.Auth.Mode = mode
 		mux := env.s.buildAppMux()
 		for i, route := range routes {
-			path := wildcard.ReplaceAllString(route[2], "1")
+			path := routeWildcard.ReplaceAllString(route[1], "1")
 			if path == "/auth/logout" {
 				continue
 			}
-			methods := []string{route[1]}
-			if route[1] == "" {
+			methods := []string{route[0]}
+			if route[0] == "" {
 				methods = []string{http.MethodGet, http.MethodPost}
 			}
 			for _, method := range methods {
