@@ -31,7 +31,7 @@ func TestAgentSendsProtocolHeaderAndV080Bodies(t *testing.T) {
 	if err := agent.bootstrapOnce(context.Background()); err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}
-	if assigned, err := agent.poll(context.Background()); err != nil || len(assigned) != 1 {
+	if assigned, _, err := agent.poll(context.Background()); err != nil || len(assigned) != 1 {
 		t.Fatalf("poll: %v %+v", err, assigned)
 	}
 	if err := agent.report(context.Background(), []reportResult{{MonitorID: 1, CheckedAt: "2026-01-02T03:04:05Z", Status: "up", LatencyMS: 42, Message: "ok"}}); err != nil {

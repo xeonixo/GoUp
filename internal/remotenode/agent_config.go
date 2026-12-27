@@ -23,6 +23,9 @@ type Config struct {
 	// TLSCAFile optionally overrides the system trust store for verifying the
 	// control-plane server certificate (REMOTE_NODE_TLS_CA_FILE).
 	TLSCAFile string
+	// DataDir optionally enables the persistent pending-results spool
+	// (REMOTE_NODE_DATA_DIR). Empty = disabled = in-memory buffer only.
+	DataDir string
 }
 
 func LoadConfigFromEnv() (Config, error) {
@@ -34,6 +37,7 @@ func LoadConfigFromEnv() (Config, error) {
 		TLSCertFile:        strings.TrimSpace(os.Getenv("REMOTE_NODE_TLS_CERT_FILE")),
 		TLSKeyFile:         strings.TrimSpace(os.Getenv("REMOTE_NODE_TLS_KEY_FILE")),
 		TLSCAFile:          strings.TrimSpace(os.Getenv("REMOTE_NODE_TLS_CA_FILE")),
+		DataDir:            strings.TrimSpace(os.Getenv("REMOTE_NODE_DATA_DIR")),
 	}
 	if cfg.ControlPlaneURL == "" || cfg.NodeID == "" || cfg.BootstrapKey == "" {
 		return Config{}, errors.New("REMOTE_NODE_CONTROL_PLANE_URL, REMOTE_NODE_ID und REMOTE_NODE_BOOTSTRAP_KEY müssen gesetzt sein")

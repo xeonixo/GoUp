@@ -2,6 +2,7 @@ package remotenode
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,18 @@ const (
 	shutdownFlushTimeout = 10 * time.Second
 	// responseDecodeLimit bounds successful response bodies before decoding.
 	responseDecodeLimit = 1 << 20
+
+	// Feature names a control plane can advertise in the bootstrap/poll
+	// response "features" list. New request BODY fields are only ever sent
+	// after the corresponding feature was advertised — old servers parse
+	// bodies with DisallowUnknownFields.
+	nodeFeatureGzipReport    = "gzip_report"
+	nodeFeaturePollTelemetry = "poll_telemetry"
+	// assignmentHashHeader echoes the last assignment_hash a full poll
+	// response carried. A request header is always safe: old servers ignore
+	// it, and the agent never sends it before the server proved hash support
+	// by sending a hash first.
+	assignmentHashHeader = "X-GoUp-Assignment-Hash"
 )
 
 // bootstrapRetryBaseDelay and shutdownDrainTimeout are variables so tests can
@@ -120,6 +133,10 @@ type Agent struct {
 	// results is the batch collector and pending buffer for report results.
 	results reportQueue
 
+	// completed is the rolling window of check completion timestamps for the
+	// poll telemetry. It is recorded from worker goroutines.
+	completed telemetryWindow
+
 	// The fields below are only touched from the Run goroutine (poll, bootstrap
 	// and flush all run inside it).
 	pollFailures      int
@@ -129,6 +146,33 @@ type Agent struct {
 	rejectedLog       map[string]time.Time
 	lastReportFail    time.Time
 	clockSkewWarned   bool
+	// features is the capability set advertised by the most recent
+	// bootstrap/poll response. Missing "features" field = old server = none.
+	features nodeFeatureSet
+	// assignmentHash is the hash string the last FULL poll response carried;
+	// it is echoed as a request header so the server can short-circuit. It is
+	// never computed locally and cleared when the server stops sending one.
+	assignmentHash string
+}
+
+// nodeFeatureSet is the set of protocol capabilities the control plane
+// advertised in its most recent bootstrap/poll response.
+type nodeFeatureSet struct {
+	gzipReport    bool
+	pollTelemetry bool
+}
+
+func nodeFeatureSetFrom(raw []string) nodeFeatureSet {
+	var set nodeFeatureSet
+	for _, feature := range raw {
+		switch feature {
+		case nodeFeatureGzipReport:
+			set.gzipReport = true
+		case nodeFeaturePollTelemetry:
+			set.pollTelemetry = true
+		}
+	}
+	return set
 }
 
 func New(cfg Config, logger *slog.Logger) (*Agent, error) {
@@ -136,7 +180,7 @@ func New(cfg Config, logger *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{
+	agent := &Agent{
 		cfg:          cfg,
 		logger:       logger,
 		workerSem:    make(chan struct{}, 4),
@@ -148,7 +192,31 @@ func New(cfg Config, logger *slog.Logger) (*Agent, error) {
 		results:      reportQueue{logger: logger},
 		httpClient:   httpClient,
 		pollSeconds:  cfg.InitialPollSeconds,
-	}, nil
+	}
+	if spool := openResultSpool(cfg.DataDir, logger); spool != nil {
+		agent.results.spool = spool
+		agent.loadPendingFromSpool()
+	}
+	return agent, nil
+}
+
+// loadPendingFromSpool restores persisted pending results into the buffer,
+// dropping overflow oldest-first (the newest reportQueueCapacity entries
+// survive). Called from New before any goroutine runs, so the direct
+// items access is safe.
+func (a *Agent) loadPendingFromSpool() {
+	loaded := a.results.spool.load()
+	if overflow := len(loaded) - reportQueueCapacity; overflow > 0 {
+		for _, item := range loaded[:overflow] {
+			a.logger.Warn("remote node spool: persisted pending results exceed buffer capacity; dropping oldest",
+				"monitor_id", item.MonitorID, "dropped", overflow)
+		}
+		loaded = loaded[overflow:]
+	}
+	a.results.items = loaded
+	if len(loaded) > 0 {
+		a.logger.Info("remote node spool: restored pending results", "restored", len(loaded))
+	}
 }
 
 func (a *Agent) Run(ctx context.Context) error {
@@ -168,7 +236,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		case now := <-ticker.C:
 			if a.pollNow || !now.Before(nextPoll) {
 				a.pollNow = false
-				assigned, err := a.poll(ctx)
+				assigned, unchanged, err := a.poll(ctx)
 				if err != nil {
 					if errors.Is(err, errTerminalAuth) {
 						return err
@@ -180,7 +248,10 @@ func (a *Agent) Run(ctx context.Context) error {
 						a.logger.Info("poll recovered", "failed_polls", a.pollFailures)
 					}
 					a.pollFailures = 0
-					a.updateAssignments(assigned, now.UTC())
+					// assignments_unchanged: keep the current list untouched.
+					if !unchanged {
+						a.updateAssignments(assigned, now.UTC())
+					}
 				}
 				nextPoll = now.Add(a.currentPollInterval())
 			}
@@ -283,14 +354,18 @@ func (a *Agent) bootstrapOnce(ctx context.Context) error {
 	a.setToken(strings.TrimSpace(response.AccessToken))
 	a.applyPollInterval(response.PollIntervalSeconds)
 	a.checkClockSkew(response.ServerTime)
+	a.features = nodeFeatureSetFrom(response.Features)
 	a.logger.Info("bootstrap successful", "node_id", a.cfg.NodeID, "poll_seconds", a.pollSeconds)
 	return nil
 }
 
-func (a *Agent) poll(ctx context.Context) ([]assignedMonitorSpec, error) {
+// poll fetches the current assignments. The second return value reports
+// assignments_unchanged=true from the server: the caller keeps the current
+// assignment list instead of applying the (empty) response payload.
+func (a *Agent) poll(ctx context.Context) ([]assignedMonitorSpec, bool, error) {
 	if a.token() == "" {
 		if err := a.bootstrapWithRetry(ctx, bootstrapMaxAttempts); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	response, err := a.pollOnce(ctx)
@@ -299,14 +374,14 @@ func (a *Agent) poll(ctx context.Context) ([]assignedMonitorSpec, error) {
 			// The token was rotated away or invalidated: re-bootstrap and retry
 			// the missed poll once with the fresh token.
 			if bootErr := a.bootstrapWithRetry(ctx, bootstrapMaxAttempts); bootErr != nil {
-				return nil, bootErr
+				return nil, false, bootErr
 			}
 			response, err = a.pollOnce(ctx)
 		}
 	}
 	if err != nil {
 		a.retryAfter = retryAfterFrom(err)
-		return nil, err
+		return nil, false, err
 	}
 	a.retryAfter = 0
 	if token := strings.TrimSpace(response.AccessToken); token != "" {
@@ -314,13 +389,49 @@ func (a *Agent) poll(ctx context.Context) ([]assignedMonitorSpec, error) {
 	}
 	a.applyPollInterval(response.PollIntervalSeconds)
 	a.checkClockSkew(response.ServerTime)
-	return response.AssignedMonitors, nil
+	a.features = nodeFeatureSetFrom(response.Features)
+	assigned, unchanged := a.applyAssignmentHash(response)
+	return assigned, unchanged, nil
+}
+
+// applyAssignmentHash tracks the server-provided assignment hash and decides
+// whether the response carries a new assignment list. The agent never
+// computes a hash itself; it only echoes the last hash string received with a
+// FULL response. A response without the new fields (old server) clears the
+// stored hash so it stops being echoed.
+func (a *Agent) applyAssignmentHash(response pollResponse) ([]assignedMonitorSpec, bool) {
+	if response.AssignmentsUnchanged != nil && *response.AssignmentsUnchanged {
+		// Hash matched: keep the current assignments untouched. Update the
+		// stored hash when the response carries one.
+		if response.AssignmentHash != "" {
+			a.assignmentHash = response.AssignmentHash
+		}
+		return nil, true
+	}
+	if response.AssignmentHash != "" {
+		a.assignmentHash = response.AssignmentHash
+	} else {
+		a.assignmentHash = ""
+	}
+	return response.AssignedMonitors, false
 }
 
 func (a *Agent) pollOnce(ctx context.Context) (pollResponse, error) {
 	request := map[string]any{"agent_version": version.Version}
+	if a.features.pollTelemetry {
+		// Body fields are only added after the feature was advertised:
+		// servers up to v0.8 reject unknown body fields.
+		now := time.Now()
+		request["pending_results"] = a.results.len()
+		request["scheduler_lag_ms"] = a.schedulerLagMS(now)
+		request["checks_last_minute"] = a.completed.countLastMinute(now)
+	}
+	opts := postOptions{}
+	if a.assignmentHash != "" {
+		opts.headers = map[string]string{assignmentHashHeader: a.assignmentHash}
+	}
 	var response pollResponse
-	if err := a.postJSON(ctx, a.nodeEndpointURL("/node/poll"), a.token(), request, &response); err != nil {
+	if err := a.postJSONOptions(ctx, a.nodeEndpointURL("/node/poll"), a.token(), request, &response, opts); err != nil {
 		return pollResponse{}, err
 	}
 	return response, nil
@@ -391,8 +502,14 @@ func (a *Agent) report(ctx context.Context, results []reportResult) error {
 		return nil
 	}
 	request := reportRequest{Results: results}
+	opts := postOptions{}
+	// Plain bodies unless the server advertised gzip_report: an old server
+	// would treat the compressed bytes as JSON and reject the request.
+	if a.features.gzipReport {
+		opts.gzipBody = true
+	}
 	var response reportResponse
-	if err := a.postJSON(ctx, a.nodeEndpointURL("/node/report"), a.token(), request, &response); err != nil {
+	if err := a.postJSONOptions(ctx, a.nodeEndpointURL("/node/report"), a.token(), request, &response, opts); err != nil {
 		return err
 	}
 	a.evaluateReportResponse(response, len(results))
@@ -468,6 +585,9 @@ func (a *Agent) flushReports(ctx context.Context) {
 			}
 			return
 		}
+		// HTTP 2xx: the batch is delivered (per-result rejections are terminal
+		// server decisions) — prune it from the persistent spool.
+		a.results.reportSent()
 	}
 }
 
@@ -512,6 +632,7 @@ func (a *Agent) dispatchCheck(ctx context.Context, item assignedMonitorSpec) {
 		if !ok {
 			return
 		}
+		a.completed.record(time.Now())
 		a.results.push(result)
 	}()
 }
@@ -648,18 +769,50 @@ func toReportResult(res monitor.Result) reportResult {
 	return payload
 }
 
+// postOptions carries optional per-request tweaks for postJSONOptions.
+type postOptions struct {
+	// headers are additional request headers. Headers are always safe: old
+	// servers ignore them.
+	headers map[string]string
+	// gzipBody compresses the request body and sets Content-Encoding: gzip.
+	// Only used after the server advertised gzip_report.
+	gzipBody bool
+}
+
 func (a *Agent) postJSON(ctx context.Context, endpoint string, bearerToken string, requestBody any, responseBody any) error {
+	return a.postJSONOptions(ctx, endpoint, bearerToken, requestBody, responseBody, postOptions{})
+}
+
+func (a *Agent) postJSONOptions(ctx context.Context, endpoint string, bearerToken string, requestBody any, responseBody any, opts postOptions) error {
 	payload, err := json.Marshal(requestBody)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	var body io.Reader = bytes.NewReader(payload)
+	if opts.gzipBody {
+		var compressed bytes.Buffer
+		writer := gzip.NewWriter(&compressed)
+		if _, err := writer.Write(payload); err != nil {
+			return err
+		}
+		if err := writer.Close(); err != nil {
+			return err
+		}
+		body = &compressed
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// A header, not a body field: servers up to v0.8 reject unknown body fields.
 	req.Header.Set(version.NodeProtocolHeader, strconv.Itoa(version.NodeProtocol))
+	if opts.gzipBody {
+		req.Header.Set("Content-Encoding", "gzip")
+	}
+	for name, value := range opts.headers {
+		req.Header.Set(name, value)
+	}
 	if strings.TrimSpace(bearerToken) != "" {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(bearerToken))
 	}

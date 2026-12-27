@@ -363,7 +363,7 @@ func TestPoll401RebootstrapRetriesOnceWithFreshToken(t *testing.T) {
 	agent := newTestAgent(t, server.URL)
 	agent.setToken("stale-token")
 
-	assigned, err := agent.poll(context.Background())
+	assigned, _, err := agent.poll(context.Background())
 	if err != nil {
 		t.Fatalf("poll after re-bootstrap failed: %v", err)
 	}
@@ -389,7 +389,7 @@ func TestPollTerminalAuthWhenBootstrapRejected(t *testing.T) {
 	agent := newTestAgent(t, server.URL)
 	agent.setToken("stale-token")
 
-	_, err := agent.poll(context.Background())
+	_, _, err := agent.poll(context.Background())
 	if err == nil {
 		t.Fatal("expected error")
 	}

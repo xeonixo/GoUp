@@ -49,6 +49,16 @@ The agent executes assigned checks locally (checks that neither set a timeout ge
 - If a flush fails (network error, 5xx), results stay in a bounded in-memory pending buffer (capacity 100, FIFO; on overflow the oldest result is dropped with a warning) and are re-sent on the next tick — transient outages no longer leave silent gaps in your SLA history.
 - The agent evaluates the report response (`accepted`/`received`/`rejected`, where provided) and logs a warning — escalating to an error across consecutive cycles — when the control plane accepts none of the sent results.
 
+### Optional persistent result spool
+
+The pending buffer is in memory by default, so a hard crash can lose up to 100 buffered results. `REMOTE_NODE_DATA_DIR` enables a persistent spool of unsent results:
+
+| Variable | Purpose |
+|---|---|
+| `REMOTE_NODE_DATA_DIR` | Directory for the persistent pending-results spool (`pending-results.spool`, JSONL). Empty (default) = in-memory buffer only, exactly as before. |
+
+When set, the agent appends every buffered result to `<REMOTE_NODE_DATA_DIR>/pending-results.spool` (one JSON object per line), reloads the still-pending entries into the buffer on startup (buffer capacity applies; overflow is dropped oldest-first with a warning), and prunes the sent entries after a report batch was accepted (HTTP 2xx) by rewriting the file atomically. Invalid lines are skipped with a warning. On any spool I/O error the agent logs a warning and degrades to in-memory-only mode — the spool never takes the agent down.
+
 On shutdown (SIGTERM/SIGINT) the agent waits up to 5s for in-flight checks and performs a final report flush, so results computed right before a restart are not lost.
 
 The Control Plane stores those results in the same internal flows used for local checks:

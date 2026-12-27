@@ -17,6 +17,9 @@ type bootstrapResponse struct {
 	// ServerTime is an optional RFC3339 timestamp used to detect clock skew;
 	// older control planes do not send it.
 	ServerTime string `json:"server_time,omitempty"`
+	// Features is the optional capability list advertised by newer control
+	// planes; older servers never send it (empty = no extra features).
+	Features []string `json:"features,omitempty"`
 }
 
 type pollResponse struct {
@@ -28,6 +31,17 @@ type pollResponse struct {
 	// ServerTime is an optional RFC3339 timestamp used to detect clock skew;
 	// older control planes do not send it.
 	ServerTime string `json:"server_time,omitempty"`
+	// Features is the optional capability list advertised by newer control
+	// planes; older servers never send it (empty = no extra features).
+	Features []string `json:"features,omitempty"`
+	// AssignmentHash is the SHA-256 hex hash of the full assignment list the
+	// server computed this turn. The agent only echoes it back; it never
+	// computes a hash itself. Absent on older servers.
+	AssignmentHash string `json:"assignment_hash,omitempty"`
+	// AssignmentsUnchanged is sent by newer servers when the request hash
+	// matched: the agent then keeps its current assignment list. Absent on
+	// older servers.
+	AssignmentsUnchanged *bool `json:"assignments_unchanged,omitempty"`
 }
 
 type assignedMonitorSpec struct {
