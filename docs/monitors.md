@@ -144,7 +144,7 @@ Notable UI behavior:
 Admins and operators can trigger an immediate one-off monitor run from the dashboard.
 
 - The cycle icon next to the status becomes clickable for them
-- Clicking it triggers exactly one immediate check
+- Clicking it triggers exactly one immediate check; its result is announced like a scheduled one (transition, incident, mute, maintenance and reminders apply)
 - The normal interval schedule remains unchanged afterward
 - Running checks are shown visually in the UI
 
@@ -161,7 +161,8 @@ Tenant admins and operators manage windows under **Settings → Maintenance wind
 - Recurring windows keep the same local wall-clock time in the window's timezone (calendar day / week / month). A recurring window must not be longer than its period (24 h / 7 d / 31 d).
 - **Time zone:** start and end are wall-clock times in the selected IANA timezone and are stored as UTC instants. Operators can download an `.ics` calendar of all windows from the settings page.
 - While a window covers a monitor, checks keep running and are stored with `in_maintenance = 1`. They count towards `total_checks` and `maintenance_checks` of the hourly rollup but not towards up/down/degraded, so they do not lower uptime. No notifications are sent, no incident or state-change event is created for downtime inside the window, and no reminders are sent.
-- When the window ends, one summary notification is sent if the monitor's status differs from its status before the window (same mechanism as the mute catch-up; the marker is `monitors.mute_start_status`).
+- A window is judged by the check time, not by the arrival time: a result a remote node buffered inside the window is still maintenance even when it arrives after the window ended.
+- When the window ends, one summary notification is sent if the monitor's status differs from the last status the notification channels were told about (same mechanism as the mute catch-up; the marker is `monitors.mute_start_status`, the comparison uses `monitors.announced_status`).
 - The dashboard card, group header and detail page show a "Maintenance" status; the monitor menu has a quick action **Start maintenance (1 h)**.
 - The public status page lists running and upcoming windows (within the tenant's `announce_hours`, default 24) that affect at least one shown monitor (title and time range only) and shows "Maintenance" for covered monitors.
 - Prometheus: `goup_monitor_in_maintenance` is 1 while a window covers the monitor.
