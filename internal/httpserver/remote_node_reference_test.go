@@ -16,7 +16,7 @@ import (
 func TestAPIAndImportCheckRemoteNode(t *testing.T) {
 	env := newMaintenanceEnv(t)
 	ctx := context.Background()
-	token, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0)
+	token, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
