@@ -70,7 +70,7 @@ func runBackup(args []string) error {
 		return fmt.Errorf("create control plane dir: %w", err)
 	}
 	ctx := context.Background()
-	controlStore, err := store.OpenControlPlane(ctx, cfg.ControlPlaneDBPath)
+	controlStore, err := store.OpenControlPlaneOf(ctx, cfg.DataDir, cfg.ControlPlaneDBPath)
 	if err != nil {
 		return fmt.Errorf("open control plane: %w", err)
 	}
@@ -107,7 +107,7 @@ func runRekeySecrets(args []string) error {
 		return fmt.Errorf("create control plane dir: %w", err)
 	}
 	ctx := context.Background()
-	controlStore, err := store.OpenControlPlane(ctx, cfg.ControlPlaneDBPath)
+	controlStore, err := store.OpenControlPlaneOf(ctx, cfg.DataDir, cfg.ControlPlaneDBPath)
 	if err != nil {
 		return fmt.Errorf("open control plane: %w", err)
 	}
