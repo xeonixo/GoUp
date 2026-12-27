@@ -346,6 +346,13 @@ func TestSmoke(t *testing.T) {
 
 	// The browser only sees status codes; errors the server swallows are in its log.
 	for line := range strings.Lines(srv.log()) {
+		// The check-now step deliberately drives a DOWN transition; manual checks
+		// now announce like scheduled ones, and the smoke tenant has no SMTP
+		// server, so the email notification attempt fails. That is the test
+		// environment, not a server bug.
+		if strings.Contains(line, "smtp host/from not configured") {
+			continue
+		}
 		if strings.Contains(line, "level=ERROR") || strings.Contains(line, "panic") {
 			t.Errorf("server log: %s", line)
 		}
