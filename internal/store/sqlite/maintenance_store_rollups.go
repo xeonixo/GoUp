@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"goup/internal/monitor"
+	"strings"
 	"time"
 )
 
@@ -124,7 +125,8 @@ ON CONFLICT(monitor_id, day_bucket) DO UPDATE SET
 
 // ensureHourlyRollupMinRepair recomputes latency_min_ms for rollups that an older bug left at 0
 // because a down check landed in the bucket. Only buckets whose raw results are still fully
-// present are repaired; older ones keep their value. Runs once per database.
+// present are repaired; older ones keep their value. Runs once per database. The time range lets
+// SQLite seek in the index instead of reading all results of the monitor for each hour.
 func (s *Store) ensureHourlyRollupMinRepair(ctx context.Context, now time.Time) error {
 	done, err := s.hasSetting(ctx, hourlyRollupMinRepairSettingKey)
 	if err != nil {
@@ -139,7 +141,8 @@ SET latency_min_ms = COALESCE((
     SELECT MIN(r.latency_ms)
     FROM monitor_results r
     WHERE r.monitor_id = monitor_hourly_rollups.monitor_id
-      AND substr(r.checked_at, 1, 13) = substr(monitor_hourly_rollups.hour_bucket, 1, 13)
+      AND r.checked_at >= substr(monitor_hourly_rollups.hour_bucket, 1, 13)
+      AND r.checked_at < substr(monitor_hourly_rollups.hour_bucket, 1, 13) || '~'
       AND r.status IN ('up', 'degraded')
 ), latency_min_ms)
 WHERE latency_min_ms = 0
@@ -148,7 +151,8 @@ WHERE latency_min_ms = 0
     SELECT COUNT(*)
     FROM monitor_results r
     WHERE r.monitor_id = monitor_hourly_rollups.monitor_id
-      AND substr(r.checked_at, 1, 13) = substr(monitor_hourly_rollups.hour_bucket, 1, 13)
+      AND r.checked_at >= substr(monitor_hourly_rollups.hour_bucket, 1, 13)
+      AND r.checked_at < substr(monitor_hourly_rollups.hour_bucket, 1, 13) || '~'
   )
 `)
 	if err != nil {
@@ -163,6 +167,86 @@ WHERE latency_min_ms = 0
 	return nil
 }
 
+const rollupBucketFormatSettingKey = "rollup_bucket_format_v1_completed_at"
+
+// ensureRollupBucketFormat gives all buckets the text format of the live path. The backfills used to
+// write "2026-12-27 08:00:00" next to its "2026-12-27 08:00:00 +0000 UTC", so one hour or day could
+// have two rows, and readers add them up. Runs once per database, before the backfills.
+func (s *Store) ensureRollupBucketFormat(ctx context.Context, now time.Time) error {
+	done, err := s.hasSetting(ctx, rollupBucketFormatSettingKey)
+	if err != nil {
+		return fmt.Errorf("check rollup bucket format setting: %w", err)
+	}
+	if done {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin rollup bucket repair: %w", err)
+	}
+	defer tx.Rollback()
+	for _, rollups := range []struct{ table, bucket string }{
+		{"monitor_hourly_rollups", "hour_bucket"},
+		{"monitor_daily_rollups", "day_bucket"},
+	} {
+		names := strings.NewReplacer("{table}", rollups.table, "{bucket}", rollups.bucket)
+		for _, query := range []string{
+			// Backfilled from checks that the live row has counted too: the same first check.
+			`DELETE FROM {table} WHERE length({bucket}) = 19 AND EXISTS (
+    SELECT 1 FROM {table} l
+    WHERE l.monitor_id = {table}.monitor_id AND l.{bucket} = {table}.{bucket} || ' +0000 UTC'
+      AND l.first_checked_at = {table}.first_checked_at
+      AND l.last_checked_at >= {table}.last_checked_at
+      AND l.total_checks >= {table}.total_checks
+)`,
+			// The two rows cover different parts of the hour or day: mark the short one, add it to
+			// the live one and remove it. Rows that overlap in any other way stay as they are,
+			// because it cannot be told which checks they share.
+			`UPDATE {table} SET {bucket} = {bucket} || ' merge' WHERE length({bucket}) = 19 AND EXISTS (
+    SELECT 1 FROM {table} l
+    WHERE l.monitor_id = {table}.monitor_id AND l.{bucket} = {table}.{bucket} || ' +0000 UTC'
+      AND ({table}.last_checked_at < l.first_checked_at OR {table}.first_checked_at > l.last_checked_at)
+)`,
+			`UPDATE {table} SET
+    total_checks = {table}.total_checks + s.total_checks,
+    up_checks = {table}.up_checks + s.up_checks,
+    down_checks = {table}.down_checks + s.down_checks,
+    degraded_checks = {table}.degraded_checks + s.degraded_checks,
+    unknown_checks = {table}.unknown_checks + s.unknown_checks,
+    maintenance_checks = {table}.maintenance_checks + s.maintenance_checks,
+    latency_sum_ms = {table}.latency_sum_ms + s.latency_sum_ms,
+    latency_min_ms = CASE
+        WHEN s.up_checks + s.degraded_checks = 0 THEN {table}.latency_min_ms
+        WHEN {table}.up_checks + {table}.degraded_checks = 0 THEN s.latency_min_ms
+        ELSE MIN({table}.latency_min_ms, s.latency_min_ms)
+    END,
+    latency_max_ms = MAX({table}.latency_max_ms, s.latency_max_ms),
+    first_checked_at = MIN({table}.first_checked_at, s.first_checked_at),
+    last_checked_at = MAX({table}.last_checked_at, s.last_checked_at)
+FROM {table} s
+WHERE s.{bucket} LIKE '% merge' AND s.monitor_id = {table}.monitor_id
+  AND {table}.{bucket} = substr(s.{bucket}, 1, 19) || ' +0000 UTC'`,
+			`DELETE FROM {table} WHERE {bucket} LIKE '% merge'`,
+			`UPDATE {table} SET {bucket} = {bucket} || ' +0000 UTC'
+WHERE length({bucket}) = 19 AND NOT EXISTS (
+    SELECT 1 FROM {table} l
+    WHERE l.monitor_id = {table}.monitor_id AND l.{bucket} = {table}.{bucket} || ' +0000 UTC'
+)`,
+		} {
+			if _, err := tx.ExecContext(ctx, names.Replace(query)); err != nil {
+				return fmt.Errorf("unify bucket format of %s: %w", rollups.table, err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit rollup bucket repair: %w", err)
+	}
+	if err := s.setSetting(ctx, rollupBucketFormatSettingKey, now.Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("mark rollup bucket repair complete: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) ensureHourlyRollupBackfill(ctx context.Context, now time.Time) (bool, error) {
 	alreadyDone, err := s.hasSetting(ctx, hourlyRollupBackfillSettingKey)
 	if err != nil {
@@ -170,6 +254,9 @@ func (s *Store) ensureHourlyRollupBackfill(ctx context.Context, now time.Time) (
 	}
 	if alreadyDone {
 		return false, nil
+	}
+	if err := s.ensureRollupBucketFormat(ctx, now); err != nil {
+		return false, err // the rows written below would not replace old ones
 	}
 
 	_, err = s.db.ExecContext(ctx, `
@@ -190,7 +277,7 @@ INSERT INTO monitor_hourly_rollups (
 )
 SELECT
     monitor_id,
-    substr(checked_at, 1, 13) || ':00:00',
+    substr(checked_at, 1, 13) || ':00:00 +0000 UTC',
     COUNT(*),
     SUM(CASE WHEN in_maintenance = 0 AND status = 'up' THEN 1 ELSE 0 END),
     SUM(CASE WHEN in_maintenance = 0 AND status = 'down' THEN 1 ELSE 0 END),
@@ -216,6 +303,7 @@ ON CONFLICT(monitor_id, hour_bucket) DO UPDATE SET
     latency_max_ms = excluded.latency_max_ms,
     first_checked_at = excluded.first_checked_at,
     last_checked_at = excluded.last_checked_at
+WHERE excluded.total_checks >= monitor_hourly_rollups.total_checks -- raw results may already be pruned
 `)
 	if err != nil {
 		return false, fmt.Errorf("backfill hourly rollups: %w", err)
@@ -235,6 +323,9 @@ func (s *Store) ensureDailyRollupBackfill(ctx context.Context, now time.Time) (b
 	}
 	if alreadyDone {
 		return false, nil
+	}
+	if err := s.ensureRollupBucketFormat(ctx, now); err != nil {
+		return false, err // the rows written below would not replace old ones
 	}
 
 	hasLatency, err := s.tableHasColumn(ctx, "monitor_results", "latency_ms")
@@ -267,7 +358,7 @@ INSERT INTO monitor_daily_rollups (
 )
 SELECT
     monitor_id,
-    substr(checked_at, 1, 10) || ' 00:00:00',
+    substr(checked_at, 1, 10) || ' 00:00:00 +0000 UTC',
     COUNT(*),
     SUM(CASE WHEN in_maintenance = 0 AND status = 'up' THEN 1 ELSE 0 END),
     SUM(CASE WHEN in_maintenance = 0 AND status = 'down' THEN 1 ELSE 0 END),
@@ -293,6 +384,7 @@ ON CONFLICT(monitor_id, day_bucket) DO UPDATE SET
     latency_max_ms = excluded.latency_max_ms,
     first_checked_at = excluded.first_checked_at,
     last_checked_at = excluded.last_checked_at
+WHERE excluded.total_checks >= monitor_daily_rollups.total_checks -- raw results may already be pruned
 `)
 	if err != nil {
 		return false, fmt.Errorf("backfill daily rollups: %w", err)

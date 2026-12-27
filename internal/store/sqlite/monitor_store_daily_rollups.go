@@ -64,7 +64,7 @@ SELECT
 FROM monitor_daily_rollups
 WHERE day_bucket >= ?
 ORDER BY day_bucket ASC, monitor_id ASC
-`, dayStart)
+`, bucketBound(dayStart))
 }
 
 // ListMonitorDailyRollupsForMonitorSince returns one monitor's daily rollups, oldest first.
@@ -88,5 +88,5 @@ SELECT
 FROM monitor_daily_rollups
 WHERE monitor_id = ? AND day_bucket >= ?
 ORDER BY day_bucket ASC
-`, monitorID, dayStart)
+`, monitorID, bucketBound(dayStart))
 }
