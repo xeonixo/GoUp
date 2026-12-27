@@ -18,6 +18,17 @@ Each user can configure Matrix settings in their profile at `/{tenantSlug}/setti
 
 GoUp keeps one message per outage: reminders and the recovery edit the original alert. Matrix clients normally do not notify about edits, so only the first alert makes a sound. Use another channel as well if you rely on being notified about reminders or recoveries.
 
+## Broken channels
+
+If three notifications in a row cannot be delivered through a channel, retries included, GoUp considers it broken. This covers Matrix, email, Web Push and webhooks.
+
+- All tenant admins get an email, **even if they switched email alerts off**. If email is not set up, broken or fails, GoUp uses Matrix and then Web Push.
+- The warning repeats every day until a notification gets through or a test message succeeds. Then GoUp reports once that the channel works again.
+- The dashboard shows a warning the whole time.
+- If no other channel can deliver the warning, GoUp logs an error and tries again every hour. Set up at least two channels so that a warning can reach you.
+
+A channel that nobody uses any more, or a disabled webhook, does not cause warnings. Status page subscriptions are not covered. Notifications that failed are not sent again later.
+
 ## Webhooks
 
 Tenant admins can configure webhooks at `/{tenantSlug}/settings/webhooks`.

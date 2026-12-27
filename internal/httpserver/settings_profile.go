@@ -198,8 +198,20 @@ func (s *Server) handleSettingsProfileNotifierTest(w http.ResponseWriter, r *htt
 		return
 	}
 
+	s.markChannelWorking(r, kind, 0)
 	s.writeAudit(r, "tenant.notification.test", "tenant", user.TenantID, fmt.Sprintf("user_id=%d kind=%s", user.UserID, kind))
 	http.Redirect(w, r, s.tenantAppBase(r)+"settings/profile?notice="+url.QueryEscape("Testversand erfolgreich"), http.StatusSeeOther)
+}
+
+// markChannelWorking ends a "channel is broken" warning after a successful test message.
+func (s *Server) markChannelWorking(r *http.Request, kind string, endpointID int64) {
+	appStore, err := s.appStore(r)
+	if err == nil {
+		err = appStore.MarkNotificationChannelWorking(r.Context(), kind, endpointID)
+	}
+	if err != nil {
+		s.logger.Warn("mark notification channel working failed", "kind", kind, "error", err)
+	}
 }
 
 func (s *Server) sendProfileEmailTest(ctx context.Context, r *http.Request, tenantID, userID int64) error {

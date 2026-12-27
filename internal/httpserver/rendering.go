@@ -24,6 +24,7 @@ type pageData struct {
 	Hero                              dashboardHeroView
 	Error                             string
 	Notice                            string
+	ChannelFaults                     []channelFaultView
 	FormAction                        string
 	BackURL                           string
 	IsEdit                            bool

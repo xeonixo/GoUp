@@ -38,6 +38,9 @@ func localizedMonitorStatus(status monitor.Status, translations map[string]strin
 	return fallback
 }
 
+// Translations returns the texts for a language, with English for missing ones.
+func Translations(language string) map[string]string { return emailTranslationsForLanguage(language) }
+
 func emailTranslationsForLanguage(language string) map[string]string {
 	ensureEmailTranslationsLoaded()
 	language = normalizeEmailLanguage(language)

@@ -56,6 +56,8 @@ func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	if sent == 0 {
 		status = http.StatusBadGateway
+	} else if failed == 0 {
+		s.markChannelWorking(r, webpushnotify.EndpointKind, 0)
 	}
 	writePushJSON(w, status, map[string]int{"sent": sent, "failed": failed})
 }

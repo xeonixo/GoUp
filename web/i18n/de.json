@@ -1474,5 +1474,11 @@
   "flash.webhook_url_https": "Die Webhook-URL muss mit https:// beginnen",
   "flash.webhook_url_credentials": "Die Webhook-URL darf keine Zugangsdaten enthalten",
   "flash.webhook_url_host": "In der Webhook-URL fehlt der Hostname",
-  "flash.webhook_url_blocked": "Diese Webhook-Adresse ist gesperrt, weil sie auf ein internes Netz zeigt"
+  "flash.webhook_url_blocked": "Diese Webhook-Adresse ist gesperrt, weil sie auf ein internes Netz zeigt",
+  "channel_alert.email": "E-Mail",
+  "channel_alert.broken.title": "{channel} stellt keine Benachrichtigungen zu",
+  "channel_alert.broken.text": "Seit {since} ist über {channel} keine Benachrichtigung mehr angekommen. Bisher fehlgeschlagen: {count}. Dir können Alarme entgehen.\nLetzter Fehler: {error}\nSende nach der Behebung in GoUp eine Testnachricht. Diese Warnung kommt täglich, bis der Kanal funktioniert.",
+  "channel_alert.recovered.title": "{channel} stellt wieder Benachrichtigungen zu",
+  "channel_alert.recovered.text": "Der Kanal war seit {since} gestört. Benachrichtigungen aus dieser Zeit werden nicht nachgeholt.",
+  "channel_alert.link": "Benachrichtigungen anzeigen"
 }

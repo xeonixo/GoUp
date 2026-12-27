@@ -64,7 +64,7 @@ func (s *ControlPlaneStore) ListTenantNotificationRecipients(ctx context.Context
 		return nil, fmt.Errorf("tenant id is required")
 	}
 
-	return s.listTenantNotificationRecipients(ctx, tenantID, false)
+	return s.listTenantNotificationRecipients(ctx, tenantID, false, false)
 }
 
 func (s *ControlPlaneStore) ListTenantAdminNotificationRecipients(ctx context.Context, tenantID int64) ([]NotificationRecipient, error) {
@@ -72,10 +72,16 @@ func (s *ControlPlaneStore) ListTenantAdminNotificationRecipients(ctx context.Co
 		return nil, fmt.Errorf("tenant id is required")
 	}
 
-	return s.listTenantNotificationRecipients(ctx, tenantID, true)
+	return s.listTenantNotificationRecipients(ctx, tenantID, true, false)
 }
 
-func (s *ControlPlaneStore) listTenantNotificationRecipients(ctx context.Context, tenantID int64, adminOnly bool) ([]NotificationRecipient, error) {
+// ListTenantAdminRecipients returns all tenant admins, also those who switched e-mail alerts off.
+// Only for messages about GoUp itself, such as a broken notification channel.
+func (s *ControlPlaneStore) ListTenantAdminRecipients(ctx context.Context, tenantID int64) ([]NotificationRecipient, error) {
+	return s.listTenantNotificationRecipients(ctx, tenantID, true, true)
+}
+
+func (s *ControlPlaneStore) listTenantNotificationRecipients(ctx context.Context, tenantID int64, adminOnly, ignorePreference bool) ([]NotificationRecipient, error) {
 	roleFilter := ""
 	if adminOnly {
 		roleFilter = " AND lower(trim(tm.role)) = 'admin'"
@@ -88,11 +94,11 @@ JOIN users u ON u.id = tm.user_id
 JOIN tenants t ON t.id = tm.tenant_id
 WHERE tm.blocked = 0 AND tm.tenant_id = ?
 	AND t.active = 1
-	AND tm.notifications_email_enabled = 1
+	AND (tm.notifications_email_enabled = 1 OR ?)
 	AND trim(u.email) <> ''
 `+roleFilter+`
 ORDER BY lower(trim(u.email)) ASC
-`, tenantID)
+`, tenantID, ignorePreference)
 	if err != nil {
 		return nil, fmt.Errorf("query tenant notification recipients: %w", err)
 	}

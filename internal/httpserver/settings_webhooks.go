@@ -241,6 +241,7 @@ func (s *Server) handleSettingsWebhookTest(w http.ResponseWriter, r *http.Reques
 		s.webhooksRedirect(w, r, "error", "Testversand fehlgeschlagen: "+err.Error())
 		return
 	}
+	s.markChannelWorking(r, "webhook", endpointID)
 	s.writeAudit(r, "tenant.webhook.test", "tenant", user.TenantID, fmt.Sprintf("endpoint_id=%d", endpointID))
 	s.webhooksRedirect(w, r, "notice", "Testversand erfolgreich")
 }

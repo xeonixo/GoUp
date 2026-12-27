@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"context"
+	"goup/internal/notify"
 	store "goup/internal/store/sqlite"
 	"net/http"
 	"strings"
@@ -119,6 +121,7 @@ func (s *Server) loadDashboardPageData(r *http.Request, appStore *store.Store, t
 		Stats:            stats,
 		Notice:           noticeLocalized,
 		Error:            errorLocalized,
+		ChannelFaults:    s.channelFaultViews(r.Context(), appStore, translations),
 		TrendValue:       selectedTrend.Value,
 		TrendLabel:       selectedTrend.Label,
 		TrendRanges:      buildTrendRangeOptions(selectedTrend),
@@ -140,4 +143,20 @@ func (s *Server) requestLanguage(r *http.Request) string {
 		return normalizeUILanguage(curUser.PreferredLanguage)
 	}
 	return detectPreferredLanguage(r)
+}
+
+type channelFaultView struct{ Title, Text string }
+
+// channelFaultViews returns the warnings about notification channels that no longer deliver.
+func (s *Server) channelFaultViews(ctx context.Context, appStore *store.Store, translations map[string]string) []channelFaultView {
+	faults, err := appStore.ChannelFaults(ctx)
+	if err != nil {
+		s.logger.Warn("load notification channel faults failed", "error", err)
+	}
+	views := make([]channelFaultView, 0, len(faults))
+	for _, fault := range faults {
+		title, text := notify.ChannelFaultText(translations, fault, "broken")
+		views = append(views, channelFaultView{Title: title, Text: text})
+	}
+	return views
 }

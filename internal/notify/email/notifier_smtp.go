@@ -1,13 +1,38 @@
 package email
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
+	"html"
 	"net/smtp"
 	"strings"
+	"time"
 
 	store "goup/internal/store/sqlite"
 )
+
+const sendTimeout = 30 * time.Second
+
+// Configured reports whether GoUp can send mail at all.
+func Configured(cfg store.GlobalSMTPDeliveryConfig) bool {
+	return strings.TrimSpace(cfg.Settings.Host) != "" && strings.TrimSpace(cfg.Settings.FromEmail) != "" && strings.TrimSpace(cfg.Password) != ""
+}
+
+// SendText sends a plain message as a simple HTML mail and gives up after sendTimeout.
+func SendText(ctx context.Context, cfg store.GlobalSMTPDeliveryConfig, to, subject, text string) error {
+	body := "<p>" + strings.ReplaceAll(html.EscapeString(text), "\n", "<br>\n") + "</p>"
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- sendSMTPMail(cfg, to, subject, body) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 func sendSMTPMail(cfg store.GlobalSMTPDeliveryConfig, to, subject, body string) error {
 	to = strings.TrimSpace(to)

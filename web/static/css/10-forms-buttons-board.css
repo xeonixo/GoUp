@@ -125,6 +125,15 @@
   color: var(--danger);
 }
 
+.channel-fault {
+  margin-bottom: 1.25rem;
+}
+
+.channel-fault p {
+  margin: 0.35rem 0;
+  white-space: pre-line;
+}
+
 .notice.success {
   margin-bottom: 1.25rem;
   border-color: rgba(var(--rgb-accent), 0.35);
