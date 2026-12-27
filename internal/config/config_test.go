@@ -49,6 +49,16 @@ func TestSecureCookies(t *testing.T) {
 	}
 }
 
+func TestBaseURLPath(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://goup.example": "", "https://goup.example/": "", "https://goup.example/goup": "/goup", "https://goup.example/a/b/": "/a/b",
+	} {
+		if got := (Config{BaseURL: raw}).BaseURLPath(); got != want {
+			t.Errorf("%q: path %q, want %q", raw, got, want)
+		}
+	}
+}
+
 func TestValidateOIDCPartialFails(t *testing.T) {
 	cfg := validConfig()
 	cfg.Auth = AuthConfig{
