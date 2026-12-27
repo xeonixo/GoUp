@@ -18,7 +18,7 @@ import { onDialogOpen } from './monitor-form-ux.js';
 import {
   defaultUDPPortForCheck, isInsecureTLSBase, parseDNSTarget,
   parseHTTPURLTarget, parseHostPort, parseSDNSMode, parseSDNSTarget, parseTLSMode,
-  selectDNSRecordType, selectUDPCheck, setTLSModeValue
+  selectDNSRecordType, selectUDPCheck, setHTTPUserinfo, setTLSModeValue
 } from './monitor-target.js';
 
 // Alert and certificate fields that have no kind rules of their own. `data` is the edit
@@ -70,6 +70,7 @@ export const openCreate = () => {
     udpCheckField.value = 'dns';
   }
   targetField.value = '';
+  setHTTPUserinfo('');
   if (httpHostField) {
     httpHostField.value = '';
   }
@@ -230,6 +231,8 @@ export const openEdit = (button) => {
       }
     }
     const parsedHTTP = parseHTTPURLTarget(rawTarget);
+    // Kept for composeHTTPSMonitorTarget: the form cannot show or edit credentials.
+    setHTTPUserinfo(parsedHTTP.userinfo);
     if (httpSchemeField) {
       httpSchemeField.value = parsedHTTP.scheme;
     }
@@ -243,6 +246,7 @@ export const openEdit = (button) => {
       httpPathField.value = parsedHTTP.path;
     }
   } else {
+    setHTTPUserinfo('');
     if (httpSchemeField) {
       httpSchemeField.value = 'https';
     }
