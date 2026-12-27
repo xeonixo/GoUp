@@ -118,7 +118,7 @@ func New(ctx context.Context) (*App, error) {
 	// Open a store for the primary tenant (used by TenantStoreManager as default).
 	var sqliteStore *store.Store
 	if defaultTenant.ID > 0 && tenantHasAppDatabase(defaultTenant.DBPath) {
-		sqliteStore, err = store.Open(ctx, defaultTenant.DBPath)
+		sqliteStore, err = controlStore.OpenTenantDB(ctx, defaultTenant)
 		if err != nil {
 			controlStore.Close()
 			return nil, err

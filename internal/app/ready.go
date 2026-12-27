@@ -23,8 +23,11 @@ func (a *App) Ready(ctx context.Context) []string {
 			reasons = append(reasons, "tenants: "+err.Error())
 		} else {
 			for _, tenant := range tenants {
-				if !tenant.Active || !tenantHasAppDatabase(tenant.DBPath) {
+				if !tenant.Active {
 					continue
+				}
+				if missing, _ := a.controlStore.TenantDBMissing(ctx, tenant); !missing && !tenantHasAppDatabase(tenant.DBPath) {
+					continue // never opened so far
 				}
 				tenantsChecked++
 				tenantStore, storeErr := a.tenantStores.StoreForTenant(ctx, tenant.ID)

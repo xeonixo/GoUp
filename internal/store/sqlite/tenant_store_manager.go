@@ -2,7 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sync"
 )
 
@@ -42,7 +45,7 @@ func (m *TenantStoreManager) StoreForTenant(ctx context.Context, tenantID int64)
 		if !tenant.Active {
 			return nil, fmt.Errorf("tenant %q is inactive", tenant.Slug)
 		}
-		store, err := Open(ctx, tenant.DBPath)
+		store, err := m.control.OpenTenantDB(ctx, tenant)
 		if err != nil {
 			return nil, err
 		}
@@ -62,7 +65,7 @@ func (m *TenantStoreManager) StoreForTenant(ctx context.Context, tenantID int64)
 		return nil, fmt.Errorf("tenant %q is inactive", tenant.Slug)
 	}
 
-	store, err := Open(ctx, tenant.DBPath)
+	store, err := m.control.OpenTenantDB(ctx, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -97,4 +100,47 @@ func (m *TenantStoreManager) Close() error {
 		delete(m.stores, tenantID)
 	}
 	return firstErr
+}
+
+// The control plane remembers which database file each tenant has used, so that
+// a lost file is not mistaken for a tenant that has never been opened.
+func tenantDBSettingKey(tenantID int64) string { return fmt.Sprintf("tenant_db:%d", tenantID) }
+
+// OpenTenantDB opens the database of a tenant. It creates the file only for a
+// tenant that has never used it: replacing a lost database with an empty one
+// would look like lost data and hide that a restore is needed.
+func (s *ControlPlaneStore) OpenTenantDB(ctx context.Context, tenant Tenant) (*Store, error) {
+	missing, err := s.TenantDBMissing(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	if missing {
+		return nil, fmt.Errorf("database %s of tenant %q is missing: restore it from a backup", tenant.DBPath, tenant.Slug)
+	}
+	store, err := Open(ctx, tenant.DBPath)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.db.ExecContext(ctx, `
+INSERT INTO system_settings (key, value) VALUES (?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value
+`, tenantDBSettingKey(tenant.ID), tenant.DBPath); err != nil {
+		store.Close()
+		return nil, fmt.Errorf("remember tenant database: %w", err)
+	}
+	return store, nil
+}
+
+// TenantDBMissing reports whether a tenant has used its database file before
+// and the file is gone.
+func (s *ControlPlaneStore) TenantDBMissing(ctx context.Context, tenant Tenant) (bool, error) {
+	if _, err := os.Stat(tenant.DBPath); !errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	var used int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM system_settings WHERE key = ? AND value = ?`,
+		tenantDBSettingKey(tenant.ID), tenant.DBPath).Scan(&used); err != nil {
+		return false, fmt.Errorf("look up tenant database: %w", err)
+	}
+	return used > 0, nil
 }

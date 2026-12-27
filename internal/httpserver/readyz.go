@@ -63,8 +63,11 @@ func (s *Server) localReadyReasons(ctx context.Context) []string {
 			reasons = append(reasons, "tenants: "+err.Error())
 		} else {
 			for _, tenant := range tenants {
-				if !tenant.Active || !tenantDBFileExists(tenant.DBPath) {
+				if !tenant.Active {
 					continue
+				}
+				if missing, _ := s.controlStore.TenantDBMissing(ctx, tenant); !missing && !tenantDBFileExists(tenant.DBPath) {
+					continue // never opened so far
 				}
 				tenantsChecked++
 				tenantStore, storeErr := s.tenantStores.StoreForTenant(ctx, tenant.ID)

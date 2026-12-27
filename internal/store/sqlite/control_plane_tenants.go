@@ -316,6 +316,9 @@ func (s *ControlPlaneStore) PurgeTenant(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM user_identities WHERE tenant_id = ?`, id); err != nil {
 		return fmt.Errorf("purge tenant user identities: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM system_settings WHERE key = ?`, tenantDBSettingKey(id)); err != nil {
+		return fmt.Errorf("purge tenant database setting: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tenants WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("purge tenant record: %w", err)
 	}

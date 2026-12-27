@@ -174,7 +174,7 @@ func (s *Server) loadControlPlaneInstanceCounts(ctx context.Context, tenants []s
 		if tenant.Active {
 			tenantStore, err = s.tenantStores.StoreForTenant(ctx, tenant.ID)
 		} else {
-			tenantStore, err = store.Open(ctx, tenant.DBPath)
+			tenantStore, err = s.controlStore.OpenTenantDB(ctx, tenant)
 			closeStore = err == nil
 		}
 		if err != nil {
