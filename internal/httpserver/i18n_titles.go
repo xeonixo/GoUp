@@ -31,6 +31,7 @@ var pageTitleKeys = map[string]string{
 
 // pageTitlePrefixKeys maps parts that end in a tenant name; the translation repeats it as {details}.
 var pageTitlePrefixKeys = map[string]string{
+	"Tenant bearbeiten: ":   "title.edit_tenant",
 	"Provider für ":         "title.providers_for",
 	"Benutzer für ":         "title.users_for",
 	"Lokaler Benutzer für ": "title.local_user_for",

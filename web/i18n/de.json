@@ -1463,5 +1463,11 @@
   "flash.email_missing": "E-Mail-Adresse fehlt",
   "flash.matrix_fields_required": "Matrix Homeserver, Room ID und Access Token sind erforderlich",
   "flash.smtp_config_load_failed": "SMTP-Konfiguration konnte nicht geladen werden: {details}",
-  "flash.matrix_homeserver_refused": "Matrix Homeserver URL abgelehnt: {details}"
+  "flash.matrix_homeserver_refused": "Matrix Homeserver URL abgelehnt: {details}",
+  "title.edit_tenant": "Tenant {details} bearbeiten",
+  "flash.current_password_wrong": "Das aktuelle Passwort ist falsch",
+  "flash.webhook_url_https": "Die Webhook-URL muss mit https:// beginnen",
+  "flash.webhook_url_credentials": "Die Webhook-URL darf keine Zugangsdaten enthalten",
+  "flash.webhook_url_host": "In der Webhook-URL fehlt der Hostname",
+  "flash.webhook_url_blocked": "Diese Webhook-Adresse ist gesperrt, weil sie auf ein internes Netz zeigt"
 }

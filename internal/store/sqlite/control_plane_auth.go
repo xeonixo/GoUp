@@ -15,6 +15,9 @@ import (
 // MinLocalPasswordLength is the minimum length for new or changed local passwords.
 const MinLocalPasswordLength = 12
 
+// ErrWrongPassword is returned when the current password does not match.
+var ErrWrongPassword = errors.New("current password is invalid")
+
 // ErrPasswordTooShort is returned when a new local password is too short.
 var ErrPasswordTooShort = fmt.Errorf("password must be at least %d characters", MinLocalPasswordLength)
 
@@ -331,7 +334,7 @@ LIMIT 1
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)); err != nil {
-		return fmt.Errorf("current password is invalid")
+		return ErrWrongPassword
 	}
 
 	newPasswordHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)

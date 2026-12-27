@@ -17,7 +17,7 @@ func TestPageTitlesAreMapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	neutral := map[string]bool{"": true, "GoUp": true, "Dashboard": true, "Login": true, "Provider": true, "Remote Nodes": true, "System": true, "Tenant": true}
-	literal := regexp.MustCompile(`Title: .*?"([^"]* · [^"]*)"`)
+	literal := regexp.MustCompile(`Title(?:: | = ).*?"([^"]* · [^"]*)"`)
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

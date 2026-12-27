@@ -112,6 +112,7 @@
   background: var(--surface-muted);
   font-size: 0.94rem;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .notice.warning {
@@ -486,7 +487,3 @@ button {
 
 /* Title row (a <details> that only holds its summary), group menu, trend strip and cards are siblings,
    so no control sits inside the clickable summary. */
-
-.action-menu) {
-  grid-column: 1 / -1;
-}

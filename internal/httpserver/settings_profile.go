@@ -287,6 +287,9 @@ func (s *Server) handleSettingsProfilePassword(w http.ResponseWriter, r *http.Re
 	if err := s.controlStore.ChangeOwnLocalPassword(r.Context(), user.TenantID, user.UserID, currentPassword, newPassword); err != nil {
 		s.logger.Warn("settings profile password change failed", "tenant_id", user.TenantID, "user_id", user.UserID, "error", err)
 		msg := "Passwort konnte nicht geändert werden"
+		if errors.Is(err, store.ErrWrongPassword) {
+			msg = "Das aktuelle Passwort ist falsch"
+		}
 		if errors.Is(err, store.ErrPasswordTooShort) {
 			msg = fmt.Sprintf("Das neue Passwort muss mindestens %d Zeichen haben", store.MinLocalPasswordLength)
 		}

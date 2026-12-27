@@ -78,7 +78,7 @@ func (s *Server) handleAdminTenantForm(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		data.Title = fmt.Sprintf("Tenant %s bearbeiten · GoUp", tenant.Name)
+		data.Title = fmt.Sprintf("Tenant bearbeiten: %s · GoUp", tenant.Name)
 		data.AdminTenant = tenant
 		data.IsEdit = true
 		data.AutoDBPath = tenant.DBPath
