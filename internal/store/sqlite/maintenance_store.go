@@ -75,6 +75,11 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, options ...Ma
 		return result, err
 	}
 
+	// Must run before pruneHourlyRollupsIfDue deletes the only copy of older days.
+	if err := s.ensureDailyRollupsFromHourly(ctx, now); err != nil {
+		return result, err
+	}
+
 	deleted, err := s.pruneRawResultsIfDue(ctx, now, opts.RawResultRetentionDays)
 	if err != nil {
 		return result, err

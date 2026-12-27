@@ -119,6 +119,61 @@ func TestRollupRetentionKeepsDailyLongerThanHourly(t *testing.T) {
 	}
 }
 
+// Databases from before v0.7.2 have hourly rollups of up to 400 days, but daily ones only for the
+// days that still had raw results. Pruning the hourly rollups must not lose the other days.
+func TestDailyRollupsAreFilledBeforeHourlyPruning(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 12, 27, 5, 0, 0, 0, time.UTC)
+	monitorID := insertMaintenanceMonitor(t, ctx, store)
+	if _, err := store.RunMaintenance(ctx, now.AddDate(-1, 0, 0)); err != nil { // the older one-time backfills
+		t.Fatal(err)
+	}
+	for _, days := range []int{200, 100, 50, 40, 5} {
+		for hour := range 3 {
+			if err := store.SaveMonitorResult(ctx, monitor.Result{
+				MonitorID: monitorID, CheckedAt: now.AddDate(0, 0, -days).Add(time.Duration(hour) * time.Hour),
+				Status: monitor.StatusUp, Latency: time.Duration(10+hour) * time.Millisecond,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Day 50 has a row in the format of the old backfill, day 40 one in the current format.
+	for _, query := range []string{
+		`UPDATE monitor_daily_rollups SET day_bucket = substr(day_bucket, 1, 19) WHERE day_bucket LIKE '2026-11-07%'`,
+		`DELETE FROM monitor_daily_rollups WHERE day_bucket < '2026-11-07'`,
+		`DELETE FROM monitor_results WHERE checked_at < '2026-12-01'`,
+		`DELETE FROM app_settings WHERE key = '` + dailyFromHourlySettingKey + `'`,
+	} {
+		if _, err := store.db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if _, err := store.RunMaintenance(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hourly, err := store.ListMonitorHourlyRollupsForMonitorSince(ctx, monitorID, time.Unix(0, 0))
+	if err != nil || len(hourly) != 9 {
+		t.Fatalf("hourly rollups = %d, err = %v; want 9", len(hourly), err)
+	}
+	daily, err := store.ListMonitorDailyRollupsForMonitorSince(ctx, monitorID, time.Unix(0, 0))
+	if err != nil || len(daily) != 5 {
+		t.Fatalf("daily rollups = %d, err = %v; want 5", len(daily), err)
+	}
+	for _, day := range daily {
+		if day.TotalChecks != 3 || day.UpChecks != 3 || day.LatencySumMS != 33 || day.LatencyMinMS != 10 || day.LatencyMaxMS != 12 {
+			t.Errorf("%s = %+v", day.HourBucket, day)
+		}
+	}
+}
+
 func insertMaintenanceMonitor(t *testing.T, ctx context.Context, store *Store) int64 {
 	t.Helper()
 	now := time.Now().UTC()
