@@ -164,6 +164,11 @@ func TestTenantRouteAccessByRole(t *testing.T) {
 			}
 		}
 	}
+	for role, cookies := range e.a.cookies {
+		if !e.signedIn("acme", cookies) {
+			t.Errorf("control: the %s session stopped working during the test", role)
+		}
+	}
 	for name := range tenantRouteAccess {
 		if !seen[name] {
 			t.Errorf("tenantRouteAccess has %q, but there is no such route", name)

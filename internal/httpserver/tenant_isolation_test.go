@@ -94,6 +94,9 @@ func TestTenantIsolationForeignCredentialsOnEveryRoute(t *testing.T) {
 	before := e.dump(e.b)
 	for name, credential := range credentials {
 		for _, route := range sourceRoutes(t, "buildAppMux", 50) {
+			if route[1] == "/auth/logout" {
+				continue // would end the session of A, and everything after it be refused for that reason
+			}
 			path := "/globex" + routeWildcard.ReplaceAllString(route[1], "1")
 			methods := []string{route[0]}
 			if route[0] == "" {
@@ -104,17 +107,21 @@ func TestTenantIsolationForeignCredentialsOnEveryRoute(t *testing.T) {
 				q.method, q.path = method, path
 				rec := e.do(q)
 				ok := rec.Code == http.StatusSeeOther && rec.Header().Get("Location") == "/globex/login"
-				switch {
-				case strings.HasPrefix(route[1], "/api/v1/"):
+				if strings.HasPrefix(route[1], "/api/v1/") {
 					ok = rec.Code == http.StatusUnauthorized
-				case route[1] == "/auth/logout": // needs no login; must not end a session of B
-					ok = true
 				}
 				if !ok || strings.Contains(rec.Body.String(), "zebra") {
 					t.Errorf("%s: %s %s = %d %q", name, method, path, rec.Code, rec.Header().Get("Location"))
 				}
 			}
 		}
+	}
+	if !e.signedIn("acme", e.a.cookies["admin"]) {
+		t.Error("control: the session of A stopped working, so the refusals above prove nothing")
+	}
+	for _, credential := range credentials {
+		credential.method, credential.path = http.MethodPost, "/globex/auth/logout"
+		e.do(credential)
 	}
 	if after := e.dump(e.b); after != before {
 		t.Errorf("tenant B was changed: %s", firstDiff(before, after))
