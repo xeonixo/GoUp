@@ -160,6 +160,10 @@ func TestMutedMonitorDropsQueuedAlert(t *testing.T) {
 	if len(store.superseded) != 1 {
 		t.Fatalf("superseded = %v, want the queued alert dropped", store.superseded)
 	}
+	// Nobody saw the outage, so the summary after the mute must still describe it.
+	if marker := store.markers[25]; marker != StatusUp {
+		t.Fatalf("catch-up marker = %q, want the status before the dropped alert", marker)
+	}
 }
 
 // TestDispatchTailSurvivesShutdown covers a stop while an alert is being sent: the result is

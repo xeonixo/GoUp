@@ -105,39 +105,39 @@ func (d *Dispatcher) dispatchDueRetries(ctx context.Context) {
 
 // retrySuperseded reports whether the monitor's current status no longer matches the status the
 // queued notification announces, so resending it would be misleading.
-func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetry) (bool, string) {
+func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetry) (bool, string, Snapshot) {
 	snapshot, err := d.store.GetMonitorSnapshot(ctx, retry.Transition.Monitor.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return true, "monitor no longer exists"
+			return true, "monitor no longer exists", Snapshot{}
 		}
 		d.logger.Warn("load monitor for notification retry failed", "retry_id", retry.ID, "error", err)
-		return false, ""
+		return false, "", Snapshot{}
 	}
 	if snapshot.LastResult != nil && snapshot.LastResult.Status != retry.Transition.Current {
-		return true, "superseded: monitor is now " + string(snapshot.LastResult.Status)
+		return true, "superseded: monitor is now " + string(snapshot.LastResult.Status), snapshot
 	}
 	if checker, ok := d.store.(DeliveredNotificationChecker); ok {
 		newer, err := checker.HasDeliveredNotificationSince(ctx, retry.Transition.Monitor.ID, retry.EndpointID, retry.EventType, retry.Transition.CheckedAt)
 		if err != nil {
 			d.logger.Warn("check delivered notifications for retry failed", "retry_id", retry.ID, "error", err)
 		} else if newer {
-			return true, "superseded: a newer notification was already delivered"
+			return true, "superseded: a newer notification was already delivered", snapshot
 		}
 	}
 	// A queued alert must not reach the user after they muted the monitor or the outage moved
 	// into a maintenance window; a queued reminder additionally dies with the reminders.
 	now := d.now()
 	if snapshot.Monitor.IsMuted(now) {
-		return true, "superseded: monitor is muted"
+		return true, "superseded: monitor is muted", snapshot
 	}
 	if d.inMaintenance(ctx, snapshot.Monitor, now) {
-		return true, "superseded: monitor is in maintenance"
+		return true, "superseded: monitor is in maintenance", snapshot
 	}
 	if retry.Transition.Reminder && snapshot.Monitor.RemindEveryMinutes <= 0 {
-		return true, "superseded: reminders are off"
+		return true, "superseded: reminders are off", snapshot
 	}
-	return false, ""
+	return false, "", snapshot
 }
 
 func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry) {
@@ -164,7 +164,15 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 		return
 	}
 
-	if stale, reason := d.retrySuperseded(ctx, retry); stale {
+	if stale, reason, snapshot := d.retrySuperseded(ctx, retry); stale {
+		// A queued alert dropped by a mute or a window was never delivered: keep a marker so the
+		// summary after the mute or window still describes the change.
+		if snapshot.Monitor.ID > 0 {
+			now := d.now()
+			if snapshot.Monitor.IsMuted(now) || d.inMaintenance(ctx, snapshot.Monitor, now) {
+				d.markSuppressed(ctx, snapshot, retry.Transition.Previous)
+			}
+		}
 		if err := d.store.SupersedeNotificationRetry(ctx, retry.ID, reason); err != nil {
 			d.logger.Error("supersede notification retry failed", "retry_id", retry.ID, "error", err)
 		}
