@@ -130,7 +130,7 @@ func TestTenantRouteAccessByRole(t *testing.T) {
 			}
 			seen[name] = true
 			if route[1] == "/auth/logout" {
-				continue // ends the session under test; see TestLogoutEndsSession
+				continue // ends the session under test; see TestSessionEndsWhenUserChanges
 			}
 			api := strings.HasPrefix(route[1], "/api/v1/")
 			credentials, refusal := roles, http.StatusForbidden
