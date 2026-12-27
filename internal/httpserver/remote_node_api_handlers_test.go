@@ -497,3 +497,47 @@ func TestTruncateAtRune(t *testing.T) {
 		t.Fatalf("long multibyte message: len=%d valid=%v", len(got), utf8.ValidString(got))
 	}
 }
+
+// A deactivated tenant must stop accepting results from its remote nodes at
+// once: nothing else may be stored or mailed for it until it is active again.
+func TestDeactivatedTenantRejectsNodeResults(t *testing.T) {
+	env := newRemoteNodeAPITestEnv(t)
+	ctx := context.Background()
+	monitorID := env.createMonitor(t, "web", env.node.NodeID, nil)
+	now := time.Now().UTC()
+	if err := env.appStore.SaveMonitorResult(ctx, monitor.Result{
+		MonitorID: monitorID, CheckedAt: now.Add(-time.Minute), Status: monitor.StatusUp, Message: "ok",
+	}); err != nil {
+		t.Fatalf("seed result: %v", err)
+	}
+	if err := env.cp.DeactivateTenant(ctx, env.tenantID); err != nil {
+		t.Fatalf("deactivate tenant: %v", err)
+	}
+
+	rec, _ := env.postReport(t, env.token, []remoteNodeResultPayload{resultPayload(monitorID, now, monitor.StatusDown)})
+	if rec.Code == http.StatusOK {
+		t.Fatalf("report for a deactivated tenant = %d, want a refusal", rec.Code)
+	}
+	snapshot, err := env.appStore.GetMonitorSnapshot(ctx, monitorID)
+	if err != nil {
+		t.Fatalf("load monitor: %v", err)
+	}
+	if snapshot.LastResult == nil || snapshot.LastResult.Status != monitor.StatusUp {
+		t.Fatalf("result of a deactivated tenant was stored: %+v", snapshot.LastResult)
+	}
+	if events, err := env.appStore.CountNotificationEvents(ctx); err != nil || events != 0 {
+		t.Fatalf("notification events = %d, %v, want none", events, err)
+	}
+
+	pollBody, err := json.Marshal(remoteNodePollRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll := httptest.NewRequest(http.MethodPost, "/node/poll", bytes.NewReader(pollBody))
+	poll.Header.Set("Authorization", "Bearer "+env.token)
+	pollRec := httptest.NewRecorder()
+	env.s.handleRemoteNodePoll(pollRec, poll)
+	if pollRec.Code == http.StatusOK {
+		t.Fatalf("poll for a deactivated tenant = %d, want a refusal", pollRec.Code)
+	}
+}
