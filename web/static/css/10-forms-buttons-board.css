@@ -140,6 +140,11 @@
   color: var(--primary);
 }
 
+/* Stale-data banner above the dashboard headline; visible at every width. */
+.live-staleness {
+  margin: 0 0 1rem;
+}
+
 .button {
   display: inline-flex;
   align-items: center;

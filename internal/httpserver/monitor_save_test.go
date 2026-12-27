@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -237,5 +238,71 @@ func TestMonitorTLSModeLabels(t *testing.T) {
 	}
 	if got := monitorHTTPKindLabel("https://example.com", "tls_insecure"); got != "HTTPS (selfsigned) · Dual Stack" {
 		t.Errorf("https insecure label = %q", got)
+	}
+}
+
+// A save from a dialog that was opened before another admin changed the monitor is refused
+// instead of overwriting that change; the dialog gets a JSON error so it can stay open.
+func TestSaveMonitorRejectsConcurrentEdit(t *testing.T) {
+	s := newMonitorFormServer(t)
+	ctx := context.Background()
+	id, err := s.store.CreateMonitor(ctx, store.CreateMonitorParams{
+		Name: "web", Kind: monitor.KindHTTPS, Target: "https://example.com",
+		Interval: time.Minute, Timeout: 5 * time.Second, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	opened, err := s.store.GetMonitorSnapshot(ctx, id)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	// The other admin pauses the monitor while the dialog is open.
+	if err := s.store.SetMonitorEnabled(ctx, id, false); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+
+	save := func(updatedAt string) *httptest.ResponseRecorder {
+		form := monitorForm("id", strconv.FormatInt(id, 10), "kind", "https", "http_host", "example.com", "name", "renamed", "updated_at", updatedAt)
+		req := httptest.NewRequest(http.MethodPost, "/monitors/save", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept-Language", "en")
+		rec := httptest.NewRecorder()
+		s.handleSaveMonitor(rec, req)
+		return rec
+	}
+
+	rec := save(opened.Monitor.UpdatedAt.UTC().Format(time.RFC3339Nano))
+	var payload struct {
+		OK       bool   `json:"ok"`
+		Error    string `json:"error"`
+		Redirect string `json:"redirect"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusUnprocessableEntity || payload.OK || !strings.Contains(payload.Error, "changed by someone else") {
+		t.Fatalf("stale save: %d %+v", rec.Code, payload)
+	}
+	stored, err := s.store.GetMonitorSnapshot(ctx, id)
+	if err != nil {
+		t.Fatalf("load after stale save: %v", err)
+	}
+	if stored.Monitor.Name != "web" || stored.Monitor.Enabled {
+		t.Fatalf("stale save changed the monitor: name=%q enabled=%v", stored.Monitor.Name, stored.Monitor.Enabled)
+	}
+
+	rec = save(stored.Monitor.UpdatedAt.UTC().Format(time.RFC3339Nano))
+	payload = struct {
+		OK       bool   `json:"ok"`
+		Error    string `json:"error"`
+		Redirect string `json:"redirect"`
+	}{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusOK || !payload.OK || !strings.Contains(payload.Redirect, "notice=") {
+		t.Fatalf("save with current version: %d %+v", rec.Code, payload)
 	}
 }

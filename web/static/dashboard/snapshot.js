@@ -74,7 +74,8 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
     headers: { Accept: 'application/json' }
   });
   if (!response.ok) {
-    return false;
+    // Throw so callers keep the pending parts and retry instead of dropping the update.
+    throw new Error(`live snapshot request failed: ${response.status}`);
   }
   const payload = await response.json();
   if (!payload || typeof payload !== 'object') {

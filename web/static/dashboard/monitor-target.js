@@ -254,18 +254,29 @@ export const setTLSModeValue = (field, value) => {
   field.value = base;
 };
 
+// Credentials of the edited target (API- or import-created monitors may have them). The form has
+// no fields for them, so they are kept aside and put back when the target is composed.
+let httpUserinfo = '';
+
+export const setHTTPUserinfo = (value) => {
+  httpUserinfo = String(value || '');
+};
+
 export const parseHTTPURLTarget = (value) => {
   const raw = String(value || '').trim();
   if (!raw) {
-    return { scheme: 'https', host: '', port: '', path: '' };
+    return { scheme: 'https', host: '', port: '', path: '', userinfo: '' };
   }
   try {
     const parsed = new URL(raw);
     const protocol = String(parsed.protocol || '').toLowerCase();
     const scheme = protocol === 'http:' ? 'http' : 'https';
     const path = `${parsed.pathname || ''}${parsed.search || ''}`;
+    // username and password stay percent-encoded, so the value round-trips unchanged.
+    const userinfo = parsed.username ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@` : '';
     return {
       scheme,
+      userinfo,
       // new URL() keeps the brackets around IPv6; the host field holds the bare address.
       host: String(parsed.hostname || '').trim().replace(/^\[/, '').replace(/\]$/, ''),
       port: String(parsed.port || '').trim(),
@@ -273,7 +284,7 @@ export const parseHTTPURLTarget = (value) => {
       path: path === '/' && !/^[a-z]+:\/\/[^/?#]+\//i.test(raw) ? '' : path
     };
   } catch (_) {
-    return { scheme: 'https', host: '', port: '', path: '' };
+    return { scheme: 'https', host: '', port: '', path: '', userinfo: '' };
   }
 };
 
@@ -298,7 +309,7 @@ export const composeHTTPSMonitorTarget = () => {
     path = `/${path}`;
   }
   const scheme = String(httpSchemeField?.value || 'https').toLowerCase() === 'http' ? 'http://' : 'https://';
-  return `${scheme}${hostPort}${path}`;
+  return `${scheme}${httpUserinfo}${hostPort}${path}`;
 };
 
 export const normalizeUDPCheck = (value) => {

@@ -1,6 +1,6 @@
 import { appBase, currentTrend } from './config.js';
 import { bindDialogBackdropClose } from './dom-utils.js';
-import { formatElapsedCompact, formatters } from './formatting.js';
+import { formatBucket, formatElapsedCompact, formatters } from './formatting.js';
 import { entriesLabelFallback, tr } from './i18n.js';
 import { formatMS, initLatencyPanel, renderTimeAxis } from './latency-chart.js';
 import { buildLatencyTimelineSlots } from './latency-timeline.js';
@@ -8,13 +8,16 @@ import { buildLatencyTimelineSlots } from './latency-timeline.js';
 const lang = document.documentElement.lang || 'en';
 const periodFormats = {
   minute: new Intl.DateTimeFormat(lang, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
-  hour: new Intl.DateTimeFormat(lang, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
-  date: new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short' }),
-  month: new Intl.DateTimeFormat(lang, { month: 'short', year: 'numeric' })
+  hour: new Intl.DateTimeFormat(lang, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 };
+// Day and month buckets are UTC days; formatBucket keeps them in UTC (no "Nov 30" for Dec 1).
 const period = (value, format) => {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : (periodFormats[format] || periodFormats.hour).format(date);
+  if (Number.isNaN(date.getTime())) {
+    return '—';
+  }
+  const formatter = periodFormats[format];
+  return formatter ? formatter.format(date) : formatBucket(date, format);
 };
 
 const byId = (id) => document.getElementById(id);

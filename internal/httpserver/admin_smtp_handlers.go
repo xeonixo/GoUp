@@ -65,17 +65,22 @@ func (s *Server) handleAdminSMTPSettingsTest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// Save first and test the stored configuration. Testing only the typed values would test a
+	// configuration that is not in use, and the page would show the old values again afterwards.
 	password := strings.TrimSpace(r.FormValue("password"))
-	if password == "" {
-		currentCfg, cfgErr := s.controlStore.GetGlobalSMTPDeliveryConfig(r.Context())
-		if cfgErr != nil {
-			s.logger.Warn("load stored smtp password for test failed", "error", cfgErr)
-			http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP-Test fehlgeschlagen: "+cfgErr.Error()), http.StatusSeeOther)
-			return
-		}
-		password = strings.TrimSpace(currentCfg.Password)
+	if err := s.controlStore.UpsertGlobalSMTPSettings(r.Context(), settings, password); err != nil {
+		s.logger.Error("save global smtp settings for test failed", "error", err)
+		http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP-Einstellungen konnten nicht gespeichert werden"), http.StatusSeeOther)
+		return
 	}
-	cfg := store.GlobalSMTPDeliveryConfig{Settings: settings, Password: password}
+	s.writeAudit(r, "smtp.settings.update", "system", 1, fmt.Sprintf("host=%s port=%d tls=%s", settings.Host, settings.Port, settings.TLSMode))
+
+	cfg, cfgErr := s.controlStore.GetGlobalSMTPDeliveryConfig(r.Context())
+	if cfgErr != nil {
+		s.logger.Warn("load stored smtp config for test failed", "error", cfgErr)
+		http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP-Test fehlgeschlagen: "+cfgErr.Error()), http.StatusSeeOther)
+		return
+	}
 	if strings.TrimSpace(cfg.Settings.Host) == "" || strings.TrimSpace(cfg.Settings.FromEmail) == "" {
 		http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP Host/Absender ist nicht konfiguriert"), http.StatusSeeOther)
 		return
@@ -90,12 +95,12 @@ func (s *Server) handleAdminSMTPSettingsTest(w http.ResponseWriter, r *http.Requ
 	message := emailnotify.Message{To: recipient, Subject: "[TEST] GoUp SMTP Test: UP → DOWN", Body: body}
 	if err := emailnotify.Send(r.Context(), cfg, message); err != nil {
 		s.logger.Warn("smtp test failed", "recipient", recipient, "error", err)
-		http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP-Test fehlgeschlagen: "+err.Error()), http.StatusSeeOther)
+		http.Redirect(w, r, "/admin/?error="+url.QueryEscape("SMTP-Einstellungen gespeichert, aber SMTP-Test fehlgeschlagen: "+err.Error()), http.StatusSeeOther)
 		return
 	}
 
 	s.writeAudit(r, "smtp.settings.test", "system", 1, fmt.Sprintf("recipient=%s host=%s port=%d tls=%s", recipient, settings.Host, settings.Port, settings.TLSMode))
-	http.Redirect(w, r, "/admin/?notice="+url.QueryEscape("SMTP-Test erfolgreich versendet"), http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/?notice="+url.QueryEscape("SMTP-Einstellungen gespeichert. SMTP-Test erfolgreich versendet"), http.StatusSeeOther)
 }
 
 func parseSMTPSettingsForm(r *http.Request) (store.GlobalSMTPSettings, error) {

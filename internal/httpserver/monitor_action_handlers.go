@@ -213,6 +213,8 @@ func (s *Server) dashboardActionRedirect(w http.ResponseWriter, r *http.Request,
 		"ok":     errText == "",
 		"notice": localizeFlashMessage(translations, query.Get("notice")),
 		"error":  errText,
+		// Where a plain form post would have landed; the dashboard follows it on success.
+		"redirect": target,
 	})
 }
 

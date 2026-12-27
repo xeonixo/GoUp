@@ -29,6 +29,8 @@
 
 <div id="dashboard-page" data-app-base="{{$.AppBase}}" data-trend-value="{{.TrendValue}}" data-state-owner="{{if .User}}{{if .User.Email}}{{.User.Email}}{{else}}{{.User.Name}}{{end}}{{end}}" data-is-admin="{{if .CanWrite}}1{{else}}0{{end}}">
 
+<p class="notice warning live-staleness" id="live-staleness" role="status" aria-live="polite" hidden></p>
+
 {{template "dashboard_stats" .}}
 
 {{template "dashboard_monitor_modal" .}}

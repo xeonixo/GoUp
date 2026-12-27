@@ -12,6 +12,8 @@ The SMTP mode decides how the connection is encrypted: `tls` connects with TLS, 
 
 Each recipient is tried on its own. A rejected address therefore fails only for itself, and a retry reaches only the recipients that are still missing the message. A status page subscriber whose address the mail server permanently rejects does not make the delivery fail, but a list where nobody could be reached does.
 
+**Save and test** stores the SMTP settings shown in the form and then sends a test message with that saved configuration. If the message fails, the settings are still stored and the page says so.
+
 ## Matrix
 
 Each user can configure Matrix settings in their profile at `/{tenantSlug}/settings/profile`, including:
@@ -21,6 +23,8 @@ Each user can configure Matrix settings in their profile at `/{tenantSlug}/setti
 - access token
 
 Every user is tried on its own homeserver, so one unreachable or rejecting homeserver does not keep the others from their alert; a retry only reaches the users who are still missing it.
+
+**Save and test** in the profile stores the Matrix fields shown in the form and then sends a test message with that saved configuration, so the page keeps your input when the test fails.
 
 GoUp keeps one message per outage: reminders and the recovery edit the original alert. Matrix clients normally do not notify about edits, so only the first alert makes a sound. Use another channel as well if you rely on being notified about reminders or recoveries.
 

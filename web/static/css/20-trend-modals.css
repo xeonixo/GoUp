@@ -852,6 +852,12 @@ dialog.monitor-form-modal .dialog-foot .button {
   transform: translateX(14px);
 }
 
+/* A failed save keeps the dialog open; the message takes the row above the buttons. */
+.mf-save-error {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
 .mf-discard {
   display: flex;
   flex: 1;

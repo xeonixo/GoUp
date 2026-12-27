@@ -9,6 +9,21 @@ export const formatters = {
   month: new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' })
 };
 
+// Day and month buckets are UTC days. Formatting them in the browser's zone shows the day before
+// (or the month before) anywhere west of UTC.
+const bucketFormatters = {
+  date: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }),
+  month: new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' })
+};
+
+export const formatBucket = (value, format) => {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return '—';
+  }
+  return (bucketFormatters[format] || formatters[format] || formatters.datetime).format(date);
+};
+
 const languageTag = ((document.documentElement && document.documentElement.lang) || (navigator.languages && navigator.languages[0]) || navigator.language || 'en').toLowerCase();
 const durationUnits = (() => {
   if (languageTag.startsWith('de')) {
@@ -185,8 +200,7 @@ const formatTrendBars = (root = document) => {
       element.title = label;
       return;
     }
-    const formatter = formatters[format] || formatters.hour;
-    element.title = `${formatter.format(date)} · ${label}`;
+    element.title = `${formatBucket(date, format)} · ${label}`;
   });
 };
 

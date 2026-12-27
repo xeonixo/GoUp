@@ -9,7 +9,45 @@ import { S } from './state.js';
 
 let liveReloadTimer = null;
 
+// Parts that make up a complete dashboard view; used to resync after a reconnect.
+const allLiveParts = ['stats', 'board', 'state_events', 'notification_events', 'group_options'];
+const clockFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+// When the page last received live data. The staleness banner uses it while disconnected.
+let liveDataAt = Date.now();
+// A reconnect gets no change messages for the gap, so the next open reloads everything.
+let resyncOnOpen = false;
+// Once the session ended the page is stale for good; the banner then offers the login.
+let sessionExpired = false;
+
+const showStalenessBanner = (visible) => {
+  const banner = document.getElementById('live-staleness');
+  if (!(banner instanceof HTMLElement)) {
+    return;
+  }
+  if (!visible && !sessionExpired) {
+    banner.hidden = true;
+    banner.textContent = '';
+    return;
+  }
+  const time = clockFormatter.format(new Date(liveDataAt));
+  if (sessionExpired) {
+    banner.replaceChildren(document.createTextNode(`${tr('liveSessionExpired', 'Session expired · data from {time}', { time })} `));
+    const link = document.createElement('a');
+    link.href = `${appBase}login`;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = tr('liveLogin', 'Log in again');
+    banner.appendChild(link);
+    banner.hidden = false;
+    return;
+  }
+  banner.textContent = tr('liveStale', 'No connection · data from {time}', { time });
+  banner.hidden = false;
+};
+
 const setLiveConnectionState = (state) => {
+  showStalenessBanner(state === 'disconnected');
   if (!(liveConnectionIndicator instanceof HTMLElement)) {
     return;
   }
@@ -65,6 +103,7 @@ export const scheduleLiveReload = () => {
       S.livePendingParts = new Set();
       S.livePendingBoardGroups = new Set();
       applyLiveSnapshot(requestedParts, requestedBoardGroups).then(() => {
+        liveDataAt = Date.now();
         S.liveSnapshotInFlight = false;
         S.liveLastReloadAt = Date.now();
         if (S.livePendingParts.size > 0 || S.livePendingBoardGroups.size > 0) {
@@ -116,7 +155,14 @@ export const connectLiveUpdates = () => {
   S.liveSocket.addEventListener('open', () => {
     wasConnected = true;
     setLiveConnectionState('connected');
+    liveDataAt = Date.now();
     S.liveReconnectDelayMS = 1000;
+    if (resyncOnOpen) {
+      // The server starts a new baseline on connect, so changes from the gap are never sent.
+      resyncOnOpen = false;
+      allLiveParts.forEach((part) => S.livePendingParts.add(part));
+      scheduleLiveReload();
+    }
   });
 
   S.liveSocket.addEventListener('message', (event) => {
@@ -124,7 +170,13 @@ export const connectLiveUpdates = () => {
       const payload = JSON.parse(event.data);
       if (payload?.type === 'session_expired') {
         S.liveUpdatesEnabled = false;
-        window.location.href = `${appBase}login`;
+        sessionExpired = true;
+        document.dispatchEvent(new CustomEvent('goup:session-expired'));
+        // An open dialog keeps its input; the banner and the dialog offer the login instead.
+        if (!hasOpenDialog()) {
+          window.location.href = `${appBase}login`;
+        }
+        showStalenessBanner(true);
         return;
       }
       if (payload?.type === 'refresh') {
@@ -162,6 +214,9 @@ export const connectLiveUpdates = () => {
     setLiveConnectionState('disconnected');
     S.liveSocket = null;
     S.liveSnapshotInFlight = false;
+    if (wasConnected) {
+      resyncOnOpen = true;
+    }
     if (!wasConnected) {
       window.fetch(window.location.href, { redirect: 'follow', credentials: 'include' })
         .then((resp) => {
