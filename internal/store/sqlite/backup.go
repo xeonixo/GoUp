@@ -99,7 +99,7 @@ func writeBackup(destPath string, write func(destPath string) error) error {
 // tenant database into
 // `{outputBaseDir}/{YYYYMMDD-HHMMSS}/`. When outputBaseDir is empty it defaults
 // to `{dataDir}/backups`. Returns the created backup directory path. Tenants
-// without a database file are named in an error once everything else is saved;
+// without a usable database file are named in an error once everything else is saved;
 // the directory path is returned in that case too.
 func BackupAll(ctx context.Context, dataDir, controlDBPath string, controlDB *sql.DB, tenants []Tenant, outputBaseDir string) (string, error) {
 	dataDir = strings.TrimSpace(dataDir)
@@ -124,33 +124,36 @@ func BackupAll(ctx context.Context, dataDir, controlDBPath string, controlDB *sq
 		return "", fmt.Errorf("backup control plane: %w", err)
 	}
 
-	var missing []string
+	var failed []string
 	usedNames := map[string]struct{}{controlName: {}}
 	for _, tenant := range tenants {
 		dbPath := strings.TrimSpace(tenant.DBPath)
 		info, err := os.Stat(dbPath)
-		if err != nil || info.IsDir() {
-			missing = append(missing, tenant.Slug)
+		if err != nil || info.IsDir() || info.Size() == 0 {
+			failed = append(failed, tenant.Slug+" (no database file)")
 			continue
 		}
 		name := backupTenantFileName(tenant, usedNames)
 		usedNames[name] = struct{}{}
 
-		tenantDB, err := openDB(dbPath)
-		if err != nil {
-			return "", fmt.Errorf("open tenant db %s: %w", tenant.Slug, err)
-		}
-		err = BackupDatabase(ctx, tenantDB, filepath.Join(backupDir, name))
-		_ = tenantDB.Close()
-		if err != nil {
-			return "", fmt.Errorf("backup tenant %s: %w", tenant.Slug, err)
+		if err := backupTenant(ctx, dbPath, filepath.Join(backupDir, name)); err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", tenant.Slug, err))
 		}
 	}
 
-	if len(missing) > 0 {
-		return backupDir, fmt.Errorf("backup %s is incomplete: no readable database file for tenant %s", backupDir, strings.Join(missing, ", "))
+	if len(failed) > 0 {
+		return backupDir, fmt.Errorf("backup %s is incomplete, not saved: %s", backupDir, strings.Join(failed, "; "))
 	}
 	return backupDir, nil
+}
+
+func backupTenant(ctx context.Context, dbPath, destPath string) error {
+	db, err := openDB(dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return BackupDatabase(ctx, db, destPath)
 }
 
 func backupTenantFileName(tenant Tenant, used map[string]struct{}) string {
