@@ -22,72 +22,17 @@
     </div>
   </div>
 
-  <form method="POST" action="{{$.AppBase}}settings/webhooks/save" class="admin-form card stack settings-panel">
-    <h2>{{index $.Translations "settings.webhooks.new_title"}}</h2>
-    <div class="inline-grid">
-      <label>
-        <span>{{index $.Translations "settings.webhooks.name"}}</span>
-        <input type="text" name="name" maxlength="120" required>
-      </label>
-      <label>
-        <span>{{index $.Translations "settings.webhooks.url"}}</span>
-        <input type="url" name="url" placeholder="https://hooks.example.com/goup" required>
-      </label>
-    </div>
-    <div class="inline-grid">
-      <label>
-        <span>{{index $.Translations "settings.webhooks.timeout"}}</span>
-        <input type="number" name="timeout_seconds" min="1" max="30" value="10" required>
-      </label>
-      <label>
-        <span>{{index $.Translations "settings.webhooks.secret"}}</span>
-        <input type="password" name="secret" placeholder="{{index $.Translations "settings.webhooks.secret_paste_hint"}}" autocomplete="new-password">
-      </label>
-    </div>
-    <p class="muted compact">{{index $.Translations "settings.webhooks.secret_hint"}}</p>
-    <label class="toggle-row">
-      <input type="checkbox" name="enabled" checked>
-      <span>{{index $.Translations "settings.webhooks.enabled"}}</span>
-    </label>
-    <div class="inline-grid">
-      <label>
-        <span>{{index $.Translations "settings.webhooks.route_groups"}}</span>
-        <input type="text" name="route_groups" placeholder="prod, edge">
-      </label>
-      <label>
-        <span>{{index $.Translations "settings.webhooks.route_monitor_ids"}}</span>
-        <input type="text" name="route_monitor_ids" placeholder="1, 2, 3">
-      </label>
-    </div>
-    <fieldset class="checkbox-group">
-      <legend>{{index $.Translations "settings.webhooks.route_severities"}}</legend>
-      <label class="checkbox-row"><input type="checkbox" name="route_severities" value="down"><span>{{index $.Translations "settings.webhooks.route_severity_down"}}</span></label>
-      <label class="checkbox-row"><input type="checkbox" name="route_severities" value="degraded"><span>{{index $.Translations "settings.webhooks.route_severity_degraded"}}</span></label>
-      <label class="checkbox-row"><input type="checkbox" name="route_severities" value="recovery"><span>{{index $.Translations "settings.webhooks.route_severity_recovery"}}</span></label>
-      <label class="checkbox-row"><input type="checkbox" name="route_severities" value="reminder"><span>{{index $.Translations "settings.webhooks.route_severity_reminder"}}</span></label>
-    </fieldset>
-    <label class="toggle-row">
-      <input type="checkbox" name="quiet_hours_enabled">
-      <span>{{index $.Translations "settings.webhooks.route_quiet_hours_enabled"}}</span>
-    </label>
-    <div class="inline-grid">
-      <label>
-        <span>{{index $.Translations "settings.webhooks.route_quiet_hours_tz"}}</span>
-        <input type="text" name="quiet_hours_tz" placeholder="Europe/Berlin">
-      </label>
-      <label>
-        <span>{{index $.Translations "settings.webhooks.route_quiet_hours_start"}}</span>
-        <input type="text" name="quiet_hours_start" placeholder="22:00" pattern="[0-2][0-9]:[0-5][0-9]">
-      </label>
-      <label>
-        <span>{{index $.Translations "settings.webhooks.route_quiet_hours_end"}}</span>
-        <input type="text" name="quiet_hours_end" placeholder="07:00" pattern="[0-2][0-9]:[0-5][0-9]">
-      </label>
-    </div>
+  <form method="POST" action="{{$.AppBase}}settings/webhooks/save" class="admin-form card stack settings-panel" data-webhook-form>
+    {{with .Webhooks.Draft}}
+    <h2>{{if .ID}}{{index .Tr "common.edit"}}: {{.Name}}{{else}}{{index .Tr "settings.webhooks.new_title"}}{{end}}</h2>
+    {{template "webhook_form_fields" .}}
+    {{/* Save comes first: Enter submits with the first button, and must not rotate the secret. */}}
     <div class="form-actions">
-      <button type="submit" class="button button-secondary" name="generate_secret" value="1">{{index $.Translations "settings.webhooks.generate_secret"}}</button>
-      <button type="submit" class="button">{{index $.Translations "settings.webhooks.create_button"}}</button>
+      <button type="submit" class="button">{{if .ID}}{{index .Tr "common.save"}}{{else}}{{index .Tr "settings.webhooks.create_button"}}{{end}}</button>
+      <button type="submit" class="button button-secondary" name="generate_secret" value="1">{{index .Tr "settings.webhooks.generate_secret"}}</button>
+      {{if .ID}}<a class="button button-secondary" href="{{$.AppBase}}settings/webhooks">{{index .Tr "common.cancel"}}</a>{{end}}
     </div>
+    {{end}}
   </form>
 
   <div class="card table-card settings-table-card">
@@ -103,8 +48,8 @@
         </tr>
       </thead>
       <tbody>
-        {{if .AdminWebhookEndpoints}}
-        {{range .AdminWebhookEndpoints}}
+        {{if .Webhooks.Rows}}
+        {{range .Webhooks.Rows}}
         <tr>
           <td><strong>{{.Name}}</strong></td>
           <td class="break-all" data-label="{{index $.Translations "settings.webhooks.url"}}">{{.URL}}</td>
@@ -122,6 +67,7 @@
             {{else}}
             <span class="status-badge status-badge-muted">{{index $.Translations "common.inactive"}}</span>
             {{end}}
+            {{range .Problems}}<p class="notice warning compact">{{.}}</p>{{end}}
           </td>
           <td class="table-actions">
             <div class="admin-actions-inline admin-desktop-only">
@@ -157,7 +103,7 @@
     </table>
   </div>
 
-  {{range .AdminWebhookEndpoints}}
+  {{range .Webhooks.Rows}}
   <dialog class="monitor-modal" id="webhook-edit-{{.ID}}" aria-labelledby="webhook-edit-title-{{.ID}}">
     <div class="modal-header">
       <h2 id="webhook-edit-title-{{.ID}}">{{index $.Translations "common.edit"}}: {{.Name}}</h2>
@@ -165,68 +111,9 @@
         <button class="modal-close-button" aria-label="{{index $.Translations "dashboard.modal.close_aria"}}">×</button>
       </form>
     </div>
-    <form method="POST" action="{{$.AppBase}}settings/webhooks/save" class="stack settings-panel">
-      <input type="hidden" name="id" value="{{.ID}}">
-      <div class="inline-grid">
-        <label>
-          <span>{{index $.Translations "settings.webhooks.name"}}</span>
-          <input type="text" name="name" value="{{.Name}}" maxlength="120" required>
-        </label>
-        <label>
-          <span>{{index $.Translations "settings.webhooks.url"}}</span>
-          <input type="url" name="url" value="{{.URL}}" required>
-        </label>
-      </div>
-      <div class="inline-grid">
-        <label>
-          <span>{{index $.Translations "settings.webhooks.timeout"}}</span>
-          <input type="number" name="timeout_seconds" min="1" max="30" value="{{.TimeoutSeconds}}" required>
-        </label>
-        <label>
-          <span>{{index $.Translations "settings.webhooks.secret"}}</span>
-          <input type="password" name="secret" placeholder="{{index $.Translations "settings.webhooks.secret_rotate_placeholder"}}" autocomplete="new-password">
-        </label>
-      </div>
-      <p class="muted compact">{{index $.Translations "settings.webhooks.secret_rotate_hint"}}</p>
-      <label class="checkbox-row">
-        <input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}>
-        <span>{{index $.Translations "settings.webhooks.enabled"}}</span>
-      </label>
-      <div class="inline-grid">
-        <label>
-          <span>{{index $.Translations "settings.webhooks.route_groups"}}</span>
-          <input type="text" name="route_groups" value="{{.Route.GroupsCSV}}" placeholder="prod, edge">
-        </label>
-        <label>
-          <span>{{index $.Translations "settings.webhooks.route_monitor_ids"}}</span>
-          <input type="text" name="route_monitor_ids" value="{{.Route.MonitorIDsCSV}}" placeholder="1, 2, 3">
-        </label>
-      </div>
-      <fieldset class="checkbox-group">
-        <legend>{{index $.Translations "settings.webhooks.route_severities"}}</legend>
-        <label class="checkbox-row"><input type="checkbox" name="route_severities" value="down" {{if .Route.HasSeverity "down"}}checked{{end}}><span>{{index $.Translations "settings.webhooks.route_severity_down"}}</span></label>
-        <label class="checkbox-row"><input type="checkbox" name="route_severities" value="degraded" {{if .Route.HasSeverity "degraded"}}checked{{end}}><span>{{index $.Translations "settings.webhooks.route_severity_degraded"}}</span></label>
-        <label class="checkbox-row"><input type="checkbox" name="route_severities" value="recovery" {{if .Route.HasSeverity "recovery"}}checked{{end}}><span>{{index $.Translations "settings.webhooks.route_severity_recovery"}}</span></label>
-        <label class="checkbox-row"><input type="checkbox" name="route_severities" value="reminder" {{if .Route.HasSeverity "reminder"}}checked{{end}}><span>{{index $.Translations "settings.webhooks.route_severity_reminder"}}</span></label>
-      </fieldset>
-      <label class="checkbox-row">
-        <input type="checkbox" name="quiet_hours_enabled" {{if .Route.QuietHours}}checked{{end}}>
-        <span>{{index $.Translations "settings.webhooks.route_quiet_hours_enabled"}}</span>
-      </label>
-      <div class="inline-grid">
-        <label>
-          <span>{{index $.Translations "settings.webhooks.route_quiet_hours_tz"}}</span>
-          <input type="text" name="quiet_hours_tz" value="{{if .Route.QuietHours}}{{.Route.QuietHours.TZ}}{{end}}" placeholder="Europe/Berlin">
-        </label>
-        <label>
-          <span>{{index $.Translations "settings.webhooks.route_quiet_hours_start"}}</span>
-          <input type="text" name="quiet_hours_start" value="{{if .Route.QuietHours}}{{.Route.QuietHours.Start}}{{end}}" placeholder="22:00" pattern="[0-2][0-9]:[0-5][0-9]">
-        </label>
-        <label>
-          <span>{{index $.Translations "settings.webhooks.route_quiet_hours_end"}}</span>
-          <input type="text" name="quiet_hours_end" value="{{if .Route.QuietHours}}{{.Route.QuietHours.End}}{{end}}" placeholder="07:00" pattern="[0-2][0-9]:[0-5][0-9]">
-        </label>
-      </div>
+    <form method="POST" action="{{$.AppBase}}settings/webhooks/save" class="stack settings-panel" data-webhook-form>
+      {{range .Problems}}<p class="notice warning compact">{{.}}</p>{{end}}
+      {{template "webhook_form_fields" .Form}}
       {{/* Save comes first: Enter submits with the first button, and must not rotate the secret. */}}
       <div class="form-actions">
         <button type="submit" class="button">{{index $.Translations "common.save"}}</button>
@@ -237,4 +124,85 @@
   </dialog>
   {{end}}
 </div>
+{{end}}
+
+{{define "webhook_form_fields"}}
+{{if .ID}}<input type="hidden" name="id" value="{{.ID}}">{{end}}
+<div class="inline-grid">
+  <label>
+    <span>{{index .Tr "settings.webhooks.name"}}</span>
+    <input type="text" name="name" value="{{.Name}}" maxlength="120" required>
+  </label>
+  <label>
+    <span>{{index .Tr "settings.webhooks.url"}}</span>
+    <input type="url" name="url" value="{{.URL}}" placeholder="https://hooks.example.com/goup" required>
+  </label>
+</div>
+<div class="inline-grid">
+  <label>
+    <span>{{index .Tr "settings.webhooks.timeout"}}</span>
+    <input type="number" name="timeout_seconds" min="1" max="30" value="{{.Timeout}}" required>
+  </label>
+  <label>
+    <span>{{index .Tr "settings.webhooks.secret"}}</span>
+    <input type="password" name="secret" value="{{.Secret}}" placeholder="{{if .ID}}{{index .Tr "settings.webhooks.secret_rotate_placeholder"}}{{else}}{{index .Tr "settings.webhooks.secret_paste_hint"}}{{end}}" autocomplete="new-password">
+  </label>
+</div>
+<p class="muted compact">{{if .ID}}{{index .Tr "settings.webhooks.secret_rotate_hint"}}{{else}}{{index .Tr "settings.webhooks.secret_hint"}}{{end}}</p>
+<label class="checkbox-row">
+  <input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}>
+  <span>{{index .Tr "settings.webhooks.enabled"}}</span>
+</label>
+<label>
+  <span>{{index .Tr "settings.webhooks.route_scope"}}</span>
+  <select name="route_scope">
+    <option value="all">{{index .Tr "settings.webhooks.route_scope_all"}}</option>
+    <option value="selected" {{if .Filtered}}selected{{end}}>{{index .Tr "settings.webhooks.route_scope_selected"}}</option>
+  </select>
+</label>
+<fieldset class="checkbox-group" data-webhook-targets>
+  <legend>{{index .Tr "settings.webhooks.route_groups"}}</legend>
+  {{range .Groups}}
+  <label class="checkbox-row"><input type="checkbox" name="route_groups" value="{{.Value}}" {{if .Selected}}checked{{end}}><span>{{.Name}}{{if .Missing}} <span class="muted">· {{index $.Tr "settings.webhooks.route_missing"}}</span>{{end}}</span></label>
+  {{else}}
+  <p class="muted compact">{{index $.Tr "settings.maintenance.no_groups"}}</p>
+  {{end}}
+</fieldset>
+<fieldset class="checkbox-group" data-webhook-targets>
+  <legend>{{index .Tr "settings.webhooks.route_monitor_ids"}}</legend>
+  {{range .Monitors}}
+  <label class="checkbox-row"><input type="checkbox" name="route_monitor_ids" value="{{.Value}}" {{if .Selected}}checked{{end}}><span>{{if .Missing}}ID {{end}}{{.Name}}{{if .Missing}} <span class="muted">· {{index $.Tr "settings.webhooks.route_missing"}}</span>{{else if .Group}} <span class="muted">· {{.Group}}</span>{{end}}</span></label>
+  {{else}}
+  <p class="muted compact">{{index $.Tr "settings.maintenance.no_monitors"}}</p>
+  {{end}}
+</fieldset>
+<fieldset class="checkbox-group">
+  <legend>{{index .Tr "settings.webhooks.route_severities"}}</legend>
+  <label class="checkbox-row"><input type="checkbox" name="route_severities" value="down" {{if index .Severities "down"}}checked{{end}}><span>{{index .Tr "settings.webhooks.route_severity_down"}}</span></label>
+  <label class="checkbox-row"><input type="checkbox" name="route_severities" value="degraded" {{if index .Severities "degraded"}}checked{{end}}><span>{{index .Tr "settings.webhooks.route_severity_degraded"}}</span></label>
+  <label class="checkbox-row"><input type="checkbox" name="route_severities" value="recovery" {{if index .Severities "recovery"}}checked{{end}}><span>{{index .Tr "settings.webhooks.route_severity_recovery"}}</span></label>
+  <label class="checkbox-row"><input type="checkbox" name="route_severities" value="reminder" {{if index .Severities "reminder"}}checked{{end}}><span>{{index .Tr "settings.webhooks.route_severity_reminder"}}</span></label>
+</fieldset>
+<label class="checkbox-row">
+  <input type="checkbox" name="quiet_hours_enabled" {{if .QuietHours}}checked{{end}}>
+  <span>{{index .Tr "settings.webhooks.route_quiet_hours_enabled"}}</span>
+</label>
+<div class="inline-grid">
+  <label>
+    <span>{{index .Tr "settings.webhooks.route_quiet_hours_tz"}}</span>
+    <input type="text" name="quiet_hours_tz" value="{{.QuietTZ}}" maxlength="64" placeholder="Europe/Berlin">
+  </label>
+  <label>
+    <span>{{index .Tr "settings.webhooks.route_quiet_hours_start"}}</span>
+    <input type="text" name="quiet_hours_start" value="{{.QuietStart}}" placeholder="22:00" pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]">
+  </label>
+  <label>
+    <span>{{index .Tr "settings.webhooks.route_quiet_hours_end"}}</span>
+    <input type="text" name="quiet_hours_end" value="{{.QuietEnd}}" placeholder="07:00" pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]">
+  </label>
+</div>
+{{end}}
+
+{{define "page_scripts"}}
+<script src="/static/settings-webhooks.js?v={{$.AssetVersion}}" defer></script>
 {{end}}

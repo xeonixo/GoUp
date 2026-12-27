@@ -56,7 +56,7 @@ type pageData struct {
 	AdminUserRows                     []adminUserOverviewRow
 	AdminLocalUser                    store.LocalUser
 	AdminRemoteNodeRows               []adminRemoteNodeOverviewRow
-	AdminWebhookEndpoints             []store.WebhookEndpoint
+	Webhooks                          *webhookAdminView
 	NewWebhookSecret                  string
 	ProfileUser                       store.TenantUser
 	ProfileNotify                     store.UserNotificationSettings

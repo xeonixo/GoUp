@@ -29,6 +29,8 @@ type Route struct {
 	// MatchNone is set when the last target of the filter was deleted. Without it the empty
 	// filter would match all monitors.
 	MatchNone bool `json:"match_none,omitempty"`
+	// InvalidMonitorIDs are stored IDs no monitor can have. They never match; the settings show them.
+	InvalidMonitorIDs []int64 `json:"-"`
 }
 
 // QuietHours suppresses deliveries while local time in TZ is inside [Start, End).
@@ -89,6 +91,33 @@ func (r Route) Matches(monitorGroup string, monitorID int64, severity string, no
 		return false
 	}
 	return true
+}
+
+// Quiet hours fields as named by InvalidField.
+const (
+	QuietFieldTZ    = "tz"
+	QuietFieldStart = "start"
+	QuietFieldEnd   = "end"
+	QuietFieldRange = "range"
+)
+
+// InvalidField names the first value that keeps the quiet hours from ever applying, or "".
+func (q QuietHours) InvalidField() string {
+	if _, err := time.LoadLocation(strings.TrimSpace(q.TZ)); err != nil {
+		return QuietFieldTZ
+	}
+	start, ok := parseHHMM(q.Start)
+	if !ok {
+		return QuietFieldStart
+	}
+	end, ok := parseHHMM(q.End)
+	if !ok {
+		return QuietFieldEnd
+	}
+	if start == end {
+		return QuietFieldRange
+	}
+	return ""
 }
 
 func (r Route) matchesTarget(monitorGroup string, monitorID int64) bool {
@@ -184,25 +213,13 @@ func (r Route) HasSeverity(severity string) bool {
 	return false
 }
 
-// GroupsCSV joins groups for form value display.
-func (r Route) GroupsCSV() string {
-	return strings.Join(normalizeStrings(r.Groups, false), ", ")
-}
-
-// MonitorIDsCSV joins monitor IDs for form value display.
-func (r Route) MonitorIDsCSV() string {
-	if len(r.MonitorIDs) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(r.MonitorIDs))
-	for _, id := range uniqueIDs(r.MonitorIDs) {
-		parts = append(parts, strconv.FormatInt(id, 10))
-	}
-	return strings.Join(parts, ", ")
-}
-
 func normalize(r Route) Route {
 	r.Groups = normalizeStrings(r.Groups, false)
+	for _, id := range r.MonitorIDs {
+		if id <= 0 {
+			r.InvalidMonitorIDs = append(r.InvalidMonitorIDs, id)
+		}
+	}
 	r.MonitorIDs = uniqueIDs(r.MonitorIDs)
 	r.Severities = normalizeStrings(r.Severities, true)
 	if r.QuietHours != nil {
