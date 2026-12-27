@@ -50,36 +50,45 @@ WHERE total_checks > up_checks + down_checks + degraded_checks
 	return nil
 }
 
-// ensureMonitorResultLatestIndex keeps latest-result lookups on a single index
+// ensureMonitorResultHistoryIndex keeps latest-result lookups on a single index
 // seek. The hot queries are `WHERE monitor_id = ? ORDER BY checked_at DESC, id DESC LIMIT n`
 // (every check, and every monitor on each scheduler pass and dashboard refresh).
 // The previous index stopped at checked_at, so SQLite sorted every historical
 // row of that monitor into a temporary btree — a full read of the history,
 // spilled to disk, several times a second.
 //
-// Existing databases already have idx_monitor_results_monitor_checked_at.
-// Build the replacement first, then drop the redundant one so inserts do not
-// maintain both.
-func (s *Store) ensureMonitorResultLatestIndex(ctx context.Context) error {
+// status and latency_ms make it cover the P95 and latency chart queries. Without them SQLite fetched
+// each of the 10,000 results of a week from its own place in the file, which took seconds.
+//
+// Build the replacement first, then drop the older indexes so inserts do not maintain them.
+func (s *Store) ensureMonitorResultHistoryIndex(ctx context.Context) error {
 	var name string
 	err := s.db.QueryRowContext(ctx, `
-SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_monitor_results_latest'
+SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_monitor_results_history'
 `).Scan(&name)
 	if err == sql.ErrNoRows {
+		columns := "monitor_id, checked_at DESC, id DESC, status"
+		hasLatency, err := s.tableHasColumn(ctx, "monitor_results", "latency_ms")
+		if err != nil {
+			return err
+		}
+		if hasLatency {
+			columns += ", latency_ms"
+		}
 		// The one-time build sorts the whole history. The default container
 		// mounts /tmp as a 64MB tmpfs, which cannot hold that spill, so put
 		// the temporary files next to the database.
 		s.useDatabaseDirForTempFiles(ctx)
-		if _, err := s.db.ExecContext(ctx, `
-CREATE INDEX idx_monitor_results_latest
-ON monitor_results(monitor_id, checked_at DESC, id DESC)`); err != nil {
-			return fmt.Errorf("create latest monitor result index: %w", err)
+		if _, err := s.db.ExecContext(ctx, `CREATE INDEX idx_monitor_results_history ON monitor_results(`+columns+`)`); err != nil {
+			return fmt.Errorf("create monitor result history index: %w", err)
 		}
 	} else if err != nil {
-		return fmt.Errorf("check latest monitor result index: %w", err)
+		return fmt.Errorf("check monitor result history index: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_monitor_results_monitor_checked_at`); err != nil {
-		return fmt.Errorf("drop redundant monitor result index: %w", err)
+	for _, old := range []string{"idx_monitor_results_latest", "idx_monitor_results_monitor_checked_at"} {
+		if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS `+old); err != nil {
+			return fmt.Errorf("drop redundant monitor result index: %w", err)
+		}
 	}
 	return nil
 }

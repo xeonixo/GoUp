@@ -20,14 +20,14 @@ func TestLatestResultIndexSeeksInsteadOfSortingHistory(t *testing.T) {
 	defer st.Close()
 
 	indexes := monitorResultIndexes(t, st)
-	if _, ok := indexes["idx_monitor_results_latest"]; !ok {
+	if _, ok := indexes["idx_monitor_results_history"]; !ok {
 		t.Fatalf("missing latest-result index, got %v", indexes)
 	}
 	if _, ok := indexes["idx_monitor_results_monitor_checked_at"]; ok {
 		t.Fatal("redundant checked_at index still present; every insert would maintain it")
 	}
-	if !strings.Contains(strings.ToLower(indexes["idx_monitor_results_latest"]), "id") {
-		t.Fatalf("latest index must include id for a stable tie break, sql=%s", indexes["idx_monitor_results_latest"])
+	if !strings.Contains(strings.ToLower(indexes["idx_monitor_results_history"]), "id") {
+		t.Fatalf("latest index must include id for a stable tie break, sql=%s", indexes["idx_monitor_results_history"])
 	}
 
 	id, err := st.CreateMonitor(ctx, CreateMonitorParams{
@@ -86,6 +86,11 @@ func TestLatestResultIndexSeeksInsteadOfSortingHistory(t *testing.T) {
 SELECT status FROM monitor_results WHERE monitor_id = ? ORDER BY checked_at DESC, id DESC LIMIT 2`, id)
 	assertLatestResultSeek(t, statusPlan)
 
+	p95Plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, base), "\n")
+	if !strings.Contains(p95Plan, "COVERING INDEX idx_monitor_results_history") {
+		t.Fatalf("the P95 query reads every result from the table:\n%s", p95Plan)
+	}
+
 	snapshotPlan := explainQueryPlan(t, st, monitorSnapshotSelect+`ORDER BY m.sort_order ASC, m.id ASC`)
 	joined := strings.Join(snapshotPlan, "\n")
 	if strings.Contains(joined, "monitor_results") {
@@ -98,7 +103,7 @@ SELECT status FROM monitor_results WHERE monitor_id = ? ORDER BY checked_at DESC
 func assertLatestResultSeek(t *testing.T, plan []string) {
 	t.Helper()
 	joined := strings.Join(plan, "\n")
-	if !strings.Contains(joined, "idx_monitor_results_latest") {
+	if !strings.Contains(joined, "idx_monitor_results_history") {
 		t.Fatalf("plan does not use the latest-result index:\n%s", joined)
 	}
 	if strings.Contains(joined, "LAST TERM") {
@@ -142,7 +147,7 @@ INSERT INTO monitor_results (monitor_id, checked_at, status) VALUES (1, '2026-01
 	defer st.Close()
 
 	indexes := monitorResultIndexes(t, st)
-	if _, ok := indexes["idx_monitor_results_latest"]; !ok {
+	if _, ok := indexes["idx_monitor_results_history"]; !ok {
 		t.Fatalf("migration did not create the latest index, got %v", indexes)
 	}
 	if _, ok := indexes["idx_monitor_results_monitor_checked_at"]; ok {

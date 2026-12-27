@@ -115,13 +115,15 @@ LIMIT ?
 	return statuses, nil
 }
 
-// ListLatenciesSince returns up/degraded latencies (ms) of raw results since the given time.
-func (s *Store) ListLatenciesSince(ctx context.Context, monitorID int64, since time.Time) ([]int, error) {
-	rows, err := s.db.QueryContext(ctx, `
+const listLatenciesQuery = `
 SELECT latency_ms
 FROM monitor_results
 WHERE monitor_id = ? AND checked_at >= ? AND status IN ('up', 'degraded')
-`, monitorID, since.UTC())
+`
+
+// ListLatenciesSince returns up/degraded latencies (ms) of raw results since the given time.
+func (s *Store) ListLatenciesSince(ctx context.Context, monitorID int64, since time.Time) ([]int, error) {
+	rows, err := s.db.QueryContext(ctx, listLatenciesQuery, monitorID, since.UTC())
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return nil, nil

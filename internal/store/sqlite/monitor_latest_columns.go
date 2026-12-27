@@ -59,7 +59,7 @@ func (s *Store) backfillMonitorLatestResults(ctx context.Context) error {
 		return nil
 	}
 
-	// One index seek per monitor via idx_monitor_results_latest, instead of nine
+	// One index seek per monitor via idx_monitor_results_history, instead of nine
 	// correlated subqueries that re-walk history for each column.
 	_, err = s.db.ExecContext(ctx, `
 UPDATE monitors

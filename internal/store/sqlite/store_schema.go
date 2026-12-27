@@ -10,7 +10,7 @@ func (s *Store) initSchema(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
-	if err := s.ensureMonitorResultLatestIndex(ctx); err != nil {
+	if err := s.ensureMonitorResultHistoryIndex(ctx); err != nil {
 		return err
 	}
 	if err := s.ensureMonitorGroupColumn(ctx); err != nil {
