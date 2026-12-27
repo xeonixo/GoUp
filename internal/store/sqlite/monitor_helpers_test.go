@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -230,5 +231,130 @@ func TestMonitorMuteAndCertWarningDaysPersist(t *testing.T) {
 	monitors = byID()
 	if monitors[id].MutedUntil != nil || monitors[other].MutedUntil == nil {
 		t.Fatalf("unmute should only clear the selected monitor: %v / %v", monitors[id].MutedUntil, monitors[other].MutedUntil)
+	}
+}
+
+func TestValidateMonitorTargetHardening(t *testing.T) {
+	base := CreateMonitorParams{
+		Name: "monitor", Interval: time.Minute, Timeout: time.Second, Enabled: true,
+	}
+	status := func(value int) *int { return &value }
+	tests := []struct {
+		name    string
+		mutate  func(*CreateMonitorParams)
+		wantErr bool
+	}{
+		{name: "TCP trims valid target", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindTCP, "  example.com:443  ", monitor.TLSModeNone
+		}},
+		{name: "TCP rejects nonnumeric port", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindTCP, "example.com:https", monitor.TLSModeNone
+		}, wantErr: true},
+		{name: "TCP rejects zero port", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindTCP, "example.com:0", monitor.TLSModeNone
+		}, wantErr: true},
+		{name: "TCP rejects overflowing port", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindTCP, "example.com:65536", monitor.TLSModeNone
+		}, wantErr: true},
+		{name: "UDP rejects empty port", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindUDP, "example.com:", monitor.TLSMode("dns")
+		}, wantErr: true},
+		{name: "gRPC accepts 256 runes", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.GRPCService = monitor.KindGRPC, "example.com:443", monitor.TLSModeNone, strings.Repeat("ü", 256)
+		}},
+		{name: "gRPC rejects 257 runes", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.GRPCService = monitor.KindGRPC, "example.com:443", monitor.TLSModeNone, strings.Repeat("ü", 257)
+		}, wantErr: true},
+		{name: "WHOIS rejects control characters", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindWhois, "example.com\r\nhelp", monitor.TLSModeNone
+		}, wantErr: true},
+		{name: "WHOIS rejects trailing control characters", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindWhois, "example.com\r\n", monitor.TLSModeNone
+		}, wantErr: true},
+		{name: "WHOIS rejects wildcard", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindWhois, "*.example.com", monitor.TLSModeNone
+		}, wantErr: true},
+		{name: "WHOIS rejects IP literal", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindWhois, "192.0.2.1", monitor.TLSModeNone
+		}, wantErr: true},
+		{name: "ICMP rejects IPv4 with IPv6 family", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindICMP, "192.0.2.1", monitor.TLSModeSTARTTLS
+		}, wantErr: true},
+		{name: "ICMP rejects IPv6 with IPv4 family", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindICMP, "2001:db8::1", monitor.TLSModeTLS
+		}, wantErr: true},
+		{name: "HTTPS rejects low expected status", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.ExpectedStatusCode = monitor.KindHTTPS, "https://example.com", monitor.TLSModeTLS, status(99)
+		}, wantErr: true},
+		{name: "HTTPS rejects informational expected status", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.ExpectedStatusCode = monitor.KindHTTPS, "https://example.com", monitor.TLSModeTLS, status(100)
+		}, wantErr: true},
+		{name: "HTTPS rejects expected status below 200", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.ExpectedStatusCode = monitor.KindHTTPS, "https://example.com", monitor.TLSModeTLS, status(199)
+		}, wantErr: true},
+		{name: "HTTPS rejects high expected status", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.ExpectedStatusCode = monitor.KindHTTPS, "https://example.com", monitor.TLSModeTLS, status(600)
+		}, wantErr: true},
+		{name: "HTTPS accepts differently cased TLS mode", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode = monitor.KindHTTPS, "https://example.com", monitor.TLSMode("TLS")
+		}},
+		{name: "Prometheus accepts differently cased TLS mode", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.PromQuery = monitor.KindPrometheus, "https://prom.example.com", monitor.TLSMode(" TLS_IPV6 "), "up"
+		}},
+		{name: "heartbeat rejects long interval", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.Interval, p.Timeout = monitor.KindHeartbeat, HeartbeatTarget, monitor.TLSModeNone, 30*24*time.Hour+time.Second, 0
+		}, wantErr: true},
+		{name: "heartbeat rejects long grace", mutate: func(p *CreateMonitorParams) {
+			p.Kind, p.Target, p.TLSMode, p.Interval, p.Timeout = monitor.KindHeartbeat, HeartbeatTarget, monitor.TLSModeNone, time.Minute, 30*24*time.Hour+time.Second
+		}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params := base
+			tt.mutate(&params)
+			err := validateCreateMonitorParams(params)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPreviewMonitorNormalizesValidationTargets(t *testing.T) {
+	base := CreateMonitorParams{Name: "monitor", Interval: time.Minute, Timeout: time.Second, Enabled: true}
+
+	tcp := base
+	tcp.Kind, tcp.Target, tcp.TLSMode = monitor.KindTCP, "  example.com:443  ", monitor.TLSModeNone
+	item, err := PreviewMonitor(tcp)
+	if err != nil {
+		t.Fatalf("PreviewMonitor TCP: %v", err)
+	}
+	if item.Target != "example.com:443" {
+		t.Fatalf("TCP target = %q, want trimmed target", item.Target)
+	}
+
+	whois := base
+	whois.Kind, whois.Target, whois.TLSMode = monitor.KindWhois, "example.com.", monitor.TLSModeNone
+	item, err = PreviewMonitor(whois)
+	if err != nil {
+		t.Fatalf("PreviewMonitor WHOIS: %v", err)
+	}
+	if item.Target != "example.com" {
+		t.Fatalf("WHOIS target = %q, want trailing dot removed", item.Target)
+	}
+	invalidWhois := whois
+	invalidWhois.Target = "example.com\r\n"
+	if _, err = PreviewMonitor(invalidWhois); err == nil {
+		t.Fatal("PreviewMonitor accepted a WHOIS target with trailing control characters")
+	}
+
+	icmp := base
+	icmp.Kind, icmp.Target, icmp.TLSMode = monitor.KindICMP, "192.0.2.1", ""
+	item, err = PreviewMonitor(icmp)
+	if err != nil {
+		t.Fatalf("PreviewMonitor ICMP: %v", err)
+	}
+	if item.TLSMode != monitor.TLSModeNone {
+		t.Fatalf("ICMP TLS mode = %q, want %q", item.TLSMode, monitor.TLSModeNone)
 	}
 }
