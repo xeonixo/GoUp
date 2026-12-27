@@ -159,6 +159,17 @@ func (s *Server) handleAdminTenantSave(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/admin/tenants/"+id+"/edit?error="+url.QueryEscape("Tenant konnte nicht gespeichert werden"), http.StatusSeeOther)
 			return
 		}
+		if active && !tenant.Active {
+			// Reactivation: heartbeat monitors have seen no pings while the tenant was
+			// off. Without a rebase they would all alert "no heartbeat" at once.
+			if appStore, storeErr := s.tenantStores.StoreForTenant(r.Context(), tenantID); storeErr == nil {
+				if rebErr := appStore.RebaseStaleHeartbeats(r.Context()); rebErr != nil {
+					s.logger.Warn("rebase stale heartbeats after tenant reactivation failed", "tenant_id", tenantID, "error", rebErr)
+				}
+			} else {
+				s.logger.Warn("resolve tenant store after reactivation failed", "tenant_id", tenantID, "error", storeErr)
+			}
+		}
 		if err := s.controlStore.SetTenantRawResultRetentionDays(r.Context(), tenantID, rawResultRetentionDays); err != nil {
 			s.logger.Error("update tenant raw result retention failed", "error", err)
 			http.Redirect(w, r, "/admin/tenants/"+id+"/edit?error="+url.QueryEscape("Tenant konnte nicht gespeichert werden"), http.StatusSeeOther)

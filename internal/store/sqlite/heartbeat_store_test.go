@@ -755,3 +755,48 @@ func TestHeartbeatDispatchSkipsSideEffectsAfterGenerationChange(t *testing.T) {
 		})
 	}
 }
+
+// Reactivating a tenant must not flood "no heartbeat" alerts for the offline time:
+// the rebase clears ping state that lies before the monitor's own deadline and keeps
+// pings that are still inside their window.
+func TestRebaseStaleHeartbeatsOnReactivation(t *testing.T) {
+	ctx := context.Background()
+	st := openHeartbeatTestStore(t)
+
+	staleID, err := st.CreateMonitor(ctx, heartbeatParams("stale"))
+	if err != nil {
+		t.Fatalf("create stale: %v", err)
+	}
+	freshID, err := st.CreateMonitor(ctx, heartbeatParams("fresh"))
+	if err != nil {
+		t.Fatalf("create fresh: %v", err)
+	}
+	// Deadline for 24h interval + 5m timeout is far beyond a day; stale lies before it.
+	staleAt := time.Now().UTC().Add(-48 * time.Hour)
+	freshAt := time.Now().UTC()
+	if _, err := st.db.ExecContext(ctx, `UPDATE monitors SET last_heartbeat_at = ?, last_heartbeat_ok = 0 WHERE id IN (?, ?)`, staleAt, staleID, freshID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `UPDATE monitors SET last_heartbeat_at = ? WHERE id = ?`, freshAt, freshID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.RebaseStaleHeartbeats(ctx); err != nil {
+		t.Fatalf("rebase: %v", err)
+	}
+
+	var staleNull bool
+	if err := st.db.QueryRowContext(ctx, `SELECT last_heartbeat_at IS NULL FROM monitors WHERE id = ?`, staleID).Scan(&staleNull); err != nil {
+		t.Fatal(err)
+	}
+	if !staleNull {
+		t.Fatal("stale heartbeat state was not rebased")
+	}
+	var freshNull bool
+	if err := st.db.QueryRowContext(ctx, `SELECT last_heartbeat_at IS NULL FROM monitors WHERE id = ?`, freshID).Scan(&freshNull); err != nil {
+		t.Fatal(err)
+	}
+	if freshNull {
+		t.Fatal("fresh ping must be kept")
+	}
+}

@@ -406,3 +406,50 @@ WHERE id = ? AND kind = 'heartbeat'`, token, time.Now().UTC(), monitorID)
 	}
 	return token, nil
 }
+
+// RebaseStaleHeartbeats clears the ping state of heartbeat monitors whose stored ping
+// lies before their own deadline (same rule as rebaseStaleHeartbeat, but for every
+// heartbeat monitor). A freshly reactivated tenant starts with clean windows instead of
+// a flood of "no heartbeat" alerts for the time it was deactivated.
+func (s *Store) RebaseStaleHeartbeats(ctx context.Context) error {
+	now := time.Now().UTC()
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, interval_seconds, timeout_seconds, last_heartbeat_at FROM monitors
+WHERE kind = 'heartbeat' AND last_heartbeat_at IS NOT NULL`)
+	if err != nil {
+		return fmt.Errorf("load heartbeat monitors for rebase: %w", err)
+	}
+	var staleIDs []int64
+	for rows.Next() {
+		var (
+			id              int64
+			intervalSeconds int
+			timeoutSeconds  int
+			lastAt          time.Time
+		)
+		if err := rows.Scan(&id, &intervalSeconds, &timeoutSeconds, &lastAt); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan heartbeat monitor for rebase: %w", err)
+		}
+		deadline := monitor.HeartbeatDeadline(monitor.Monitor{
+			Interval: time.Duration(intervalSeconds) * time.Second,
+			Timeout:  time.Duration(timeoutSeconds) * time.Second,
+		})
+		if now.Sub(lastAt.UTC()) > deadline {
+			staleIDs = append(staleIDs, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate heartbeat monitors for rebase: %w", err)
+	}
+	rows.Close()
+	for _, id := range staleIDs {
+		if _, err := s.db.ExecContext(ctx, `
+UPDATE monitors SET last_heartbeat_at = NULL, last_heartbeat_ok = 1
+WHERE id = ? AND kind = 'heartbeat'`, id); err != nil {
+			return fmt.Errorf("rebase heartbeat state: %w", err)
+		}
+	}
+	return nil
+}
