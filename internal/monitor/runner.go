@@ -148,9 +148,15 @@ func (r *Runner) dueSnapshots(snapshots []Snapshot, now time.Time) []dueSnapshot
 		interval := normalizedMonitorInterval(snapshot.Monitor.ScheduleInterval())
 		state := r.schedule[monitorID]
 		if state == nil {
+			nextDue := CascadedDueAtOrAfter(monitorID, interval, now)
+			if snapshot.LastResult == nil {
+				// A monitor that was never checked runs now instead of waiting for its hashed
+				// slot, which for a daily interval is up to a day away.
+				nextDue = now
+			}
 			state = &monitorScheduleState{
 				interval: interval,
-				nextDue:  CascadedDueAtOrAfter(monitorID, interval, now),
+				nextDue:  nextDue,
 			}
 			r.schedule[monitorID] = state
 		} else if state.interval != interval {
@@ -158,6 +164,13 @@ func (r *Runner) dueSnapshots(snapshots []Snapshot, now time.Time) []dueSnapshot
 			if !state.inFlight {
 				state.nextDue = CascadedDueAtOrAfter(monitorID, interval, now)
 			}
+		}
+
+		// A clock that was set back (a wrong RTC corrected by NTP) leaves the wall-clock nextDue
+		// far in the future. Re-derive it, or the monitor stays unchecked until real time catches
+		// up - with a year-ahead clock, for a year.
+		if state.nextDue.After(now.Add(interval)) {
+			state.nextDue = CascadedDueAtOrAfter(monitorID, interval, now)
 		}
 
 		if state.inFlight {
