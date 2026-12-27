@@ -19,15 +19,15 @@ func TestAPIV1AuthScopesAndCRUD(t *testing.T) {
 	env := newStatusTestEnv(t)
 	ctx := context.Background()
 
-	readPlain, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "read", store.APITokenScopeMonitorsRead, "admin", 0)
+	readPlain, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "read", store.APITokenScopeMonitorsRead, "admin", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writePlain, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0)
+	writePlain, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	metricsPlain, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "metrics", store.APITokenScopeMetrics, "admin", 0)
+	metricsPlain, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "metrics", store.APITokenScopeMetrics, "admin", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestAPIV1AuthScopesAndCRUD(t *testing.T) {
 func TestAPIV1MonitorKeepsSecureTLSDefault(t *testing.T) {
 	env := newStatusTestEnv(t)
 	ctx := context.Background()
-	token, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0)
+	token, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -193,6 +193,8 @@ var flashMessageTranslationKeys = map[string]string{
 	"VAPID rotation requires confirmation":                                                         "flash.vapid_confirmation_required",
 
 	"Der Issuer ist neu. Gib auch das Client Secret dieses Issuers ein, es wurde nichts gespeichert.": "flash.provider_issuer_needs_secret",
+	"Das ist der letzte Admin des Tenants. Mach zuerst jemand anderen zum Admin.":                     "flash.last_tenant_admin",
+	"Lokaler Benutzer erstellt. Die gelöschte lokale Anmeldung ist damit wieder aktiv.":               "flash.local_user_created_login_enabled",
 }
 
 // flashMessagePrefixKeys maps messages that end in a detail (error text, path); the translation

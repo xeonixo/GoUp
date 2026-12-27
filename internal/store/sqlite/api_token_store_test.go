@@ -20,7 +20,7 @@ func TestAPITokenExpiryAndRotate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plain, tok, err := cp.CreateAPIToken(ctx, tenant.ID, "temp", APITokenScopeMetrics, "admin", 1)
+	plain, tok, err := cp.CreateAPIToken(ctx, tenant.ID, "temp", APITokenScopeMetrics, "admin", 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,11 +43,11 @@ func TestAPITokenExpiryAndRotate(t *testing.T) {
 		t.Fatal("expired token must not authenticate")
 	}
 
-	plain2, tok2, err := cp.CreateAPIToken(ctx, tenant.ID, "rot", APITokenScopeMetrics, "admin", 7)
+	plain2, tok2, err := cp.CreateAPIToken(ctx, tenant.ID, "rot", APITokenScopeMetrics, "admin", 0, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotated, next, err := cp.RotateAPIToken(ctx, tenant.ID, tok2.ID, "admin")
+	rotated, next, err := cp.RotateAPIToken(ctx, tenant.ID, tok2.ID, "admin", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,11 +75,11 @@ func TestAPITokenScopeImplication(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writePlain, _, err := cp.CreateAPIToken(ctx, tenant.ID, "write", APITokenScopeMonitorsWrite, "admin", 0)
+	writePlain, _, err := cp.CreateAPIToken(ctx, tenant.ID, "write", APITokenScopeMonitorsWrite, "admin", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readPlain, _, err := cp.CreateAPIToken(ctx, tenant.ID, "read", APITokenScopeMonitorsRead, "admin", 0)
+	readPlain, _, err := cp.CreateAPIToken(ctx, tenant.ID, "read", APITokenScopeMonitorsRead, "admin", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

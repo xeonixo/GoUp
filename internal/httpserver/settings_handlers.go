@@ -45,6 +45,7 @@ func (s *Server) handleSettingsUsers(w http.ResponseWriter, r *http.Request) {
 		AdminTenant:        tenant,
 		AdminTenantUsers:   tenantUsers,
 		BlockedTenantUsers: blockedUsers,
+		UserTokenCount:     userTokenCount(r),
 		AppBase:            s.tenantAppBase(r),
 		Notice:             strings.TrimSpace(r.URL.Query().Get("notice")),
 		Error:              strings.TrimSpace(r.URL.Query().Get("error")),
@@ -75,9 +76,10 @@ func (s *Server) handleSettingsUserRoleSave(w http.ResponseWriter, r *http.Reque
 	}
 
 	role := strings.TrimSpace(r.FormValue("role"))
+	tokens := s.userTokenQuery(r, user.TenantID, userID, role)
 	if err := s.controlStore.UpdateTenantUserRole(r.Context(), user.TenantID, userID, role); err != nil {
 		s.logger.Error("settings users update role failed", "tenant_id", user.TenantID, "user_id", userID, "error", err)
-		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?error="+url.QueryEscape("Rolle konnte nicht aktualisiert werden"), http.StatusSeeOther)
+		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?error="+url.QueryEscape(localUserSaveErrorMessage(err, "Rolle konnte nicht aktualisiert werden")), http.StatusSeeOther)
 		return
 	}
 	if userID == user.UserID {
@@ -87,7 +89,7 @@ func (s *Server) handleSettingsUserRoleSave(w http.ResponseWriter, r *http.Reque
 	}
 
 	s.writeAudit(r, "tenant_user.role_update", "tenant", user.TenantID, fmt.Sprintf("user_id=%d role=%s", userID, role))
-	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Rolle aktualisiert"), http.StatusSeeOther)
+	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Rolle aktualisiert")+tokens, http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsUserRemove(w http.ResponseWriter, r *http.Request) {
@@ -113,14 +115,15 @@ func (s *Server) handleSettingsUserRemove(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	tokens := s.userTokenQuery(r, user.TenantID, userID, "")
 	if err := s.controlStore.RemoveUserFromTenant(r.Context(), user.TenantID, userID); err != nil {
 		s.logger.Error("settings users remove failed", "tenant_id", user.TenantID, "user_id", userID, "error", err)
-		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?error="+url.QueryEscape("Benutzer konnte nicht entfernt werden"), http.StatusSeeOther)
+		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?error="+url.QueryEscape(localUserSaveErrorMessage(err, "Benutzer konnte nicht entfernt werden")), http.StatusSeeOther)
 		return
 	}
 
 	s.writeAudit(r, "tenant_user.remove", "tenant", user.TenantID, fmt.Sprintf("user_id=%d", userID))
-	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Benutzer entfernt"), http.StatusSeeOther)
+	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Benutzer entfernt")+tokens, http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsLocalUserForm(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +201,7 @@ func (s *Server) handleSettingsLocalUserSave(w http.ResponseWriter, r *http.Requ
 		role = "viewer"
 	}
 
-	if _, err := s.controlStore.UpsertAuthProvider(r.Context(), user.TenantID, "local-primary", "local", "Local Login", "", ""); err != nil {
+	if _, err := s.controlStore.EnsureLocalAuthProvider(r.Context(), user.TenantID, false); err != nil {
 		s.logger.Error("settings ensure local auth provider failed", "tenant_id", user.TenantID, "error", err)
 		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?error="+url.QueryEscape("Lokaler Provider konnte nicht angelegt werden"), http.StatusSeeOther)
 		return
@@ -216,7 +219,7 @@ func (s *Server) handleSettingsLocalUserSave(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		s.writeAudit(r, "local_user.create", "tenant", user.TenantID, fmt.Sprintf("login=%s email=%s source=settings", loginName, email))
-		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Lokaler Benutzer erstellt"), http.StatusSeeOther)
+		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape(s.localUserCreatedNotice(r, user.TenantID)), http.StatusSeeOther)
 		return
 	}
 
@@ -225,6 +228,7 @@ func (s *Server) handleSettingsLocalUserSave(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid user id", http.StatusBadRequest)
 		return
 	}
+	tokens := s.userTokenQuery(r, user.TenantID, userID, role)
 	_, err = s.controlStore.UpdateLocalUserForTenant(r.Context(), user.TenantID, userID, loginName, password, email, displayName, role)
 	if err != nil {
 		s.logger.Error("settings update local user failed", "tenant_id", user.TenantID, "user_id", userID, "error", err)
@@ -240,7 +244,7 @@ func (s *Server) handleSettingsLocalUserSave(w http.ResponseWriter, r *http.Requ
 	}
 
 	s.writeAudit(r, "local_user.update", "tenant", user.TenantID, fmt.Sprintf("user_id=%d login=%s source=settings", userID, loginName))
-	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Lokaler Benutzer gespeichert"), http.StatusSeeOther)
+	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Lokaler Benutzer gespeichert")+tokens, http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsLocalUserDelete(w http.ResponseWriter, r *http.Request) {
@@ -266,14 +270,15 @@ func (s *Server) handleSettingsLocalUserDelete(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	tokens := s.userTokenQuery(r, user.TenantID, userID, "")
 	if err := s.controlStore.DeleteLocalUserFromTenant(r.Context(), user.TenantID, userID); err != nil {
 		s.logger.Error("settings delete local user failed", "tenant_id", user.TenantID, "user_id", userID, "error", err)
-		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?error="+url.QueryEscape("Lokaler Benutzer konnte nicht entfernt werden"), http.StatusSeeOther)
+		http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?error="+url.QueryEscape(localUserSaveErrorMessage(err, "Lokaler Benutzer konnte nicht entfernt werden")), http.StatusSeeOther)
 		return
 	}
 
 	s.writeAudit(r, "local_user.delete", "tenant", user.TenantID, fmt.Sprintf("user_id=%d source=settings", userID))
-	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Lokaler Benutzer entfernt"), http.StatusSeeOther)
+	http.Redirect(w, r, s.tenantAppBase(r)+"settings/users?notice="+url.QueryEscape("Lokaler Benutzer entfernt")+tokens, http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsUserUnblock(w http.ResponseWriter, r *http.Request) {

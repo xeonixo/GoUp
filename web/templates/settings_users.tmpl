@@ -4,6 +4,7 @@
 
   {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
   {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+  {{if .UserTokenCount}}<div class="notice warning" role="status">{{printf (index $.Translations "settings.users.tokens_left") .UserTokenCount}} <a href="{{$.AppBase}}settings/status-page#api-tokens">{{index $.Translations "settings.users.tokens_link"}}</a></div>{{end}}
 
   <div class="admin-header settings-header">
     <div>

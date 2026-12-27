@@ -53,6 +53,7 @@ type pageData struct {
 	AdminLocalUsers                   []store.LocalUser
 	AdminTenantUsers                  []store.TenantUser
 	BlockedTenantUsers                []store.TenantUser
+	UserTokenCount                    int
 	AdminUserRows                     []adminUserOverviewRow
 	AdminLocalUser                    store.LocalUser
 	AdminRemoteNodeRows               []adminRemoteNodeOverviewRow

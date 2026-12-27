@@ -135,7 +135,7 @@
   {{end}}
 
   <section class="card stack settings-panel">
-    <h2>{{index $.Translations "settings.status_page.tokens_title"}}</h2>
+    <h2 id="api-tokens">{{index $.Translations "settings.status_page.tokens_title"}}</h2>
     <p class="muted compact">{{index $.Translations "settings.status_page.tokens_hint"}}</p>
 
     {{if $sp.NewToken}}

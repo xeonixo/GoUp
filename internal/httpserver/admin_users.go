@@ -44,6 +44,7 @@ func (s *Server) handleAdminLocalUsersList(w http.ResponseWriter, r *http.Reques
 		AdminTenant:        tenant,
 		AdminTenantUsers:   tenantUsers,
 		BlockedTenantUsers: blockedUsers,
+		UserTokenCount:     userTokenCount(r),
 		Notice:             strings.TrimSpace(r.URL.Query().Get("notice")),
 		Error:              strings.TrimSpace(r.URL.Query().Get("error")),
 	})
@@ -127,7 +128,7 @@ func (s *Server) handleAdminLocalUserSave(w http.ResponseWriter, r *http.Request
 		role = "viewer"
 	}
 
-	if _, err := s.controlStore.UpsertAuthProvider(r.Context(), tenantID, "local-primary", "local", "Local Login", "", ""); err != nil {
+	if _, err := s.controlStore.EnsureLocalAuthProvider(r.Context(), tenantID, false); err != nil {
 		s.logger.Error("ensure local auth provider failed", "tenant_id", tenantID, "error", err)
 		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?error=%s", tenantID, url.QueryEscape("Lokaler Provider konnte nicht angelegt werden")), http.StatusSeeOther)
 		return
@@ -145,7 +146,7 @@ func (s *Server) handleAdminLocalUserSave(w http.ResponseWriter, r *http.Request
 			return
 		}
 		s.writeAudit(r, "local_user.create", "tenant", tenantID, fmt.Sprintf("login=%s email=%s", loginName, email))
-		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape("Lokaler Benutzer erstellt")), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape(s.localUserCreatedNotice(r, tenantID))), http.StatusSeeOther)
 		return
 	}
 
@@ -155,6 +156,7 @@ func (s *Server) handleAdminLocalUserSave(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	tokens := s.userTokenQuery(r, tenantID, userID, role)
 	_, err = s.controlStore.UpdateLocalUserForTenant(r.Context(), tenantID, userID, loginName, password, email, displayName, role)
 	if err != nil {
 		s.logger.Error("update local user failed", "tenant_id", tenantID, "user_id", userID, "error", err)
@@ -163,7 +165,7 @@ func (s *Server) handleAdminLocalUserSave(w http.ResponseWriter, r *http.Request
 	}
 	s.writeAudit(r, "local_user.update", "tenant", tenantID, fmt.Sprintf("user_id=%d login=%s", userID, loginName))
 
-	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape("Lokaler Benutzer gespeichert")), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape("Lokaler Benutzer gespeichert")+tokens), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminLocalUserDelete(w http.ResponseWriter, r *http.Request) {
@@ -185,14 +187,15 @@ func (s *Server) handleAdminLocalUserDelete(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	tokens := s.userTokenQuery(r, tenantID, userID, "")
 	if err := s.controlStore.DeleteLocalUserFromTenant(r.Context(), tenantID, userID); err != nil {
 		s.logger.Error("delete local user failed", "tenant_id", tenantID, "user_id", userID, "error", err)
-		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?error=%s", tenantID, url.QueryEscape("Lokaler Benutzer konnte nicht entfernt werden")), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?error=%s", tenantID, url.QueryEscape(localUserSaveErrorMessage(err, "Lokaler Benutzer konnte nicht entfernt werden"))), http.StatusSeeOther)
 		return
 	}
 	s.writeAudit(r, "local_user.delete", "tenant", tenantID, fmt.Sprintf("user_id=%d", userID))
 
-	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape("Lokaler Benutzer entfernt")), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape("Lokaler Benutzer entfernt")+tokens), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminTenantUserRemove(w http.ResponseWriter, r *http.Request) {
@@ -214,14 +217,15 @@ func (s *Server) handleAdminTenantUserRemove(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	tokens := s.userTokenQuery(r, tenantID, userID, "")
 	if err := s.controlStore.RemoveUserFromTenant(r.Context(), tenantID, userID); err != nil {
 		s.logger.Error("remove tenant user failed", "tenant_id", tenantID, "user_id", userID, "error", err)
-		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?error=%s", tenantID, url.QueryEscape("Benutzer konnte nicht entfernt werden")), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?error=%s", tenantID, url.QueryEscape(localUserSaveErrorMessage(err, "Benutzer konnte nicht entfernt werden"))), http.StatusSeeOther)
 		return
 	}
 	s.writeAudit(r, "tenant_user.remove", "tenant", tenantID, fmt.Sprintf("user_id=%d", userID))
 
-	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape("Benutzer entfernt")), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/admin/tenants/%d/local-users?notice=%s", tenantID, url.QueryEscape("Benutzer entfernt")+tokens), http.StatusSeeOther)
 }
 
 // localUserSaveErrorMessage maps validation errors to user-facing messages;
@@ -230,7 +234,46 @@ func localUserSaveErrorMessage(err error, fallback string) string {
 	if errors.Is(err, store.ErrPasswordTooShort) {
 		return fmt.Sprintf("Das Passwort muss mindestens %d Zeichen haben", store.MinLocalPasswordLength)
 	}
+	if errors.Is(err, store.ErrLastTenantAdmin) {
+		return "Das ist der letzte Admin des Tenants. Mach zuerst jemand anderen zum Admin."
+	}
 	return fallback
+}
+
+// localUserCreatedNotice also turns a deleted local login on again: the new
+// account would be useless without it.
+func (s *Server) localUserCreatedNotice(r *http.Request, tenantID int64) string {
+	notice := "Lokaler Benutzer erstellt"
+	enabled, err := s.controlStore.EnsureLocalAuthProvider(r.Context(), tenantID, true)
+	if err != nil {
+		s.logger.Error("enable local auth provider failed", "tenant_id", tenantID, "error", err)
+	}
+	if enabled {
+		notice = "Lokaler Benutzer erstellt. Die gelöschte lokale Anmeldung ist damit wieder aktiv."
+	}
+	return notice
+}
+
+// userTokenQuery returns the redirect parameter with the number of API tokens
+// the user created, empty if there are none or newRole keeps the user an admin.
+// Call it before the change: a removed user can no longer be matched.
+func (s *Server) userTokenQuery(r *http.Request, tenantID, userID int64, newRole string) string {
+	if store.NormalizeTenantRole(newRole) == "admin" {
+		return ""
+	}
+	count, err := s.controlStore.CountAPITokensCreatedBy(r.Context(), tenantID, userID)
+	if err != nil {
+		s.logger.Error("count api tokens of user failed", "tenant_id", tenantID, "user_id", userID, "error", err)
+	}
+	if count == 0 {
+		return ""
+	}
+	return "&tokens=" + strconv.Itoa(count)
+}
+
+func userTokenCount(r *http.Request) int {
+	count, _ := strconv.Atoi(r.URL.Query().Get("tokens"))
+	return max(count, 0)
 }
 
 func (s *Server) handleAdminTenantUserUnblock(w http.ResponseWriter, r *http.Request) {

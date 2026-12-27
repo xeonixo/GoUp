@@ -208,6 +208,11 @@ WHERE id = ?
 		return LocalUser{}, fmt.Errorf("update local user profile: %w", err)
 	}
 
+	if role != "admin" {
+		if err := ensureOtherTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+			return LocalUser{}, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 UPDATE tenant_memberships
 SET role = ?, session_version = session_version + 1, updated_at = ?
@@ -253,7 +258,17 @@ func (s *ControlPlaneStore) UpdateTenantUserRole(ctx context.Context, tenantID, 
 	}
 	role = normalized
 
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tenant user role transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if role != "admin" {
+		if err := ensureOtherTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+			return err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `
 UPDATE tenant_memberships
 SET role = ?, session_version = session_version + 1, updated_at = ?
 WHERE tenant_id = ? AND user_id = ?
@@ -267,6 +282,9 @@ WHERE tenant_id = ? AND user_id = ?
 	}
 	if affected == 0 {
 		return sql.ErrNoRows
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit tenant user role: %w", err)
 	}
 	return nil
 }

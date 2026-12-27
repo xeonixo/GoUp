@@ -212,7 +212,7 @@ func (e *secEnv) seed(tn *secTenant, extra int) {
 	must(e.cp.SaveTenantNotificationEndpointSecret(ctx, tn.ID, tn.webhookID, webhooknotify.NotificationKind, tn.mark+"-hook-secret"))
 
 	for _, scope := range []string{store.APITokenScopeMetrics, store.APITokenScopeMonitorsRead, store.APITokenScopeMonitorsWrite} {
-		plain, token, err := e.cp.CreateAPIToken(ctx, tn.ID, tn.mark+" "+scope, scope, tn.mark, 0)
+		plain, token, err := e.cp.CreateAPIToken(ctx, tn.ID, tn.mark+" "+scope, scope, tn.mark, 0, 0)
 		must(err)
 		tn.tokens[scope], tn.tokenIDs[scope] = plain, token.ID
 	}
