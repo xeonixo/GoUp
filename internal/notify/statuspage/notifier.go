@@ -2,27 +2,31 @@ package statuspage
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/smtp"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"goup/internal/monitor"
+	"goup/internal/notify/delivery"
+	emailnotify "goup/internal/notify/email"
 	store "goup/internal/store/sqlite"
 	"goup/web"
 )
 
 const (
-	EndpointKind          = "status_page_email"
-	EndpointName          = "status-page-subscriptions"
-	EventType             = "status_page_incident_email"
-	defaultEmailLanguage  = "en"
+	EndpointKind         = "status_page_email"
+	EndpointName         = "status-page-subscriptions"
+	EventType            = "status_page_incident_email"
+	defaultEmailLanguage = "en"
 )
 
 type subscriptionStore interface {
+	GetStatusPageSettings(ctx context.Context) (store.StatusPageSettings, error)
 	ListConfirmedStatusPageSubscribersForMonitor(ctx context.Context, monitorID int64) ([]store.StatusPageSubscription, error)
 	StatusPageDisplayNameForMonitor(ctx context.Context, monitorID int64) (string, bool, error)
 }
@@ -39,7 +43,7 @@ type Notifier struct {
 	endpointID   int64
 	baseURL      string
 	tenantSlug   string
-	sendMail     func(cfg store.GlobalSMTPDeliveryConfig, to, subject, body string) error
+	sendMail     func(ctx context.Context, cfg store.GlobalSMTPDeliveryConfig, m emailnotify.Message) error
 }
 
 func NewNotifier(controlStore smtpSource, appStore subscriptionStore, endpointID int64, baseURL, tenantSlug string) *Notifier {
@@ -49,7 +53,7 @@ func NewNotifier(controlStore smtpSource, appStore subscriptionStore, endpointID
 		endpointID:   endpointID,
 		baseURL:      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		tenantSlug:   strings.TrimSpace(tenantSlug),
-		sendMail:     sendPlainSMTPMail,
+		sendMail:     emailnotify.Send,
 	}
 }
 
@@ -82,6 +86,13 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 		return monitor.ErrNoRecipients
 	}
 
+	settings, err := n.appStore.GetStatusPageSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !settings.Enabled {
+		return monitor.ErrNoRecipients
+	}
 	displayName, onPage, err := n.appStore.StatusPageDisplayNameForMonitor(ctx, transition.Monitor.ID)
 	if err != nil {
 		return err
@@ -114,16 +125,35 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 		statusURL = n.baseURL + "/" + n.tenantSlug + "/status"
 	}
 
-	var sendErrors []string
-	for _, sub := range subscribers {
-		tr := translationsForLanguage(sub.Language)
-		subject, body := buildIncidentMail(transition, displayName, statusURL, sub.UnsubscribeTokenHash, n.tenantSlug, n.baseURL, tr)
-		if err := n.sendMail(deliveryCfg, sub.Email, subject, body); err != nil {
-			sendErrors = append(sendErrors, sub.Email+": "+err.Error())
-		}
+	// Known limit: one connection per mail, three at a time. Long lists take several retry sweeps; send
+	// several mails per connection if that becomes too slow.
+	var rejected, sent atomic.Int64
+	err = delivery.Each(ctx, delivery.SharedServer, subscribers,
+		func(sub store.StatusPageSubscription) string {
+			return delivery.Key(EventType, n.tenantSlug, sub.ID, transition)
+		},
+		func(ctx context.Context, sub store.StatusPageSubscription) error {
+			tr := translationsForLanguage(sub.Language)
+			subject, body := buildIncidentMail(transition, displayName, statusURL, sub.UnsubscribeTokenHash, n.tenantSlug, n.baseURL, tr)
+			err := n.sendMail(ctx, deliveryCfg, emailnotify.Message{To: sub.Email, Subject: subject, Body: body})
+			if err == nil {
+				sent.Add(1)
+				return nil
+			}
+			// A permanently rejected address is not worth a retry. It only fails the delivery if no
+			// subscriber could be reached at all.
+			if errors.Is(err, emailnotify.ErrRecipientRejected) {
+				rejected.Add(1)
+				slog.Warn("mail server rejects a status page subscriber", "tenant", n.tenantSlug, "subscription_id", sub.ID, "error", err)
+				return nil
+			}
+			return fmt.Errorf("%s: %w", sub.Email, err)
+		})
+	if err != nil {
+		return fmt.Errorf("status page email delivery failed: %w", err)
 	}
-	if len(sendErrors) > 0 {
-		return fmt.Errorf("status page email delivery failed: %s", strings.Join(sendErrors, "; "))
+	if rejected.Load() > 0 && sent.Load() == 0 {
+		return fmt.Errorf("status page email delivery failed: the mail server rejects every subscriber address")
 	}
 	return nil
 }
@@ -216,103 +246,4 @@ func translationsForLanguage(language string) map[string]string {
 		merged[k] = v
 	}
 	return merged
-}
-
-func sanitizeHeader(value string) string {
-	return strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(value)
-}
-
-func sendPlainSMTPMail(cfg store.GlobalSMTPDeliveryConfig, to, subject, body string) error {
-	to = strings.TrimSpace(to)
-	if to == "" {
-		return fmt.Errorf("recipient is required")
-	}
-	host := strings.TrimSpace(cfg.Settings.Host)
-	port := cfg.Settings.Port
-	if host == "" || port <= 0 {
-		return fmt.Errorf("smtp host/port not configured")
-	}
-	fromEmail := sanitizeHeader(cfg.Settings.FromEmail)
-	fromName := sanitizeHeader(cfg.Settings.FromName)
-	to = sanitizeHeader(to)
-	subject = sanitizeHeader(subject)
-	if strings.ContainsAny(to+subject+fromEmail+fromName, "\r\n\x00") {
-		return fmt.Errorf("invalid header value")
-	}
-	fromHeader := fromEmail
-	if strings.TrimSpace(fromName) != "" {
-		fromHeader = fmt.Sprintf("%s <%s>", fromName, fromEmail)
-	}
-	body = strings.ReplaceAll(strings.ReplaceAll(body, "\x00", ""), "\r\n", "\n")
-	body = strings.ReplaceAll(body, "\r", "\n")
-	msg := strings.Join([]string{
-		"From: " + fromHeader,
-		"To: " + to,
-		"Subject: " + subject,
-		"MIME-Version: 1.0",
-		"Content-Type: text/plain; charset=UTF-8",
-		"",
-		body,
-	}, "\r\n")
-	addr := fmt.Sprintf("%s:%d", host, port)
-	auth := smtp.PlainAuth("", cfg.Settings.Username, cfg.Password, host)
-
-	send := func(client *smtp.Client) error {
-		if cfg.Settings.Username != "" || cfg.Password != "" {
-			if ok, _ := client.Extension("AUTH"); ok {
-				if err := client.Auth(auth); err != nil {
-					return err
-				}
-			}
-		}
-		if err := client.Mail(fromEmail); err != nil {
-			return err
-		}
-		if err := client.Rcpt(to); err != nil {
-			return err
-		}
-		wc, err := client.Data()
-		if err != nil {
-			return err
-		}
-		if _, err := wc.Write([]byte(msg)); err != nil {
-			_ = wc.Close()
-			return err
-		}
-		if err := wc.Close(); err != nil {
-			return err
-		}
-		return client.Quit()
-	}
-
-	switch strings.ToLower(strings.TrimSpace(cfg.Settings.TLSMode)) {
-	case "tls":
-		conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: host})
-		if err != nil {
-			return err
-		}
-		defer conn.Close()
-		client, err := smtp.NewClient(conn, host)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-		return send(client)
-	case "none", "starttls":
-		client, err := smtp.Dial(addr)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-		if strings.ToLower(strings.TrimSpace(cfg.Settings.TLSMode)) == "starttls" {
-			if ok, _ := client.Extension("STARTTLS"); ok {
-				if err := client.StartTLS(&tls.Config{ServerName: host}); err != nil {
-					return err
-				}
-			}
-		}
-		return send(client)
-	default:
-		return fmt.Errorf("unsupported smtp tls mode")
-	}
 }
