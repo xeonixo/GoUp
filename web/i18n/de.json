@@ -1492,6 +1492,7 @@
   "flash.webhook_url_credentials": "Die Webhook-URL darf keine Zugangsdaten enthalten",
   "flash.webhook_url_host": "In der Webhook-URL fehlt der Hostname",
   "flash.webhook_url_blocked": "Diese Webhook-Adresse ist gesperrt, weil sie auf ein internes Netz zeigt",
+  "flash.monitors_imported_local": "{count} Monitor(e) importiert. Davon werden {local} lokal geprüft, weil ihre Remote-Node nicht existiert.",
   "channel_alert.email": "E-Mail",
   "channel_alert.broken.title": "{channel} stellt keine Benachrichtigungen zu",
   "channel_alert.broken.text": "Seit {since} ist über {channel} keine Benachrichtigung mehr angekommen. Bisher fehlgeschlagen: {count}. Dir können Alarme entgehen.\nLetzter Fehler: {error}\nSende nach der Behebung in GoUp eine Testnachricht. Diese Warnung kommt täglich, bis der Kanal funktioniert.",

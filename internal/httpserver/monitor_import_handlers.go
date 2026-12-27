@@ -141,7 +141,7 @@ func (s *Server) handleMonitorImportConfirm(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	created := 0
+	created, localFallback := 0, 0
 	var firstErr error
 	for i := 0; i < count; i++ {
 		idx := strconv.Itoa(i)
@@ -207,12 +207,26 @@ func (s *Server) handleMonitorImportConfirm(w http.ResponseWriter, r *http.Reque
 			ExecutorRef:        strings.TrimSpace(r.FormValue("executor_ref_" + idx)),
 		}
 
+		nodeMissing, lookupErr := s.remoteNodeMissing(r, params)
+		if lookupErr != nil {
+			if firstErr == nil {
+				firstErr = lookupErr
+			}
+			continue
+		}
+		if nodeMissing {
+			params.ExecutorKind, params.ExecutorRef = "local", ""
+		}
+
 		if _, createErr := appStore.CreateMonitor(r.Context(), params); createErr != nil {
 			if firstErr == nil {
 				firstErr = createErr
 			}
 		} else {
 			created++
+			if nodeMissing {
+				localFallback++
+			}
 		}
 	}
 
@@ -222,5 +236,8 @@ func (s *Server) handleMonitorImportConfirm(w http.ResponseWriter, r *http.Reque
 	}
 
 	notice := fmt.Sprintf("%d Monitor(e) importiert", created)
+	if localFallback > 0 {
+		notice = fmt.Sprintf("%d Monitor(e) importiert. Davon werden %d lokal geprüft, weil ihre Remote-Node nicht existiert.", created, localFallback)
+	}
 	http.Redirect(w, r, s.tenantAppBase(r)+"?notice="+url.QueryEscape(notice), http.StatusSeeOther)
 }
