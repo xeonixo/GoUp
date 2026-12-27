@@ -44,10 +44,6 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
     return false;
   }
 
-  const openGroupsBeforeUpdate = currentOpenGroups();
-  const openActionMenusBeforeUpdate = currentOpenActionMenus();
-  const openMonitorDetailsBeforeUpdate = currentOpenMonitorDetails();
-
   const parts = Array.isArray(requestedParts)
     ? requestedParts
       .map((value) => String(value || '').trim())
@@ -81,6 +77,13 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
   if (!payload || typeof payload !== 'object') {
     return false;
   }
+
+  // Read what is open only now, right before the patch: the request above can take a while (a large
+  // board, a slow link, the full resync after a reconnect). A menu or details the user opened while
+  // it was in flight must survive the re-render, and one closed meanwhile must stay closed.
+  const openGroupsBeforeUpdate = currentOpenGroups();
+  const openActionMenusBeforeUpdate = currentOpenActionMenus();
+  const openMonitorDetailsBeforeUpdate = currentOpenMonitorDetails();
 
   const restoreFocus = keepFocus();
   const updates = [];

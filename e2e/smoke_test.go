@@ -239,6 +239,43 @@ func TestSmoke(t *testing.T) {
 		detail = u.path()
 	})
 
+	u.step(t, "menu survives a live update that is in flight", func() {
+		u.open("/smoke/")
+		u.expand("Smoke Edited")
+		// A live snapshot can take a while (a large board, a slow link, the full resync after a
+		// reconnect). A menu the user opens while it is in flight must not be closed by the update
+		// it carries. Delay the response, so the click below lands in that window like it does on a
+		// slow connection.
+		u.wait("live snapshot delay", `(() => {
+			if (window.e2eRealFetch) return "";
+			window.e2eRealFetch = window.fetch;
+			window.fetch = (input, init) => {
+				const target = String(typeof input === "string" ? input : (input && input.url) || "");
+				if (!target.includes("/live/snapshot")) return window.e2eRealFetch(input, init);
+				return new Promise((resolve) => setTimeout(() => resolve(window.e2eRealFetch(input, init)), 700));
+			};
+			return "";
+		})()`)
+		eval[string](u, `document.dispatchEvent(new CustomEvent("goup:refresh-board")), ""`)
+		eval[string](u, `(() => {
+			const card = `+card("Smoke Edited")+`;
+			card.querySelector(".action-menu-trigger").click();
+			window.e2eMenu = { opened: card.querySelector(".action-menu").open, after: null };
+			document.addEventListener("goup:board-updated", () => {
+				const next = `+card("Smoke Edited")+`?.querySelector(".action-menu");
+				window.e2eMenu.after = next ? next.open : "missing";
+			}, { once: true });
+			return "";
+		})()`)
+		u.wait("menu after the live update", `window.e2eMenu && window.e2eMenu.after !== null ? "" : "no board update yet"`)
+		state := eval[string](u, `JSON.stringify(window.e2eMenu)`)
+		kept := eval[bool](u, `window.e2eMenu.opened === true && window.e2eMenu.after === true`)
+		eval[bool](u, `(() => { window.fetch = window.e2eRealFetch; delete window.e2eRealFetch; return true; })()`)
+		if !kept {
+			u.t.Fatalf("the action menu did not survive a live update that was in flight: %s", state)
+		}
+	})
+
 	u.step(t, "heartbeat monitor", func() {
 		u.open("/smoke/")
 		u.click(`document.getElementById("open-create-monitor")`)
