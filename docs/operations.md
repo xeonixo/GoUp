@@ -160,7 +160,9 @@ curl -s http://localhost:8080/readyz
 ```
 
 - `decryptable secrets: 0` means that `GOUP_SSO_SECRET_KEY` is wrong, unless you never stored any credentials (the admin's TOTP secret counts as one). Stop GoUp and correct `.env` before anyone saves settings.
-- Sign in to the admin area and **open every tenant**. If a database file is missing, GoUp creates an empty one, and the tenant shows no monitors. `/readyz` does not reliably report this.
+- If some secrets cannot be decrypted, the command says how many and fails. Enter those credentials again.
+- `/readyz` must say `ok`; right after the start this can take up to 30 seconds. If it reports `cannot be opened` for a tenant, its database file is missing, and the log names it. Copy the file from the backup and restart GoUp.
+- Sign in to the admin area and **open every tenant**. GoUp only recognizes a missing database if it has opened that tenant with version 0.9.3 or newer before the backup. Otherwise it creates an empty one, and the tenant shows no monitors.
 
 When everything works, delete the `replaced-...` folder.
 
@@ -193,5 +195,7 @@ After rotating `GOUP_SSO_SECRET_KEY`, set `GOUP_SSO_SECRET_KEY_PREVIOUS` to the 
 docker compose exec goup goup rekey-secrets --dry-run   # count decryptable rows
 docker compose exec goup goup rekey-secrets             # rewrite ciphertext under the new primary key
 ```
+
+Secrets that none of the keys can decrypt are left unchanged. The command then lists how many there are per table and exits with an error, after re-encrypting all others. Enter those credentials again.
 
 Then remove `GOUP_SSO_SECRET_KEY_PREVIOUS`. The same rekey action is available under **Admin → System**.

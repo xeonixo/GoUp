@@ -125,18 +125,18 @@ func runRekeySecrets(args []string) error {
 	}
 
 	if *dryRun {
-		count, err := controlStore.CountDecryptableSecrets(ctx)
+		result, err := controlStore.CountDecryptableSecrets(ctx)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("decryptable secrets: %d\n", count)
-		return nil
+		fmt.Printf("decryptable secrets: %d\n", result.Secrets)
+		return result.Err()
 	}
 
-	updated, err := controlStore.ReencryptAllSecrets(ctx)
+	result, err := controlStore.ReencryptAllSecrets(ctx)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("re-encrypted secrets: %d\n", updated)
-	return nil
+	fmt.Printf("re-encrypted secrets: %d\n", result.Secrets)
+	return result.Err()
 }

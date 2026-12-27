@@ -80,9 +80,9 @@ Bei jeder Schemaänderung, mit der ältere Versionen nicht umgehen können, muss
 Dabei gefunden:
 
 - ~~`goup backup` ließ Tenants ohne Datenbankdatei stillschweigend aus.~~ Behoben: Der Befehl schlägt fehl und nennt sie.
-- Eine fehlende Tenant-Datenbank wird beim ersten Zugriff durch eine leere ersetzt; `/readyz` meldet das vorher nicht.
-- Ein unlesbares Geheimnis bricht `rekey-secrets` ab, `--dry-run` verschweigt es.
-- Ein Webhook mit unlesbarem Geheimnis lässt sich nicht reparieren, nur neu anlegen.
+- ~~Eine fehlende Tenant-Datenbank wurde beim ersten Zugriff durch eine leere ersetzt.~~ Behoben: GoUp merkt sich benutzte Datenbanken und meldet eine fehlende in Log und `/readyz`.
+- ~~Ein unlesbares Geheimnis brach `rekey-secrets` ab, `--dry-run` verschwieg es.~~ Behoben: Alle anderen werden umgeschlüsselt, die unlesbaren gezählt und als Fehler gemeldet.
+- ~~Ein Webhook mit unlesbarem Geheimnis ließ sich nicht reparieren.~~ Behoben: Ein neues Geheimnis ersetzt es.
 
 **Fertig, wenn:** der Ablauf einmal mit Docker Compose und mehreren Tenants durchgespielt wurde.
 

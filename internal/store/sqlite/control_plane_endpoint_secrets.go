@@ -91,9 +91,8 @@ LIMIT 1
 	if err == nil && strings.TrimSpace(existingCiphertext) != "" {
 		existingPlain, decryptErr := s.decryptSecret(existingCiphertext)
 		if decryptErr != nil {
-			return fmt.Errorf("decrypt existing tenant notification endpoint secret: %w", decryptErr)
-		}
-		if existingPlain != secret {
+			// The key was lost. The new secret replaces it, without a grace period.
+		} else if existingPlain != secret {
 			// Rotate: keep the previous current secret valid for dual-secret grace.
 			previousCiphertext = existingCiphertext
 			previousExpires = now.Add(tenantNotificationEndpointPreviousSecretGrace)

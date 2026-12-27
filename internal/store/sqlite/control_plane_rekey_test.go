@@ -88,8 +88,8 @@ WHERE id = ?
 	if err != nil {
 		t.Fatalf("reencrypt: %v", err)
 	}
-	if updated < 8 {
-		t.Fatalf("updated = %d, want at least 8 ciphertext columns", updated)
+	if updated.Secrets < 8 || updated.Err() != nil {
+		t.Fatalf("updated = %+v, want at least 8 ciphertext columns", updated)
 	}
 
 	if err := cp.ConfigureSecretKeys(newKey); err != nil {
@@ -174,8 +174,8 @@ func TestCountDecryptableSecretsDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count: %v", err)
 	}
-	if count < 1 {
-		t.Fatalf("count = %d", count)
+	if count.Secrets < 1 || count.Err() != nil {
+		t.Fatalf("count = %+v", count)
 	}
 	admin, err := cp.GetControlPlaneAdmin(ctx)
 	if err != nil {
@@ -188,5 +188,49 @@ func TestCountDecryptableSecretsDryRun(t *testing.T) {
 	}
 	if stored == "" || admin.TOTPSecret != "JBSWY3DPEHPK3PXP" {
 		t.Fatalf("dry-run mutated or broke secret: stored empty=%v admin=%+v", stored == "", admin)
+	}
+}
+
+// After a lost key, one unreadable secret must not hold up the others, and
+// entering it again must repair it.
+func TestUnreadableSecret(t *testing.T) {
+	ctx := t.Context()
+	cp, err := OpenControlPlane(ctx, filepath.Join(t.TempDir(), "controlplane.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	if _, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(t.TempDir(), "acme.db")); err != nil {
+		t.Fatal(err)
+	}
+	save := func(key string, endpoint int64, secret string) {
+		t.Helper()
+		if err := cp.ConfigureSecretKeys(key); err != nil {
+			t.Fatal(err)
+		}
+		if err := cp.SaveTenantNotificationEndpointSecret(ctx, 1, endpoint, "webhook", secret); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const lost, old, current = "lost-key-1234567890-1234567890-abc", "old-key-1234567890-1234567890-abcd", "new-key-1234567890-1234567890-abcd"
+	save(lost, 1, "unreadable")
+	save(old, 2, "readable")
+	if err := cp.ConfigureSecretKeys(current, old); err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func(context.Context) (RekeyResult, error){"dry run": cp.CountDecryptableSecrets, "rekey": cp.ReencryptAllSecrets} {
+		result, err := run(ctx)
+		if err != nil || result.Secrets != 1 || result.Unreadable["tenant_notification_endpoint_secrets"] != 1 || result.Err() == nil {
+			t.Errorf("%s: %+v %v", name, result, err)
+		}
+	}
+	save(current, 1, "entered again")
+	for endpoint, want := range map[int64]string{1: "entered again", 2: "readable"} {
+		if got, err := cp.GetTenantNotificationEndpointSecret(ctx, 1, endpoint, "webhook"); err != nil || got != want {
+			t.Errorf("endpoint %d: %q %v, want %q", endpoint, got, err, want)
+		}
+	}
+	if result, err := cp.CountDecryptableSecrets(ctx); err != nil || result.Secrets != 2 || result.Err() != nil {
+		t.Errorf("after the repair: %+v %v", result, err)
 	}
 }

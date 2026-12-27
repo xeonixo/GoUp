@@ -48,13 +48,16 @@ func (s *Server) handleAdminSystemRekeySecrets(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	updated, err := s.controlStore.ReencryptAllSecrets(r.Context())
+	result, err := s.controlStore.ReencryptAllSecrets(r.Context())
+	if err == nil {
+		err = result.Err()
+	}
 	if err != nil {
 		s.logger.Error("admin system rekey failed", "error", err)
 		http.Redirect(w, r, "/admin/system?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/admin/system?notice="+url.QueryEscape(fmt.Sprintf("Re-encrypted %d secrets with the primary key", updated)), http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/system?notice="+url.QueryEscape(fmt.Sprintf("Re-encrypted %d secrets with the primary key", result.Secrets)), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminSystemRotateVAPID(w http.ResponseWriter, r *http.Request) {

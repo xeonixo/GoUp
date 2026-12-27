@@ -4,29 +4,60 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
 
+// RekeyResult is the outcome of ReencryptAllSecrets or CountDecryptableSecrets.
+type RekeyResult struct {
+	Secrets    int            // re-encrypted, or decryptable in a dry run
+	Unreadable map[string]int // secrets that no configured key decrypts, by table
+}
+
+// Err names the unreadable secrets, or is nil if there are none.
+func (r RekeyResult) Err() error {
+	if len(r.Unreadable) == 0 {
+		return nil
+	}
+	total, parts := 0, make([]string, 0, len(r.Unreadable))
+	for _, table := range slices.Sorted(maps.Keys(r.Unreadable)) {
+		total += r.Unreadable[table]
+		parts = append(parts, fmt.Sprintf("%s: %d", table, r.Unreadable[table]))
+	}
+	return fmt.Errorf("%d secrets cannot be decrypted with the configured keys and were left unchanged (%s)", total, strings.Join(parts, ", "))
+}
+
+type rekeyRun struct {
+	dryRun     bool
+	table      string
+	unreadable map[string]int
+}
+
+func (r *rekeyRun) skip() { r.unreadable[r.table]++ }
+
 // ReencryptAllSecrets decrypts every stored ciphertext with the current key
 // set (primary + fallbacks) and re-encrypts it with the primary key. Empty
-// ciphertext columns are skipped. Returns the number of rows/columns updated.
-func (s *ControlPlaneStore) ReencryptAllSecrets(ctx context.Context) (int, error) {
+// ciphertext columns are skipped. Secrets that cannot be decrypted stay as they
+// are and are counted, so that one of them does not hold up all the others.
+func (s *ControlPlaneStore) ReencryptAllSecrets(ctx context.Context) (RekeyResult, error) {
 	return s.reencryptAllSecrets(ctx, false)
 }
 
 // CountDecryptableSecrets counts non-empty ciphertext values that decrypt with
 // the current key set without writing updates (CLI --dry-run).
-func (s *ControlPlaneStore) CountDecryptableSecrets(ctx context.Context) (int, error) {
+func (s *ControlPlaneStore) CountDecryptableSecrets(ctx context.Context) (RekeyResult, error) {
 	return s.reencryptAllSecrets(ctx, true)
 }
 
-func (s *ControlPlaneStore) reencryptAllSecrets(ctx context.Context, dryRun bool) (int, error) {
+func (s *ControlPlaneStore) reencryptAllSecrets(ctx context.Context, dryRun bool) (RekeyResult, error) {
+	run := &rekeyRun{dryRun: dryRun, unreadable: map[string]int{}}
+	result := RekeyResult{Unreadable: run.unreadable}
 	if len(s.secretKey) == 0 {
-		return 0, fmt.Errorf("secret key is not configured")
+		return result, fmt.Errorf("secret key is not configured")
 	}
 
-	updated := 0
 	now := time.Now().UTC()
 
 	type job struct {
@@ -35,7 +66,7 @@ func (s *ControlPlaneStore) reencryptAllSecrets(ctx context.Context, dryRun bool
 	}
 	jobs := []job{
 		{"auth_provider_secrets", func() (int, error) {
-			return s.reencryptKeyedCiphertexts(ctx, dryRun, `
+			return s.reencryptKeyedCiphertexts(ctx, run, `
 SELECT tenant_id, provider_key, secret_ciphertext
 FROM auth_provider_secrets
 WHERE TRIM(secret_ciphertext) <> ''
@@ -45,17 +76,17 @@ WHERE TRIM(secret_ciphertext) <> ''
 			})
 		}},
 		{"global_smtp_settings", func() (int, error) {
-			return s.reencryptIDCiphertexts(ctx, dryRun, `
+			return s.reencryptIDCiphertexts(ctx, run, `
 SELECT id, password_ciphertext FROM global_smtp_settings WHERE TRIM(password_ciphertext) <> ''
 `, `UPDATE global_smtp_settings SET password_ciphertext = ?, updated_at = ? WHERE id = ?`, now)
 		}},
 		{"control_plane_admins", func() (int, error) {
-			return s.reencryptIDCiphertexts(ctx, dryRun, `
+			return s.reencryptIDCiphertexts(ctx, run, `
 SELECT id, totp_secret_ciphertext FROM control_plane_admins WHERE TRIM(totp_secret_ciphertext) <> ''
 `, `UPDATE control_plane_admins SET totp_secret_ciphertext = ?, updated_at = ? WHERE id = ?`, now)
 		}},
 		{"tenant_notification_endpoint_secrets", func() (int, error) {
-			n, err := s.reencryptKeyedCiphertexts(ctx, dryRun, `
+			n, err := s.reencryptKeyedCiphertexts(ctx, run, `
 SELECT tenant_id, endpoint_id, kind, secret_ciphertext
 FROM tenant_notification_endpoint_secrets
 WHERE TRIM(secret_ciphertext) <> ''
@@ -66,7 +97,7 @@ WHERE TRIM(secret_ciphertext) <> ''
 			if err != nil {
 				return n, err
 			}
-			prev, prevErr := s.reencryptKeyedCiphertexts(ctx, dryRun, `
+			prev, prevErr := s.reencryptKeyedCiphertexts(ctx, run, `
 SELECT tenant_id, endpoint_id, kind, previous_secret_ciphertext
 FROM tenant_notification_endpoint_secrets
 WHERE TRIM(previous_secret_ciphertext) <> ''
@@ -77,7 +108,7 @@ WHERE TRIM(previous_secret_ciphertext) <> ''
 			return n + prev, prevErr
 		}},
 		{"user_notification_channels", func() (int, error) {
-			return s.reencryptKeyedCiphertexts(ctx, dryRun, `
+			return s.reencryptKeyedCiphertexts(ctx, run, `
 SELECT tenant_id, user_id, kind, secret_ciphertext
 FROM user_notification_channels
 WHERE TRIM(secret_ciphertext) <> ''
@@ -87,24 +118,25 @@ WHERE TRIM(secret_ciphertext) <> ''
 			})
 		}},
 		{"remote_nodes", func() (int, error) {
-			return s.reencryptRemoteNodeSecrets(ctx, dryRun, now)
+			return s.reencryptRemoteNodeSecrets(ctx, run, now)
 		}},
 		{"vapid_private", func() (int, error) {
-			return s.reencryptVAPIDPrivate(ctx, dryRun)
+			return s.reencryptVAPIDPrivate(ctx, run)
 		}},
 		{"push_subscriptions", func() (int, error) {
-			return s.reencryptPushSubscriptionSecrets(ctx, dryRun)
+			return s.reencryptPushSubscriptionSecrets(ctx, run)
 		}},
 	}
 
 	for _, j := range jobs {
+		run.table = j.label
 		n, err := j.run()
+		result.Secrets += n
 		if err != nil {
-			return updated, fmt.Errorf("%s: %w", j.label, err)
+			return result, fmt.Errorf("%s: %w", j.label, err)
 		}
-		updated += n
 	}
-	return updated, nil
+	return result, nil
 }
 
 type secretRow struct {
@@ -114,7 +146,7 @@ type secretRow struct {
 
 func (s *ControlPlaneStore) reencryptKeyedCiphertexts(
 	ctx context.Context,
-	dryRun bool,
+	run *rekeyRun,
 	selectSQL string,
 	keyCount int,
 	update func(keys []any, sealed string) (string, []any),
@@ -152,12 +184,10 @@ func (s *ControlPlaneStore) reencryptKeyedCiphertexts(
 	for _, row := range pending {
 		plaintext, err := s.decryptSecret(row.ciphertext)
 		if err != nil {
-			if dryRun {
-				continue
-			}
-			return updated, fmt.Errorf("decrypt: %w", err)
+			run.skip()
+			continue
 		}
-		if dryRun {
+		if run.dryRun {
 			updated++
 			continue
 		}
@@ -174,7 +204,7 @@ func (s *ControlPlaneStore) reencryptKeyedCiphertexts(
 	return updated, nil
 }
 
-func (s *ControlPlaneStore) reencryptIDCiphertexts(ctx context.Context, dryRun bool, selectSQL, updateSQL string, now time.Time) (int, error) {
+func (s *ControlPlaneStore) reencryptIDCiphertexts(ctx context.Context, run *rekeyRun, selectSQL, updateSQL string, now time.Time) (int, error) {
 	rows, err := s.db.QueryContext(ctx, selectSQL)
 	if err != nil {
 		return 0, fmt.Errorf("query: %w", err)
@@ -206,12 +236,10 @@ func (s *ControlPlaneStore) reencryptIDCiphertexts(ctx context.Context, dryRun b
 	for _, it := range pending {
 		plaintext, err := s.decryptSecret(it.ciphertext)
 		if err != nil {
-			if dryRun {
-				continue
-			}
-			return updated, fmt.Errorf("decrypt id=%d: %w", it.id, err)
+			run.skip()
+			continue
 		}
-		if dryRun {
+		if run.dryRun {
 			updated++
 			continue
 		}
@@ -227,7 +255,7 @@ func (s *ControlPlaneStore) reencryptIDCiphertexts(ctx context.Context, dryRun b
 	return updated, nil
 }
 
-func (s *ControlPlaneStore) reencryptRemoteNodeSecrets(ctx context.Context, dryRun bool, now time.Time) (int, error) {
+func (s *ControlPlaneStore) reencryptRemoteNodeSecrets(ctx context.Context, run *rekeyRun, now time.Time) (int, error) {
 	// New remote-node tokens/bootstrap keys are fingerprint-only; ciphertext columns are
 	// empty. Rekey still re-encrypts any legacy non-empty ciphertext rows during transition.
 	rows, err := s.db.QueryContext(ctx, `
@@ -274,12 +302,10 @@ FROM remote_nodes
 	for _, it := range pending {
 		plaintext, err := s.decryptSecret(it.value)
 		if err != nil {
-			if dryRun {
-				continue
-			}
-			return updated, fmt.Errorf("decrypt remote node %d %s: %w", it.id, it.column, err)
+			run.skip()
+			continue
 		}
-		if dryRun {
+		if run.dryRun {
 			updated++
 			continue
 		}
@@ -296,7 +322,7 @@ FROM remote_nodes
 	return updated, nil
 }
 
-func (s *ControlPlaneStore) reencryptVAPIDPrivate(ctx context.Context, dryRun bool) (int, error) {
+func (s *ControlPlaneStore) reencryptVAPIDPrivate(ctx context.Context, run *rekeyRun) (int, error) {
 	var ciphertext string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = ?`, vapidPrivateSettingKey).Scan(&ciphertext)
 	if err == sql.ErrNoRows {
@@ -311,12 +337,10 @@ func (s *ControlPlaneStore) reencryptVAPIDPrivate(ctx context.Context, dryRun bo
 	}
 	plaintext, err := s.decryptSecret(ciphertext)
 	if err != nil {
-		if dryRun {
-			return 0, nil
-		}
-		return 0, fmt.Errorf("decrypt: %w", err)
+		run.skip()
+		return 0, nil
 	}
-	if dryRun {
+	if run.dryRun {
 		return 1, nil
 	}
 	sealed, err := encryptProviderSecret(s.secretKey, plaintext)
@@ -329,7 +353,7 @@ func (s *ControlPlaneStore) reencryptVAPIDPrivate(ctx context.Context, dryRun bo
 	return 1, nil
 }
 
-func (s *ControlPlaneStore) reencryptPushSubscriptionSecrets(ctx context.Context, dryRun bool) (int, error) {
+func (s *ControlPlaneStore) reencryptPushSubscriptionSecrets(ctx context.Context, run *rekeyRun) (int, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, p256dh_ciphertext, auth_ciphertext
 FROM push_subscriptions
@@ -376,12 +400,10 @@ FROM push_subscriptions
 	for _, it := range pending {
 		plaintext, err := s.decryptSecret(it.value)
 		if err != nil {
-			if dryRun {
-				continue
-			}
-			return updated, fmt.Errorf("decrypt push %d %s: %w", it.id, it.column, err)
+			run.skip()
+			continue
 		}
-		if dryRun {
+		if run.dryRun {
 			updated++
 			continue
 		}
