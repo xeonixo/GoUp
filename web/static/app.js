@@ -8,6 +8,22 @@
     }
   });
 
+  // Registered right away, not on DOMContentLoaded: page scripts add submit handlers that send the
+  // form with fetch, and they must run after this one to see a declined confirm as defaultPrevented.
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) {
+      return;
+    }
+    const message = form.dataset.confirm;
+    if (!message) {
+      return;
+    }
+    if (!window.confirm(message)) {
+      event.preventDefault();
+    }
+  });
+
   window.addEventListener('DOMContentLoaded', () => {
     const languageTag = ((document.documentElement && document.documentElement.lang) || (navigator.languages && navigator.languages[0]) || navigator.language || 'en').toLowerCase();
     const durationUnits = (() => {
@@ -124,20 +140,6 @@
 
     updateRelativeAgeLabels();
     window.setInterval(updateRelativeAgeLabels, 30000);
-
-    document.addEventListener('submit', (event) => {
-      const form = event.target;
-      if (!(form instanceof HTMLFormElement)) {
-        return;
-      }
-      const message = form.dataset.confirm;
-      if (!message) {
-        return;
-      }
-      if (!window.confirm(message)) {
-        event.preventDefault();
-      }
-    });
 
     const sheetQuery = window.matchMedia('(max-width: 1024px)');
     const compactNavQuery = window.matchMedia('(max-width: 768px)');
