@@ -60,6 +60,7 @@ func (s *Server) handleRenderIcon(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Security-Policy", iconCSP)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK)

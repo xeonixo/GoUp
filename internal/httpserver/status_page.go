@@ -241,6 +241,7 @@ func (s *Server) handleStatusPageLogo(w http.ResponseWriter, r *http.Request) {
 	}
 	applyStatusPageHeaders(w, settings)
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Security-Policy", iconCSP)
 	if r.Method == http.MethodHead {
 		return
 	}
@@ -578,8 +579,7 @@ func (s *Server) storeUploadedStatusLogo(r *http.Request) (string, error) {
 	if len(payload) > groupIconUploadMaxBytes {
 		return "", fmt.Errorf("logo upload is too large (max. 2 MB)")
 	}
-	contentType := http.DetectContentType(payload)
-	ext, ok := detectUploadedIconExtension(contentType, header.Filename)
+	ext, ok := detectUploadedIconExtension(payload, header.Filename)
 	if !ok {
 		return "", fmt.Errorf("only SVG, PNG, WEBP, JPEG or ICO logos are supported")
 	}

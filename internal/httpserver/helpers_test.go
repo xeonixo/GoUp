@@ -151,3 +151,24 @@ func contains(s, substr string) bool {
 	}
 	return false
 }
+
+func TestDetectUploadedIconExtension(t *testing.T) {
+	png := "\x89PNG\r\n\x1a\n"
+	for _, tc := range []struct {
+		name, payload, want string
+	}{
+		{"a.svg", `<svg xmlns="http://www.w3.org/2000/svg"/>`, ".svg"},
+		{"a.svg", `<?xml version="1.0" encoding="ISO-8859-1"?><!-- x --><!DOCTYPE svg><svg/>`, ".svg"},
+		{"a.svg", `<html><svg/></html>`, ""},
+		{"a.svg", "not an image", ""},
+		{"a.svg", png, ""},
+		{"a.png", png, ".png"},
+		{"a.png", `<svg/>`, ""},
+		{"a.html", `<svg/>`, ""},
+	} {
+		got, ok := detectUploadedIconExtension([]byte(tc.payload), tc.name)
+		if ok != (tc.want != "") || ok && got != tc.want {
+			t.Errorf("%s %q = %q, %v", tc.name, tc.payload, got, ok)
+		}
+	}
+}

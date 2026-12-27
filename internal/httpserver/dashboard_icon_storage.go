@@ -1,9 +1,11 @@
 package httpserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"mime"
@@ -46,8 +48,7 @@ func (s *Server) storeUploadedGroupIcon(r *http.Request, groupName string) (stri
 		return "", fmt.Errorf("Icon-Upload ist zu groß (max. 2 MB)")
 	}
 
-	contentType := http.DetectContentType(payload)
-	ext, ok := detectUploadedIconExtension(contentType, header.Filename)
+	ext, ok := detectUploadedIconExtension(payload, header.Filename)
 	if !ok {
 		return "", fmt.Errorf("Nur SVG, PNG, WEBP, JPEG oder ICO werden als Gruppen-Icon unterstützt")
 	}
@@ -256,11 +257,30 @@ func sanitizeUploadedIconBaseName(name string) string {
 	return base
 }
 
+// iconCSP keeps an uploaded SVG from running scripts when it is opened as a page.
+const iconCSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+
+// isSVG reports whether the root element of an XML document is <svg>.
+func isSVG(payload []byte) bool {
+	decoder := xml.NewDecoder(bytes.NewReader(payload))
+	decoder.Strict = false
+	decoder.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		if start, ok := token.(xml.StartElement); ok {
+			return start.Name.Local == "svg"
+		}
+	}
+}
+
 // detectUploadedIconExtension validates an uploaded icon by requiring BOTH a
 // whitelisted file extension AND a matching MIME type.  Checking the extension
 // first prevents an attacker from uploading a file whose content passes MIME
 // sniffing but whose extension hints at a dangerous type.
-func detectUploadedIconExtension(contentType string, originalName string) (string, bool) {
+func detectUploadedIconExtension(payload []byte, originalName string) (string, bool) {
 	// Step 1: validate the file extension against the strict whitelist.
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(originalName)))
 	if ext == ".jpeg" {
@@ -278,10 +298,14 @@ func detectUploadedIconExtension(contentType string, originalName string) (strin
 		return "", false
 	}
 
-	// Step 2: confirm the detected MIME type matches the extension.
-	detectedMIME := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	// Step 2: confirm the detected MIME type matches the extension. DetectContentType does not
+	// know SVG.
+	if ext == ".svg" {
+		return ext, isSVG(payload)
+	}
+	detectedMIME := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(payload), ";")[0]))
 	switch detectedMIME {
-	case "image/svg+xml", "image/png", "image/webp", "image/jpeg",
+	case "image/png", "image/webp", "image/jpeg",
 		"image/x-icon", "image/vnd.microsoft.icon":
 		// Acceptable MIME; verify it corresponds to the declared extension.
 		if detectedMIME == "image/vnd.microsoft.icon" {
