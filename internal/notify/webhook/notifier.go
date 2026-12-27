@@ -18,6 +18,7 @@ import (
 
 	"goup/internal/monitor"
 	"goup/internal/netguard"
+	"goup/internal/notify/delivery"
 	"goup/internal/notify/route"
 	store "goup/internal/store/sqlite"
 )
@@ -83,12 +84,14 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 	if err != nil {
 		return err
 	}
-	for _, result := range results {
-		if result.Error != nil {
-			return result.Error
-		}
+	if len(results) == 0 {
+		return monitor.ErrNoRecipients
 	}
-	return nil
+	errs := make([]error, len(results))
+	for i, result := range results {
+		errs[i] = result.Error
+	}
+	return delivery.Join(ctx, errs)
 }
 
 func (n *Notifier) NotifyAll(ctx context.Context, transition monitor.Transition) ([]monitor.FanoutDeliveryResult, error) {
@@ -100,7 +103,7 @@ func (n *Notifier) NotifyAll(ctx context.Context, transition monitor.Transition)
 		return nil, fmt.Errorf("load webhook endpoints: %w", err)
 	}
 
-	results := make([]monitor.FanoutDeliveryResult, 0, len(endpoints))
+	matching := make([]store.WebhookEndpoint, 0, len(endpoints))
 	activeCount := 0
 	now := n.now()
 	for _, endpoint := range endpoints {
@@ -111,14 +114,18 @@ func (n *Notifier) NotifyAll(ctx context.Context, transition monitor.Transition)
 		if !endpointRouteMatches(endpoint, transition, now) {
 			continue
 		}
-		results = append(results, monitor.FanoutDeliveryResult{
-			EndpointID: endpoint.ID,
-			Error:      n.deliverToEndpoint(ctx, endpoint, transition, eventTypeFor(transition)),
-		})
+		matching = append(matching, endpoint)
 	}
 	if activeCount == 0 {
 		return nil, monitor.ErrNoRecipients
 	}
+	results := make([]monitor.FanoutDeliveryResult, len(matching))
+	delivery.Parallel(ctx, delivery.OwnServers, len(matching), func(ctx context.Context, i int) {
+		results[i] = monitor.FanoutDeliveryResult{
+			EndpointID: matching[i].ID,
+			Error:      n.deliverToEndpoint(ctx, matching[i], transition, eventTypeFor(transition)),
+		}
+	})
 	return results, nil
 }
 
@@ -133,7 +140,7 @@ func (n *Notifier) NotifyEndpoint(ctx context.Context, endpointID int64, transit
 	for _, endpoint := range endpoints {
 		if endpoint.ID == endpointID && endpoint.Enabled {
 			if !endpointRouteMatches(endpoint, transition, n.now()) {
-				return nil
+				return monitor.ErrNoRecipients
 			}
 			return n.deliverToEndpoint(ctx, endpoint, transition, eventTypeFor(transition))
 		}
@@ -215,7 +222,7 @@ func (n *Notifier) deliverToEndpoint(ctx context.Context, endpoint store.Webhook
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("deliver webhook: unexpected status %d", resp.StatusCode)
+		return delivery.RateLimited(resp, 0, fmt.Errorf("deliver webhook: unexpected status %d", resp.StatusCode))
 	}
 	return nil
 }

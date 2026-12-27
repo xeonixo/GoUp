@@ -3,12 +3,17 @@ package matrix
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
+	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"goup/internal/monitor"
+	"goup/internal/notify/delivery"
 	store "goup/internal/store/sqlite"
 	"goup/web"
 )
@@ -76,6 +81,7 @@ type MessageRefStore interface {
 
 type Notifier struct {
 	client       *Client
+	httpClient   *http.Client
 	controlStore *store.ControlPlaneStore
 	refStore     MessageRefStore
 	tenantID     int64
@@ -84,11 +90,11 @@ type Notifier struct {
 }
 
 func NewTenantNotifier(controlStore *store.ControlPlaneStore, refStore MessageRefStore, endpointID int64, tenantID int64) *Notifier {
-	return &Notifier{controlStore: controlStore, refStore: refStore, endpointID: endpointID, tenantID: tenantID}
+	return &Notifier{controlStore: controlStore, refStore: refStore, endpointID: endpointID, tenantID: tenantID, httpClient: newGuardedHTTPClient()}
 }
 
 func NewTenantAdminNotifier(controlStore *store.ControlPlaneStore, refStore MessageRefStore, endpointID int64, tenantID int64) *Notifier {
-	return &Notifier{controlStore: controlStore, refStore: refStore, endpointID: endpointID, tenantID: tenantID, adminOnly: true}
+	return &Notifier{controlStore: controlStore, refStore: refStore, endpointID: endpointID, tenantID: tenantID, adminOnly: true, httpClient: newGuardedHTTPClient()}
 }
 
 func (n *Notifier) Enabled() bool {
@@ -134,24 +140,28 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 			return monitor.ErrNoRecipients
 		}
 
-		var sendErrors []string
-		for _, target := range targets {
-			client := &Client{
-				homeserverURL: strings.TrimSpace(target.HomeserverURL),
-				accessToken:   strings.TrimSpace(target.AccessToken),
-				roomID:        strings.TrimSpace(target.RoomID),
-				httpClient:    newGuardedHTTPClient(),
-			}
-			if !client.Enabled() {
-				continue
-			}
-			plain, formatted := formatTransitionMessage(transition, target.PreferredLanguage)
-			if err := n.deliver(ctx, client, transition, target.UserID, plain, formatted); err != nil {
-				sendErrors = append(sendErrors, fmt.Sprintf("user_id=%d: %v", target.UserID, err))
-			}
-		}
-		if len(sendErrors) > 0 {
-			return fmt.Errorf("matrix delivery failed: %s", strings.Join(sendErrors, "; "))
+		err = delivery.Each(ctx, delivery.OwnServers, targets,
+			func(target store.MatrixNotificationTarget) string {
+				return delivery.Key(n.EventType(), n.tenantID, target.UserID, transition)
+			},
+			func(ctx context.Context, target store.MatrixNotificationTarget) error {
+				if target.Unreadable {
+					return fmt.Errorf("user_id=%d: access token: %w", target.UserID, store.ErrSecretUnreadable)
+				}
+				client := &Client{
+					homeserverURL: strings.TrimSpace(target.HomeserverURL),
+					accessToken:   strings.TrimSpace(target.AccessToken),
+					roomID:        strings.TrimSpace(target.RoomID),
+					httpClient:    n.httpClient,
+				}
+				plain, formatted := formatTransitionMessage(transition, target.PreferredLanguage)
+				if err := n.deliver(ctx, client, transition, target.UserID, plain, formatted); err != nil {
+					return fmt.Errorf("user_id=%d: %w", target.UserID, err)
+				}
+				return nil
+			})
+		if err != nil {
+			return fmt.Errorf("matrix delivery failed: %w", err)
 		}
 		return nil
 	}
@@ -173,6 +183,15 @@ func (n *Notifier) deliver(ctx context.Context, client *Client, transition monit
 	isDownAlert := transition.Current == monitor.StatusDown && !transition.Reminder
 	leavingDown := transition.Previous == monitor.StatusDown && transition.Current != monitor.StatusDown
 	openRef := isDownAlert || transition.Reminder
+	// Once a message is out, remembering it must neither depend on the time that is left nor fail
+	// the delivery: a retry would post it again.
+	remember := func(update func(context.Context) error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := update(ctx); err != nil {
+			slog.Warn("update matrix message reference failed", "monitor_id", monitorID, "user_id", targetID, "error", err)
+		}
+	}
 
 	if n.refStore != nil && monitorID > 0 && targetID > 0 && (transition.Reminder || leavingDown) {
 		eventID, refErr := n.refStore.MatrixMessageRef(ctx, monitorID, targetID)
@@ -182,13 +201,17 @@ func (n *Notifier) deliver(ctx context.Context, client *Client, transition monit
 			eventID = ""
 		}
 		if eventID != "" {
-			if err := client.EditFormatted(ctx, eventID, plain, formatted); err == nil {
+			err := client.EditFormatted(ctx, eventID, plain, formatted)
+			if err == nil {
 				if leavingDown {
-					if delErr := n.refStore.DeleteMatrixMessageRef(ctx, monitorID, targetID); delErr != nil {
-						return fmt.Errorf("delete matrix message ref: %w", delErr)
-					}
+					remember(func(ctx context.Context) error {
+						return n.refStore.DeleteMatrixMessageRef(ctx, monitorID, targetID)
+					})
 				}
 				return nil
+			}
+			if later := (*delivery.RetryLater)(nil); errors.As(err, &later) {
+				return err // a new message would hit the same limit
 			}
 			// Stale ref or rejected edit (e.g. after a restart or a room change):
 			// fall through and send a new message.
@@ -200,9 +223,9 @@ func (n *Notifier) deliver(ctx context.Context, client *Client, transition monit
 		return err
 	}
 	if n.refStore != nil && eventID != "" && openRef && monitorID > 0 && targetID > 0 {
-		if err := n.refStore.SetMatrixMessageRef(ctx, monitorID, targetID, eventID); err != nil {
-			return fmt.Errorf("save matrix message ref: %w", err)
-		}
+		remember(func(ctx context.Context) error {
+			return n.refStore.SetMatrixMessageRef(ctx, monitorID, targetID, eventID)
+		})
 	}
 	return nil
 }

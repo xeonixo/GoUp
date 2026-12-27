@@ -13,6 +13,8 @@ type MatrixNotificationTarget struct {
 	RoomID            string
 	AccessToken       string
 	PreferredLanguage string
+	// Unreadable is set if the stored access token cannot be decrypted; AccessToken is empty then.
+	Unreadable bool
 }
 
 type NotificationRecipient struct {
@@ -179,13 +181,10 @@ ORDER BY unc.user_id ASC
 		if err := rows.Scan(&userID, &configJSON, &secretCiphertext, &preferredLanguage); err != nil {
 			return nil, fmt.Errorf("scan matrix notification target: %w", err)
 		}
-		if strings.TrimSpace(secretCiphertext) == "" || len(s.secretKey) == 0 {
+		if strings.TrimSpace(secretCiphertext) == "" {
 			continue
 		}
-		token, err := s.decryptSecret(secretCiphertext)
-		if err != nil {
-			continue
-		}
+		token, decryptErr := s.decryptSecret(secretCiphertext)
 		var cfg struct {
 			HomeserverURL string `json:"homeserver_url"`
 			RoomID        string `json:"room_id"`
@@ -195,7 +194,7 @@ ORDER BY unc.user_id ASC
 		}
 		homeserverURL := strings.TrimSpace(cfg.HomeserverURL)
 		roomID := strings.TrimSpace(cfg.RoomID)
-		if homeserverURL == "" || roomID == "" || strings.TrimSpace(token) == "" {
+		if homeserverURL == "" || roomID == "" || (decryptErr == nil && strings.TrimSpace(token) == "") {
 			continue
 		}
 		items = append(items, MatrixNotificationTarget{
@@ -204,6 +203,7 @@ ORDER BY unc.user_id ASC
 			RoomID:            roomID,
 			AccessToken:       token,
 			PreferredLanguage: preferredLanguage,
+			Unreadable:        decryptErr != nil,
 		})
 	}
 	if err := rows.Err(); err != nil {

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"net"
 	"net/mail"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"goup/internal/monitor"
 	"goup/internal/notify/email/smtptest"
 	store "goup/internal/store/sqlite"
 )
@@ -106,5 +108,43 @@ func TestSendRefusesMissingSTARTTLS(t *testing.T) {
 	err := Send(context.Background(), smtpConfig(server.Host, server.Port, "starttls"), Message{To: "a@example.org", Subject: "x", Body: "x"})
 	if err == nil || !strings.Contains(err.Error(), "does not offer STARTTLS") || len(server.Take()) != 0 {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestNotifyRetryOnlyReachesMissingRecipients(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cp, err := store.OpenControlPlane(ctx, filepath.Join(dir, "cp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(cp.ConfigureSecretKey("test-secret-key-0123456789"))
+	tenant, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
+	must(err)
+	for _, name := range []string{"reject", "ok1", "ok2", "ok3", "ok4"} {
+		user, err := cp.CreateLocalUserForTenant(ctx, tenant.ID, name, "correct-horse-battery", name+"@example.org", name, "viewer")
+		must(err)
+		must(cp.SaveUserNotificationSettings(ctx, tenant.ID, user.UserID, true, false, "", "", ""))
+	}
+	server := smtptest.Start(t)
+	must(cp.UpsertGlobalSMTPSettings(ctx, store.GlobalSMTPSettings{Host: server.Host, Port: server.Port, FromEmail: "goup@example.org", TLSMode: "none"}, "secret"))
+
+	n := NewNotifier(cp, 1, tenant.ID, "https://goup.example", "acme")
+	down := monitor.Transition{Monitor: monitor.Monitor{ID: 1, Name: "Web"}, Previous: monitor.StatusUp, Current: monitor.StatusDown, CheckedAt: time.Now()}
+	for round, want := range []int{4, 0} {
+		err := n.Notify(ctx, down)
+		if err == nil || !strings.Contains(err.Error(), "reject@example.org") || strings.Contains(err.Error(), "ok1") {
+			t.Fatalf("round %d: err = %v", round, err)
+		}
+		if got := len(server.Take()); got != want {
+			t.Fatalf("round %d: %d mails, want %d", round, got, want)
+		}
 	}
 }
