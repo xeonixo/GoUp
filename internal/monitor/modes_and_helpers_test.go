@@ -1,6 +1,9 @@
 package monitor
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"strings"
 	"testing"
 	"time"
 )
@@ -106,18 +109,78 @@ func TestNormalizeDNSServerInvalidPort(t *testing.T) {
 	}
 }
 
+func TestApplyTLSMetadataRequiresVerifiedChains(t *testing.T) {
+	cert := &x509.Certificate{NotAfter: time.Now().Add(48 * time.Hour)}
+	for _, tc := range []struct {
+		name     string
+		verified bool
+	}{
+		{name: "verified", verified: true},
+		{name: "unverified", verified: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+			if tc.verified {
+				state.VerifiedChains = [][]*x509.Certificate{{cert}}
+			}
+			result := Result{}
+			applyTLSMetadata(&result, state)
+			if result.TLSValid == nil || *result.TLSValid != tc.verified {
+				t.Fatalf("TLSValid = %v, want %v", result.TLSValid, tc.verified)
+			}
+		})
+	}
+}
+
+func TestApplyTLSMetadataDayBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		offset  time.Duration
+		minDays int
+		maxDays int
+	}{
+		{name: "expired one hour", offset: -time.Hour, minDays: -1, maxDays: -1},
+		{name: "expired one day", offset: -24 * time.Hour, minDays: -2, maxDays: -1},
+		{name: "expires in one hour", offset: time.Hour, minDays: 0, maxDays: 0},
+		{name: "expires in twenty five hours", offset: 25 * time.Hour, minDays: 1, maxDays: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notAfter := time.Now().Add(tc.offset)
+			result := Result{}
+			applyTLSMetadata(&result, tls.ConnectionState{PeerCertificates: []*x509.Certificate{{NotAfter: notAfter}}})
+			if result.TLSDaysRemaining == nil {
+				t.Fatal("TLSDaysRemaining is nil")
+			}
+			if got := *result.TLSDaysRemaining; got < tc.minDays || got > tc.maxDays {
+				t.Fatalf("TLSDaysRemaining = %d, want %d..%d", got, tc.minDays, tc.maxDays)
+			}
+		})
+	}
+}
+
 func TestFinalizeTLSResult(t *testing.T) {
-	result := Result{}
+	now := time.Now()
 	days := 3
-	result.TLSDaysRemaining = &days
-	status, msg := finalizeTLSResult(&result, "ok", DefaultCertWarningDays)
+	expiry := now.Add(72 * time.Hour)
+	result := Result{TLSDaysRemaining: &days, TLSNotAfter: &expiry}
+	status, msg := finalizeTLSResult(&result, "ok", 3)
 	if status != StatusDegraded {
-		t.Fatalf("status = %q, want %q", status, StatusDegraded)
+		t.Fatalf("status at warning threshold = %q, want %q", status, StatusDegraded)
 	}
 	if msg == "ok" {
 		t.Fatalf("expected degraded message details")
 	}
 	if status, _ := finalizeTLSResult(&result, "ok", 2); status != StatusUp {
-		t.Fatalf("status with 2-day threshold = %q, want %q", status, StatusUp)
+		t.Fatalf("status below warning threshold = %q, want %q", status, StatusUp)
+	}
+
+	for _, offset := range []time.Duration{-time.Hour, -24 * time.Hour} {
+		expired := now.Add(offset)
+		zeroDays := 0
+		result = Result{TLSDaysRemaining: &zeroDays, TLSNotAfter: &expired}
+		status, msg = finalizeTLSResult(&result, "ok", DefaultCertWarningDays)
+		if status != StatusDown || !strings.Contains(msg, "certificate expired") {
+			t.Fatalf("expired certificate at %s: status = %q, message = %q", offset, status, msg)
+		}
 	}
 }
