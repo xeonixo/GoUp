@@ -73,6 +73,18 @@
           <span>{{index $.Translations "admin.remote_nodes.timeout_label"}}</span>
           <strong>{{.HeartbeatWindow}}</strong>
         </div>
+        <div class="remote-node-meta">
+          <span>{{index $.Translations "admin.remote_nodes.telemetry.pending"}}</span>
+          <strong data-role="telemetry-pending">{{if .TelemetryPendingResults}}{{.TelemetryPendingResults}}{{else}}—{{end}}</strong>
+        </div>
+        <div class="remote-node-meta">
+          <span>{{index $.Translations "admin.remote_nodes.telemetry.lag"}}</span>
+          <strong data-role="telemetry-lag">{{if .TelemetrySchedulerLagMS}}{{.TelemetrySchedulerLagMS}} ms{{else}}—{{end}}</strong>
+        </div>
+        <div class="remote-node-meta">
+          <span>{{index $.Translations "admin.remote_nodes.telemetry.rate"}}</span>
+          <strong data-role="telemetry-rate">{{if .TelemetryChecksLastMinute}}{{.TelemetryChecksLastMinute}}{{else}}—{{end}}</strong>
+        </div>
       </div>
       <div class="remote-node-card-body">
         <section class="remote-node-log-section">

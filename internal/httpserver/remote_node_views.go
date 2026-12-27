@@ -9,20 +9,26 @@ import (
 )
 
 type remoteNodeView struct {
-	NodeID          string
-	Name            string
-	LastSeenAt      string
-	LastSeenAtRaw   string
+	NodeID            string
+	Name              string
+	LastSeenAt        string
+	LastSeenAtRaw     string
 	LastAcceptedAt    string
 	LastAcceptedAtRaw string
-	AgentVersion    string
-	ServerVersion   string
-	VersionState    string
-	VersionOutdated bool
-	Online          bool
-	HeartbeatWindow string
-	ProvisionURL    string
-	Events          []remoteNodeEventView
+	AgentVersion      string
+	ServerVersion     string
+	VersionState      string
+	VersionOutdated   bool
+	Online            bool
+	HeartbeatWindow   string
+	ProvisionURL      string
+	// Poll telemetry; pointers stay nil until the node reported telemetry at
+	// least once so the templates can tell "not reported" from an honest zero.
+	TelemetryPendingResults   *int64
+	TelemetrySchedulerLagMS   *int64
+	TelemetryChecksLastMinute *int64
+	TelemetryObservedAtRaw    string
+	Events                    []remoteNodeEventView
 }
 
 type remoteNodeEventView struct {
@@ -63,6 +69,12 @@ func buildRemoteNodeViews(items []store.RemoteNode, now time.Time, baseURL strin
 		if item.LastAcceptedAt != nil {
 			view.LastAcceptedAtRaw = item.LastAcceptedAt.UTC().Format(time.RFC3339)
 			view.LastAcceptedAt = view.LastAcceptedAtRaw
+		}
+		view.TelemetryPendingResults = item.TelemetryPendingResults
+		view.TelemetrySchedulerLagMS = item.TelemetrySchedulerLagMS
+		view.TelemetryChecksLastMinute = item.TelemetryChecksLastMinute
+		if item.TelemetryObservedAt != nil {
+			view.TelemetryObservedAtRaw = item.TelemetryObservedAt.UTC().Format(time.RFC3339)
 		}
 		if eventsByNode != nil {
 			events := eventsByNode[item.NodeID]

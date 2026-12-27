@@ -18,13 +18,18 @@ type RemoteNode struct {
 	Name                    string
 	Enabled                 bool
 	HeartbeatTimeoutSeconds int
-	LastSeenAt            *time.Time
-	LastAcceptedAt        *time.Time
-	AccessTokenExpiresAt  *time.Time
+	LastSeenAt              *time.Time
+	LastAcceptedAt          *time.Time
+	AccessTokenExpiresAt    *time.Time
 	AgentVersion            string
 	AgentVersionSeenAt      *time.Time
-	CreatedAt               time.Time
-	UpdatedAt               time.Time
+	// Poll telemetry; nil until the node reported it at least once.
+	TelemetryPendingResults   *int64
+	TelemetrySchedulerLagMS   *int64
+	TelemetryChecksLastMinute *int64
+	TelemetryObservedAt       *time.Time
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
 }
 
 const (
@@ -150,7 +155,7 @@ func (s *ControlPlaneStore) ListRemoteNodesByTenant(ctx context.Context, tenantI
 		return []RemoteNode{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, telemetry_pending_results, telemetry_scheduler_lag_ms, telemetry_checks_last_minute, telemetry_observed_at
 FROM remote_nodes
 WHERE tenant_id = ? AND enabled = 1
 ORDER BY name COLLATE NOCASE ASC, id ASC
@@ -176,7 +181,7 @@ ORDER BY name COLLATE NOCASE ASC, id ASC
 
 func (s *ControlPlaneStore) ListAllEnabledRemoteNodes(ctx context.Context) ([]RemoteNode, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, telemetry_pending_results, telemetry_scheduler_lag_ms, telemetry_checks_last_minute, telemetry_observed_at
 FROM remote_nodes
 WHERE enabled = 1
 ORDER BY tenant_id ASC, name COLLATE NOCASE ASC, id ASC
@@ -206,7 +211,7 @@ func (s *ControlPlaneStore) GetRemoteNodeByTenantAndNodeID(ctx context.Context, 
 		return RemoteNode{}, errors.New("tenant id and node id are required")
 	}
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at
+SELECT id, tenant_id, node_id, name, enabled, heartbeat_timeout_seconds, last_seen_at, last_accepted_at, access_token_expires_at, created_at, updated_at, agent_version, agent_version_seen_at, telemetry_pending_results, telemetry_scheduler_lag_ms, telemetry_checks_last_minute, telemetry_observed_at
 FROM remote_nodes
 WHERE tenant_id = ? AND node_id = ? AND enabled = 1
 `, tenantID, nodeID)
@@ -228,6 +233,10 @@ func scanRemoteNode(scanner interface{ Scan(dest ...any) error }) (RemoteNode, e
 		lastAcceptedAt       sql.NullTime
 		accessTokenExpiresAt sql.NullTime
 		agentVersionSeenAt   sql.NullTime
+		telemetryPending     sql.NullInt64
+		telemetryLagMS       sql.NullInt64
+		telemetryChecks      sql.NullInt64
+		telemetryObservedAt  sql.NullTime
 	)
 	if err := scanner.Scan(
 		&item.ID,
@@ -243,6 +252,10 @@ func scanRemoteNode(scanner interface{ Scan(dest ...any) error }) (RemoteNode, e
 		&item.UpdatedAt,
 		&item.AgentVersion,
 		&agentVersionSeenAt,
+		&telemetryPending,
+		&telemetryLagMS,
+		&telemetryChecks,
+		&telemetryObservedAt,
 	); err != nil {
 		return RemoteNode{}, fmt.Errorf("scan remote node: %w", err)
 	}
@@ -263,6 +276,22 @@ func scanRemoteNode(scanner interface{ Scan(dest ...any) error }) (RemoteNode, e
 		value := accessTokenExpiresAt.Time.UTC()
 		item.AccessTokenExpiresAt = &value
 	}
+	if telemetryPending.Valid {
+		value := telemetryPending.Int64
+		item.TelemetryPendingResults = &value
+	}
+	if telemetryLagMS.Valid {
+		value := telemetryLagMS.Int64
+		item.TelemetrySchedulerLagMS = &value
+	}
+	if telemetryChecks.Valid {
+		value := telemetryChecks.Int64
+		item.TelemetryChecksLastMinute = &value
+	}
+	if telemetryObservedAt.Valid {
+		value := telemetryObservedAt.Time.UTC()
+		item.TelemetryObservedAt = &value
+	}
 	return item, nil
 }
 
@@ -274,6 +303,10 @@ func scanRemoteNodeRow(row *sql.Row) (RemoteNode, error) {
 		lastAcceptedAt       sql.NullTime
 		accessTokenExpiresAt sql.NullTime
 		agentVersionSeenAt   sql.NullTime
+		telemetryPending     sql.NullInt64
+		telemetryLagMS       sql.NullInt64
+		telemetryChecks      sql.NullInt64
+		telemetryObservedAt  sql.NullTime
 	)
 	if err := row.Scan(
 		&item.ID,
@@ -289,6 +322,10 @@ func scanRemoteNodeRow(row *sql.Row) (RemoteNode, error) {
 		&item.UpdatedAt,
 		&item.AgentVersion,
 		&agentVersionSeenAt,
+		&telemetryPending,
+		&telemetryLagMS,
+		&telemetryChecks,
+		&telemetryObservedAt,
 	); err != nil {
 		return RemoteNode{}, err
 	}
@@ -308,6 +345,22 @@ func scanRemoteNodeRow(row *sql.Row) (RemoteNode, error) {
 	if accessTokenExpiresAt.Valid {
 		value := accessTokenExpiresAt.Time.UTC()
 		item.AccessTokenExpiresAt = &value
+	}
+	if telemetryPending.Valid {
+		value := telemetryPending.Int64
+		item.TelemetryPendingResults = &value
+	}
+	if telemetryLagMS.Valid {
+		value := telemetryLagMS.Int64
+		item.TelemetrySchedulerLagMS = &value
+	}
+	if telemetryChecks.Valid {
+		value := telemetryChecks.Int64
+		item.TelemetryChecksLastMinute = &value
+	}
+	if telemetryObservedAt.Valid {
+		value := telemetryObservedAt.Time.UTC()
+		item.TelemetryObservedAt = &value
 	}
 	return item, nil
 }

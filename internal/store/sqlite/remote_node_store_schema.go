@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS remote_nodes (
 	if err := s.ensureRemoteNodeLastAcceptedColumn(ctx); err != nil {
 		return err
 	}
+	if err := s.ensureRemoteNodeTelemetryColumns(ctx); err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS remote_node_events (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1,7 +1,10 @@
 package httpserver
 
 import (
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +17,16 @@ import (
 	"strings"
 	"time"
 )
+
+// remoteNodeAssignmentHashHeader carries the assignment_hash value the server
+// last sent with a FULL poll response. When it still matches, the server
+// short-circuits the assignment list. Absent (old agent) = full response.
+const remoteNodeAssignmentHashHeader = "X-GoUp-Assignment-Hash"
+
+// remoteNodeAdvertisedFeatures is included in every bootstrap and poll
+// response. Agents enable optional behaviors (gzip report bodies, poll
+// telemetry) only after seeing their feature here; old agents ignore it.
+var remoteNodeAdvertisedFeatures = []string{"gzip_report", "poll_telemetry"}
 
 // requireNodeProtocol refuses agents that speak a newer node protocol than this
 // server. Agents up to v0.8 send no header and speak version 1.
@@ -42,11 +55,7 @@ func (s *Server) handleRemoteNodeBootstrap(w http.ResponseWriter, r *http.Reques
 	}
 	var payload remoteNodeBootstrapRequest
 	if err := decodeNodeJSON(w, r, &payload, remoteNodeBootstrapBodyLimit); err != nil {
-		if err == errInvalidJSONPayload {
-			http.Error(w, "invalid payload", http.StatusBadRequest)
-			return
-		}
-		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+		writeDecodeNodeJSONError(w, err)
 		return
 	}
 	if strings.TrimSpace(payload.NodeID) == "" || strings.TrimSpace(payload.BootstrapKey) == "" {
@@ -81,6 +90,7 @@ func (s *Server) handleRemoteNodeBootstrap(w http.ResponseWriter, r *http.Reques
 		"access_token":          accessToken,
 		"access_token_expires":  expiresAt.UTC().Format(time.RFC3339),
 		"poll_interval_seconds": remoteNodeDefaultPollIntervalS,
+		"features":              remoteNodeAdvertisedFeatures,
 	})
 }
 
@@ -91,11 +101,7 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 	}
 	var payload remoteNodePollRequest
 	if err := decodeNodeJSON(w, r, &payload, remoteNodePollBodyLimit); err != nil {
-		if err == errInvalidJSONPayload {
-			http.Error(w, "invalid payload", http.StatusBadRequest)
-			return
-		}
-		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+		writeDecodeNodeJSONError(w, err)
 		return
 	}
 	node, ok := s.authenticateRemoteNodeRequest(w, r)
@@ -107,6 +113,11 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 	if reported := store.NormalizeRemoteNodeAgentVersion(payload.AgentVersion); reported != "" && reported != node.AgentVersion {
 		if err := s.controlStore.UpdateRemoteNodeAgentVersion(r.Context(), node.ID, reported, time.Now().UTC()); err != nil {
 			s.logger.Warn("update remote node agent version failed", "node_id", node.NodeID, "error", err)
+		}
+	}
+	if pending, lagMS, checksLastMinute, present := payload.telemetryValues(); present {
+		if err := s.controlStore.UpdateRemoteNodeTelemetry(r.Context(), node.ID, pending, lagMS, checksLastMinute, time.Now().UTC()); err != nil {
+			s.logger.Warn("update remote node telemetry failed", "node_id", node.NodeID, "error", err)
 		}
 	}
 
@@ -123,29 +134,29 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 	monitors := make([]remoteNodeMonitorPayload, 0, len(assigned))
 	for _, item := range assigned {
 		monitors = append(monitors, remoteNodeMonitorPayload{
-			ID:                 item.ID,
-			Name:               item.Name,
-			Kind:               string(item.Kind),
-			Target:             item.Target,
-			IntervalSeconds:    int(item.Interval / time.Second),
-			TimeoutSeconds:     int(item.Timeout / time.Second),
-			TLSMode:            string(item.TLSMode),
-			ExpectedStatusCode: item.ExpectedStatusCode,
-			ExpectedText:       item.ExpectedText,
-			HTTPMethod:         item.HTTPMethod,
-			RequestHeaders:     item.RequestHeaders,
-			RequestBody:        item.RequestBody,
-			JSONPath:           item.JSONPath,
-			JSONPathExpected:   item.JSONPathExpected,
-			CheckMode:          item.CheckMode,
-			PromQuery:          item.PromQuery,
-			PromExpectedValue:  item.PromExpectedValue,
-			PromComparison:     item.PromComparison,
-			GRPCService:        item.GRPCService,
-			NotifyOnRecovery:   item.NotifyOnRecovery,
-			RetryCount:          item.RetryCount,
+			ID:                   item.ID,
+			Name:                 item.Name,
+			Kind:                 string(item.Kind),
+			Target:               item.Target,
+			IntervalSeconds:      int(item.Interval / time.Second),
+			TimeoutSeconds:       int(item.Timeout / time.Second),
+			TLSMode:              string(item.TLSMode),
+			ExpectedStatusCode:   item.ExpectedStatusCode,
+			ExpectedText:         item.ExpectedText,
+			HTTPMethod:           item.HTTPMethod,
+			RequestHeaders:       item.RequestHeaders,
+			RequestBody:          item.RequestBody,
+			JSONPath:             item.JSONPath,
+			JSONPathExpected:     item.JSONPathExpected,
+			CheckMode:            item.CheckMode,
+			PromQuery:            item.PromQuery,
+			PromExpectedValue:    item.PromExpectedValue,
+			PromComparison:       item.PromComparison,
+			GRPCService:          item.GRPCService,
+			NotifyOnRecovery:     item.NotifyOnRecovery,
+			RetryCount:           item.RetryCount,
 			RetryIntervalSeconds: int(item.RetryInterval / time.Second),
-			CertWarningDays:     item.CertWarningDays,
+			CertWarningDays:      item.CertWarningDays,
 		})
 	}
 	accessToken, expiresAt, err := s.controlStore.IssueRemoteNodeAccessToken(r.Context(), node.ID, remoteNodeAccessTokenTTL)
@@ -154,15 +165,34 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	// The hash covers exactly the canonical JSON of the assignment payload this
+	// response would carry; the agent echoes it back on the next poll instead of
+	// computing anything itself.
+	assignmentsJSON, err := json.Marshal(monitors)
+	if err != nil {
+		http.Error(w, "unable to encode assignments", http.StatusInternalServerError)
+		return
+	}
+	assignmentHashSum := sha256.Sum256(assignmentsJSON)
+	assignmentHash := hex.EncodeToString(assignmentHashSum[:])
+
+	response := map[string]any{
 		"ok":                    true,
 		"server_time":           time.Now().UTC().Format(time.RFC3339),
 		"access_token":          accessToken,
 		"access_token_expires":  expiresAt.UTC().Format(time.RFC3339),
 		"poll_interval_seconds": remoteNodeDefaultPollIntervalS,
+		"features":              remoteNodeAdvertisedFeatures,
 		"assigned_monitors":     monitors,
-	})
+		"assignment_hash":       assignmentHash,
+	}
+	if clientHash := strings.TrimSpace(r.Header.Get(remoteNodeAssignmentHashHeader)); clientHash != "" && clientHash == assignmentHash {
+		response["assignments_unchanged"] = true
+		delete(response, "assigned_monitors")
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) {
@@ -178,11 +208,7 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 	}
 	var payload remoteNodeReportRequest
 	if err := decodeNodeJSON(w, r, &payload, remoteNodeReportBodyLimit); err != nil {
-		if err == errInvalidJSONPayload {
-			http.Error(w, "invalid payload", http.StatusBadRequest)
-			return
-		}
-		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+		writeDecodeNodeJSONError(w, err)
 		return
 	}
 	if len(payload.Results) > remoteNodeReportMaxResults {
@@ -349,15 +375,43 @@ func (s *Server) authenticateRemoteNodeRequest(w http.ResponseWriter, r *http.Re
 }
 
 var errInvalidJSONPayload = errors.New("invalid json payload")
+var errUnsupportedContentEncoding = errors.New("unsupported content encoding")
+
+// writeDecodeNodeJSONError maps decodeNodeJSON failures onto status codes.
+func writeDecodeNodeJSONError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errInvalidJSONPayload):
+		http.Error(w, "invalid payload", http.StatusBadRequest)
+	case errors.Is(err, errUnsupportedContentEncoding):
+		http.Error(w, "unsupported content encoding", http.StatusUnsupportedMediaType)
+	default:
+		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+	}
+}
 
 // decodeNodeJSON decodes exactly one JSON value of at most maxBytes. Unknown
 // fields are ignored so that an agent may send additional ones without a new
-// protocol version.
+// protocol version. A Content-Encoding: gzip body is decompressed first, so
+// the size limit applies to the decoded payload, not the compressed wire
+// size (a gzip bomb is cut off once it expands past maxBytes).
 func decodeNodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
 	if maxBytes <= 0 {
 		maxBytes = 4096
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	body := r.Body
+	switch encoding := strings.TrimSpace(strings.ToLower(r.Header.Get("Content-Encoding"))); encoding {
+	case "":
+	case "gzip":
+		gz, err := gzip.NewReader(body)
+		if err != nil {
+			return errInvalidJSONPayload
+		}
+		defer gz.Close()
+		body = gz
+	default:
+		return errUnsupportedContentEncoding
+	}
+	r.Body = http.MaxBytesReader(w, body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
 		var maxBytesErr *http.MaxBytesError

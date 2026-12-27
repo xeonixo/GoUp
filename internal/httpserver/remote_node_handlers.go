@@ -17,7 +17,7 @@ const (
 	// small; the rest of the window only tolerates clock skew between agent and
 	// server. It used to be 24h, which allowed nodes to poison the history with a
 	// full day of back-dated results.
-	remoteNodeReportMaxPastSkew = 2 * time.Hour
+	remoteNodeReportMaxPastSkew   = 2 * time.Hour
 	remoteNodeReportMaxFutureSkew = 10 * time.Minute
 	// remoteNodeReportMaxLatencyMS bounds latency_ms independently of the past-skew
 	// window so that shrinking the skew does not silently change latency validation.
@@ -35,6 +35,30 @@ type remoteNodeBootstrapRequest struct {
 
 type remoteNodePollRequest struct {
 	AgentVersion string `json:"agent_version,omitempty"`
+	// Optional poll telemetry (only sent by agents that saw "poll_telemetry"
+	// advertised). Absent fields = old agent; nil keeps them distinguishable
+	// from an honest zero.
+	PendingResults   *int64 `json:"pending_results,omitempty"`
+	SchedulerLagMS   *int64 `json:"scheduler_lag_ms,omitempty"`
+	ChecksLastMinute *int64 `json:"checks_last_minute,omitempty"`
+}
+
+// telemetryValues resolves the optional telemetry fields. present reports
+// whether the agent sent any of them.
+func (p remoteNodePollRequest) telemetryValues() (pending, lagMS, checksLastMinute int64, present bool) {
+	if p.PendingResults != nil {
+		pending = *p.PendingResults
+		present = true
+	}
+	if p.SchedulerLagMS != nil {
+		lagMS = *p.SchedulerLagMS
+		present = true
+	}
+	if p.ChecksLastMinute != nil {
+		checksLastMinute = *p.ChecksLastMinute
+		present = true
+	}
+	return pending, lagMS, checksLastMinute, present
 }
 
 type remoteNodeMonitorPayload struct {
@@ -60,9 +84,9 @@ type remoteNodeMonitorPayload struct {
 	NotifyOnRecovery   bool   `json:"notify_on_recovery"`
 	// Retry/cert fields are consumed by newer agents (snake_case, omitempty);
 	// older agents ignore them because they decode leniently.
-	RetryCount          int `json:"retry_count,omitempty"`
+	RetryCount           int `json:"retry_count,omitempty"`
 	RetryIntervalSeconds int `json:"retry_interval_seconds,omitempty"`
-	CertWarningDays     int `json:"cert_warning_days,omitempty"`
+	CertWarningDays      int `json:"cert_warning_days,omitempty"`
 }
 
 type remoteNodeReportRequest struct {
