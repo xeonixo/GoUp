@@ -55,9 +55,13 @@ var alwaysBlocked = []netip.Addr{
 	netip.MustParseAddr("100.100.100.200"),
 }
 
+func canonicalPolicyAddr(addr netip.Addr) netip.Addr {
+	return addr.Unmap().WithZone("")
+}
+
 // IsPublicIP reports whether addr is a globally routable unicast address.
 func IsPublicIP(addr netip.Addr) bool {
-	addr = addr.Unmap()
+	addr = canonicalPolicyAddr(addr)
 	if !addr.IsValid() || addr.IsLoopback() || addr.IsMulticast() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsPrivate() {
 		return false
 	}
@@ -72,7 +76,7 @@ func IsPublicIP(addr netip.Addr) bool {
 // AlwaysBlocked reports whether addr is a cloud metadata address (or
 // otherwise invalid / unspecified) that must never be contacted.
 func AlwaysBlocked(addr netip.Addr) bool {
-	addr = addr.Unmap()
+	addr = canonicalPolicyAddr(addr)
 	if !addr.IsValid() {
 		return true
 	}
@@ -87,7 +91,7 @@ func AlwaysBlocked(addr netip.Addr) bool {
 // Allowed applies the policy: metadata addresses are always rejected, private
 // addresses only when allowPrivate is set.
 func Allowed(addr netip.Addr, allowPrivate bool) bool {
-	addr = addr.Unmap()
+	addr = canonicalPolicyAddr(addr)
 	if AlwaysBlocked(addr) {
 		return false
 	}

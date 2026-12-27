@@ -51,6 +51,37 @@ func TestAllowedPolicy(t *testing.T) {
 	}
 }
 
+func TestZonedAddressesUseCanonicalPolicy(t *testing.T) {
+	metadata := netip.MustParseAddr("fd00:ec2::254%eth0")
+	if !AlwaysBlocked(metadata) {
+		t.Fatal("zoned metadata address must be blocked")
+	}
+	for _, allowPrivate := range []bool{false, true} {
+		if Allowed(metadata, allowPrivate) {
+			t.Fatalf("zoned metadata allowed with allowPrivate=%v", allowPrivate)
+		}
+	}
+
+	private := netip.MustParseAddr("fd00::1%eth0")
+	if IsPublicIP(private) {
+		t.Fatal("zoned private address must not be public")
+	}
+	if Allowed(private, false) {
+		t.Fatal("zoned private address must be blocked by default")
+	}
+	if !Allowed(private, true) {
+		t.Fatal("zoned private address should be allowed when private targets are enabled")
+	}
+
+	public := netip.MustParseAddr("2606:4700:4700::1111%eth0")
+	if !IsPublicIP(public) {
+		t.Fatal("zoned public address must remain public")
+	}
+	if !Allowed(public, false) {
+		t.Fatal("zoned public address must be allowed")
+	}
+}
+
 func TestValidateURL(t *testing.T) {
 	bad := []string{"http://example.com", "https://user:pw@example.com", "https://127.0.0.1/x", "https://localhost/x", "https://app.localhost/x", "https:///x", "https://[::1]/"}
 	for _, raw := range bad {
