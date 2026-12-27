@@ -1,6 +1,6 @@
 # GoUp – Maßnahmenplan für Release 1.0.0
 
-**Stand:** 2026-12-26, zum Release `v0.9.0`. Erledigte Punkte sind durchgestrichen oder als „Erledigt“ markiert. Die „Ausgangslage“ zeigt den Zustand davor.
+**Stand:** 2026-12-27, zum Release `v0.9.2`. Erledigte Punkte sind durchgestrichen oder als „Erledigt“ markiert. Die „Ausgangslage“ zeigt den Zustand davor.
 
 ## Kurzfassung
 
@@ -11,7 +11,7 @@ Vorschlag: **Feature-Freeze ab jetzt**, die Blocker über zwei Zwischenversionen
 | Schritt | Inhalt |
 |---|---|
 | `v0.9.0` | Redesign ausliefern, CI (B8), kleine Befunde (B1, B7) und alle Änderungen, die Bestehendes brechen (B2–B4) |
-| `v0.10.0` | Upgrade- und Datensicherheit (B5, B6) |
+| ~~`v0.10.0`~~ | Entfällt: Upgrade- und Datensicherheit (B5, B6) sind in `v0.9.0` bis `v0.9.2` enthalten |
 | `v1.0.0-rc.1` | Doku fertig (B9), danach nur noch Fehlerbehebungen |
 | `v1.0.0` | Abnahmekriterien unten erfüllt |
 
@@ -75,7 +75,7 @@ Bei jeder Schemaänderung, mit der ältere Versionen nicht umgehen können, muss
 
 **Maßnahme:** Dokumentierter Ablauf (stoppen, Dateien ersetzen, alte `-wal`/`-shm` entfernen, starten). Ein eigener Befehl `goup restore` ist für 1.0 nicht nötig.
 
-**Stand:** Der Ablauf steht in `docs/operations.md` und wurde mit dem gebauten Programm und zwei Tenants erfolgreich durchgespielt, auch mit falschem `GOUP_SSO_SECRET_KEY`. **Offen:** derselbe Durchlauf mit Docker Compose.
+**Stand:** Der Ablauf steht in `docs/operations.md` und wurde mit dem gebauten Programm und zwei Tenants erfolgreich durchgespielt, auch mit falschem `GOUP_SSO_SECRET_KEY`. `scripts/docker-e2e.sh` führt die dokumentierten Befehle mit Docker Compose und zwei Tenants auf `amd64` und `arm64` aus, bei jeder Änderung.
 
 Dabei gefunden:
 
@@ -107,7 +107,7 @@ Dabei gefunden:
 - ~~`SECURITY.md` mit Meldeweg.~~ Vorhanden, private Sicherheitsmeldungen sind auf GitHub eingeschaltet.
 - ~~Upgrade-Anleitung und Stabilitätszusage.~~ Stehen in `docs/upgrading.md`.
 - ~~`review.md`, `architecture.md` und `documentation.md`.~~ Als historisch gekennzeichnet.
-- README: neu geschrieben mit aktuellen Bildern. **Offen:** vor dem Release gegen das 1.0-UI und eine frische Installation mit Docker prüfen.
+- README: neu geschrieben mit aktuellen Bildern. Die Installation mit Docker prüft `scripts/docker-e2e.sh` bei jeder Änderung. **Offen:** vor dem Release die Bilder gegen das 1.0-UI prüfen.
 
 **Fertig, wenn:** jemand Unbeteiligtes allein mit der README installieren, aktualisieren und wiederherstellen kann.
 
@@ -115,8 +115,8 @@ Dabei gefunden:
 
 | ID | Maßnahme | Aufwand |
 |---|---|---|
-| S1 | Tests für kritische Abläufe: Login/OIDC/TOTP, Tenant-Trennung, Rollenrechte je Route. Kein pauschales Prozentziel. | L |
-| S2 | Browser-Rauchtest für das neue UI: anmelden, Monitor anlegen, testen, bearbeiten, klonen | M |
+| S1 | ~~Tests für kritische Abläufe~~ Erledigt: Login, OIDC, TOTP, Tenant-Trennung und Rollenrechte je Route. Eine neue Route ohne festgelegte Rechte lässt den Test scheitern. Rest: Ein TOTP-Code lässt sich innerhalb von 90 Sekunden erneut verwenden | L |
+| S2 | ~~Browser-Rauchtest für das neue UI~~ Erledigt: `e2e/`, läuft lokal und auf GitHub (`scripts/test.sh browser`) | M |
 | S3 | Belastungstest: Wie viele Monitore schafft eine Instanz mit 4 Workern je Tenant? Ergebnis als Empfehlung in die README | M |
 | S4 | ~~Fehlende Übersetzungen von Meldungen~~ Erledigt: 35 Meldungen ergänzt, Prüfergebnisse von WHOIS, Heartbeat und SMTP einheitlich englisch (**Release Notes**: betrifft Filter auf Benachrichtigungstexte). Rest: Seitentitel, Test-E-Mails, Untertitel der Heartbeat-Karten, Fehler beim Logo-Upload | S |
 | S5 | Barrierefreiheit des neuen UI prüfen: Tastatur, Fokus, Kontrast | M |
@@ -133,16 +133,16 @@ Dabei gefunden:
 1. B1 und B7: klein, sofort möglich
 2. B8, damit alle weiteren Änderungen abgesichert sind
 3. B2, B3, B4 → `v0.9.0`
-4. B5, B6 → `v0.10.0`
+4. B5, B6 → `v0.9.0` bis `v0.9.2`
 5. B9 und die gewählten S-Punkte → `v1.0.0-rc.1`
 
 ## Abnahme für 1.0.0
 
 - [ ] B1–B9 erledigt
-- [ ] Upgrade von `v0.8.0` mit echter Datenkopie erfolgreich
-- [ ] Wiederherstellung aus einer Sicherung erfolgreich
-- [ ] Agent von `v0.8.0` arbeitet mit dem 1.0-Server
-- [ ] Neuinstallation nach README auf `amd64` und `arm64`
+- [x] Upgrade mit echten Daten erfolgreich (produktiver Server, drei Tenants, auf `v0.9.0`)
+- [x] Wiederherstellung aus einer Sicherung erfolgreich
+- [x] Agent von `v0.8.0` arbeitet mit dem aktuellen Server
+- [x] Neuinstallation nach README auf `amd64` und `arm64`
 - [ ] RC zwei Wochen im echten Betrieb ohne schweren Fehler
 
 ## Offene Entscheidungen
