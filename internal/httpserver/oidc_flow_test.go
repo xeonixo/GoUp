@@ -296,3 +296,24 @@ func TestOIDCLoginDoesNotTakeOverLocalUser(t *testing.T) {
 		t.Errorf("signed in with the admin's email address: %d, want 403", rec.Code)
 	}
 }
+
+// Deleting a provider in the settings only marks it as disabled. Nobody may sign in through it.
+func TestOIDCDeletedProviderIsClosed(t *testing.T) {
+	t.Parallel()
+	e, issuer := newOIDCEnv(t)
+	e.addUser(e.a, "admin")
+	started, cookies := e.beginOIDC("acme")
+	rec := e.do(secReq{method: http.MethodPost, path: "/acme/settings/providers/sso/delete", cookies: e.a.cookies["admin"]})
+	if !strings.Contains(rec.Header().Get("Location"), "notice=") {
+		t.Fatalf("delete provider = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := e.do(secReq{path: "/acme/auth/login?provider=sso"}); strings.HasPrefix(rec.Header().Get("Location"), issuer.srv.URL) {
+		t.Error("a login through the deleted provider can be started")
+	}
+	rec = e.do(secReq{path: "/acme/auth/callback?" + issuer.approve(started, issuer.key, nil).Encode(), cookies: cookies})
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "goup_session" && c.Value != "" {
+			t.Error("a login through the deleted provider succeeds")
+		}
+	}
+}

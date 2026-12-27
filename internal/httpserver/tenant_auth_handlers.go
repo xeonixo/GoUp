@@ -89,6 +89,11 @@ func (s *Server) handleTenantAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A deleted provider keeps its row and secret, but nobody may sign in through it.
+	if !provider.Enabled {
+		http.Redirect(w, r, "/"+tenantSlug+"/login?error="+url.QueryEscape("Anmeldung nicht verfügbar"), http.StatusSeeOther)
+		return
+	}
 	if provider.Kind != "oidc" {
 		http.Error(w, "unsupported auth provider kind", http.StatusBadRequest)
 		return
@@ -155,6 +160,11 @@ func (s *Server) handleTenantAuthCallback(w http.ResponseWriter, r *http.Request
 		provider = providers[0]
 	}
 
+	// A deleted provider keeps its row and secret, but nobody may sign in through it.
+	if !provider.Enabled {
+		http.Redirect(w, r, "/"+tenantSlug+"/login?error="+url.QueryEscape("Anmeldung nicht verfügbar"), http.StatusSeeOther)
+		return
+	}
 	if provider.Kind != "oidc" {
 		http.Error(w, "unsupported auth provider kind", http.StatusBadRequest)
 		return
