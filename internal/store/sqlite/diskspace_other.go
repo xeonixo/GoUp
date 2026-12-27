@@ -4,7 +4,7 @@ package sqlite
 
 import "math"
 
-// freeDiskSpace is not implemented on this platform; the vacuum space check is skipped.
-func freeDiskSpace(string) (uint64, error) {
-	return math.MaxUint64, nil
+// DiskSpace is not implemented on this platform; total is 0 and space checks pass.
+func DiskSpace(string) (free, total uint64, err error) {
+	return math.MaxUint64, 0, nil
 }

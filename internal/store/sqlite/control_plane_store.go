@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
 
 type ControlPlaneStore struct {
 	db                 *sql.DB
 	secretKey          []byte
 	secretFallbackKeys [][]byte
+	lastMaintenance    atomic.Pointer[MaintenanceRun]
 }
 
 func OpenControlPlane(ctx context.Context, path string) (*ControlPlaneStore, error) {

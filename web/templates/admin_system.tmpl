@@ -34,6 +34,8 @@
       <div><dt>{{index $.Translations "admin.system.data_dir"}}</dt><dd class="break-all"><code>{{$v.Storage.DataDir}}</code></dd></div>
       <div><dt>{{index $.Translations "admin.system.free_space"}}</dt><dd>{{if $v.Storage.FreeKnown}}{{$v.Storage.FreeSpace}}{{else}}—{{end}}</dd></div>
     </dl>
+    {{if $v.Storage.DiskFull}}<div class="notice error" role="alert">{{index $.Translations "admin.system.disk_full"}}</div>
+    {{else if $v.Storage.DiskLow}}<div class="notice warning" role="status">{{index $.Translations "admin.system.disk_low"}}</div>{{end}}
     <div class="form-actions">
       <form method="post" action="/admin/system/backup" class="inline-form">
         <button type="submit" class="button button-secondary">{{index $.Translations "admin.system.backup_button"}}</button>
@@ -59,6 +61,7 @@
             <th scope="col">SHM</th>
             <th scope="col">{{index $.Translations "admin.system.last_retention"}}</th>
             <th scope="col">{{index $.Translations "admin.system.last_rollup_prune"}}</th>
+            <th scope="col">{{index $.Translations "admin.system.last_maintenance"}}</th>
           </tr>
         </thead>
         <tbody>
@@ -67,14 +70,20 @@
             <td><strong>{{.Label}}</strong></td>
             <td class="break-all" data-label="{{index $.Translations "admin.system.path"}}"><code>{{.RelPath}}</code></td>
             {{if .Missing}}
-            <td colspan="5"><span class="status-badge status-badge-danger">{{index $.Translations "admin.system.file_missing"}}</span></td>
+            <td colspan="6"><span class="status-badge status-badge-danger">{{index $.Translations "admin.system.file_missing"}}</span></td>
             {{else}}
             <td data-label="{{index $.Translations "admin.system.db_size"}}">{{.Size}}{{if .LargeDB}} <span class="status-badge status-badge-warning">&gt; 1 GB</span>{{end}}</td>
             <td data-label="WAL">{{.WAL}}{{if .LargeWAL}} <span class="status-badge status-badge-warning">&gt; 256 MB</span>{{end}}</td>
             <td data-label="SHM">{{.SHM}}</td>
             <td data-label="{{index $.Translations "admin.system.last_retention"}}">{{if .RetentionRaw}}<span class="js-relative-age" data-utc="{{.RetentionRaw}}">{{.RetentionRaw}}</span>{{else}}—{{end}}</td>
             {{end}}
-            {{if not .Missing}}<td data-label="{{index $.Translations "admin.system.last_rollup_prune"}}">{{if .RollupRaw}}<span class="js-relative-age" data-utc="{{.RollupRaw}}">{{.RollupRaw}}</span>{{else}}—{{end}}</td>{{end}}
+            {{if not .Missing}}<td data-label="{{index $.Translations "admin.system.last_rollup_prune"}}">{{if .RollupRaw}}<span class="js-relative-age" data-utc="{{.RollupRaw}}">{{.RollupRaw}}</span>{{else}}—{{end}}</td>
+            <td data-label="{{index $.Translations "admin.system.last_maintenance"}}">
+              {{if .MaintenanceRaw}}<span class="js-relative-age" data-utc="{{.MaintenanceRaw}}">{{.MaintenanceRaw}}</span>
+              {{if .MaintenanceErr}}<span class="status-badge status-badge-danger">{{index $.Translations "admin.system.maintenance_failed"}}</span><div class="break-all system-error">{{.MaintenanceErr}}</div>
+              {{else if .CompactionSkipped}}<span class="status-badge status-badge-warning">{{index $.Translations "admin.system.compaction_skipped"}}</span><div class="break-all system-error">{{.CompactionSkipped}}</div>
+              {{else}}<span class="status-badge status-badge-success">OK</span>{{end}}{{else}}—{{end}}
+            </td>{{end}}
           </tr>
           {{end}}
         </tbody>

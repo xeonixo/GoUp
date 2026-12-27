@@ -1,5 +1,11 @@
 package httpserver
 
+import (
+	"time"
+
+	store "goup/internal/store/sqlite"
+)
+
 // systemPageView is the read-only data behind /admin/system. Every value is pre-formatted so the
 // template stays free of logic; Err fields carry per-section failures instead of failing the page.
 type systemPageView struct {
@@ -27,6 +33,8 @@ type systemStorageView struct {
 	DataDir   string
 	FreeSpace string
 	FreeKnown bool
+	DiskLow   bool
+	DiskFull  bool
 	Files     []systemDBFileView
 }
 
@@ -44,6 +52,22 @@ type systemDBFileView struct {
 	LargeWAL     bool
 	RetentionRaw string
 	RollupRaw    string
+
+	MaintenanceRaw string
+	// MaintenanceErr has one line per failed step.
+	MaintenanceErr    string
+	CompactionSkipped string
+}
+
+func (v *systemDBFileView) setMaintenance(run *store.MaintenanceRun) {
+	if run == nil {
+		return
+	}
+	v.MaintenanceRaw = run.At.Format(time.RFC3339)
+	v.CompactionSkipped = run.CompactionSkipped
+	if run.Err != nil {
+		v.MaintenanceErr = run.Err.Error()
+	}
 }
 
 type systemTenantView struct {

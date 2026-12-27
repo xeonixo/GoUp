@@ -154,6 +154,12 @@ func isMalformedSQLiteError(err error) bool {
 }
 
 func (s *Store) SaveMonitorResult(ctx context.Context, result monitor.Result) error {
+	err := s.saveMonitorResult(ctx, result)
+	s.noteResultSave(err)
+	return err
+}
+
+func (s *Store) saveMonitorResult(ctx context.Context, result monitor.Result) error {
 	checkedAt := result.CheckedAt.UTC()
 	if checkedAt.IsZero() {
 		checkedAt = time.Now().UTC()

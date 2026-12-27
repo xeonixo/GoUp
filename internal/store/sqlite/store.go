@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"goup/internal/monitor"
 	_ "modernc.org/sqlite"
@@ -23,6 +24,37 @@ type Store struct {
 	maintenanceLoaded time.Time
 
 	dashboardRevision atomic.Uint64
+	lastMaintenance   atomic.Pointer[MaintenanceRun]
+
+	saveFailureMu sync.Mutex
+	saveFailures  int
+	lastSaveError string
+}
+
+// maxConsecutiveSaveFailures is how many failed result saves in a row /readyz
+// reports. One failure can be a busy lock; several mean that results and with
+// them alerts are lost, for example on a full disk.
+const maxConsecutiveSaveFailures = 3
+
+// noteResultSave tracks whether monitor results can be written.
+func (s *Store) noteResultSave(err error) {
+	s.saveFailureMu.Lock()
+	defer s.saveFailureMu.Unlock()
+	if err == nil {
+		s.saveFailures, s.lastSaveError = 0, ""
+		return
+	}
+	s.saveFailures++
+	s.lastSaveError = err.Error()
+}
+
+func (s *Store) saveFailureReason() string {
+	s.saveFailureMu.Lock()
+	defer s.saveFailureMu.Unlock()
+	if s.saveFailures < maxConsecutiveSaveFailures {
+		return ""
+	}
+	return fmt.Sprintf("%d monitor results in a row could not be saved, checks and alerts are lost: %s", s.saveFailures, s.lastSaveError)
 }
 
 type DashboardStats struct {
@@ -78,8 +110,16 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// Healthcheck checks that the database answers and that results can still be
+// saved. A ping alone stays fine on a full or read-only disk.
 func (s *Store) Healthcheck(ctx context.Context) error {
-	return s.db.PingContext(ctx)
+	if err := s.db.PingContext(ctx); err != nil {
+		return err
+	}
+	if reason := s.saveFailureReason(); reason != "" {
+		return errors.New(reason)
+	}
+	return nil
 }
 
 func (s *Store) DashboardStats(ctx context.Context) (DashboardStats, error) {

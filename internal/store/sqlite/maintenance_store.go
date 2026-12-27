@@ -60,69 +60,91 @@ func (s *Store) RunMaintenance(ctx context.Context, now time.Time, options ...Ma
 	opts := normalizeMaintenanceOptions(options...)
 
 	result := MaintenanceResult{}
+	started := time.Now()
 
-	backfilled, err := s.ensureHourlyRollupBackfill(ctx, now)
-	if err != nil {
-		return result, err
-	}
-	result.BackfilledHourlyRollups = backfilled
-
-	if _, err := s.ensureDailyRollupBackfill(ctx, now); err != nil {
-		return result, err
-	}
-
-	if err := s.ensureHourlyRollupMinRepair(ctx, now); err != nil {
-		return result, err
-	}
-
-	// Must run before pruneHourlyRollupsIfDue deletes the only copy of older days.
-	if err := s.ensureDailyRollupsFromHourly(ctx, now); err != nil {
-		return result, err
-	}
-
-	deleted, err := s.pruneRawResultsIfDue(ctx, now, opts.RawResultRetentionDays)
-	if err != nil {
-		return result, err
-	}
-	result.DeletedRawResults = deleted
-
-	deletedRollups, err := s.pruneHourlyRollupsIfDue(ctx, now)
-	if err != nil {
-		return result, err
-	}
-	result.DeletedHourlyRollups = deletedRollups
-
-	if _, err := s.pruneDailyRollupsIfDue(ctx, now); err != nil {
-		return result, err
-	}
-
-	deletedStateEvents, deletedNotificationEvents, err := s.pruneEventsIfDue(ctx, now, opts)
-	if err != nil {
-		return result, err
-	}
-	result.DeletedStateEvents = deletedStateEvents
-	result.DeletedNotificationEvents = deletedNotificationEvents
-
-	optimized, err := s.optimizeIfDue(ctx, now)
-	if err != nil {
-		return result, err
-	}
-	result.Optimized = optimized
-
-	if err := s.pruneOldNotificationRetries(ctx, now); err != nil {
-		return result, err
-	}
-
-	vacuumed, err := compactDatabase(ctx, s.db)
-	if err != nil {
-		if !errors.Is(err, ErrInsufficientDiskSpace) {
-			return result, err
+	// Each step runs even if another one fails, except where a step deletes the
+	// only source of an earlier one: then the data must stay until that succeeds.
+	var errs []error
+	run := func(step func() error) bool {
+		if ctx.Err() != nil {
+			return false
 		}
-		result.CompactionSkipped = err.Error()
+		err := step()
+		if err != nil {
+			errs = append(errs, err)
+		}
+		return err == nil
 	}
-	result.Vacuumed = vacuumed
 
-	return result, nil
+	run(func() error { return s.ensureRollupBucketFormat(ctx, now) })
+	hourlyOK := run(func() (err error) {
+		result.BackfilledHourlyRollups, err = s.ensureHourlyRollupBackfill(ctx, now)
+		return err
+	})
+	dailyOK := run(func() error {
+		_, err := s.ensureDailyRollupBackfill(ctx, now)
+		return err
+	})
+	run(func() error { return s.ensureHourlyRollupMinRepair(ctx, now) })
+	fromHourlyOK := dailyOK && run(func() error { return s.ensureDailyRollupsFromHourly(ctx, now) })
+
+	if hourlyOK && dailyOK {
+		run(func() (err error) {
+			result.DeletedRawResults, err = s.pruneRawResultsIfDue(ctx, now, opts.RawResultRetentionDays)
+			return err
+		})
+	}
+	if fromHourlyOK {
+		run(func() (err error) {
+			result.DeletedHourlyRollups, err = s.pruneHourlyRollupsIfDue(ctx, now)
+			return err
+		})
+	}
+	run(func() error {
+		_, err := s.pruneDailyRollupsIfDue(ctx, now)
+		return err
+	})
+	run(func() (err error) {
+		result.DeletedStateEvents, result.DeletedNotificationEvents, err = s.pruneEventsIfDue(ctx, now, opts)
+		return err
+	})
+	run(func() (err error) {
+		result.Optimized, err = s.optimizeIfDue(ctx, now)
+		return err
+	})
+	run(func() error { return s.pruneOldNotificationRetries(ctx, now) })
+	run(func() (err error) {
+		result.Vacuumed, err = compactDatabase(ctx, s.db)
+		if errors.Is(err, ErrInsufficientDiskSpace) {
+			result.CompactionSkipped = err.Error()
+			return nil
+		}
+		return err
+	})
+
+	if ctx.Err() != nil {
+		return result, ctx.Err() // stopped, not failed
+	}
+	err := errors.Join(errs...)
+	s.lastMaintenance.Store(&MaintenanceRun{
+		At: time.Now().UTC(), Duration: time.Since(started), CompactionSkipped: result.CompactionSkipped, Err: err,
+	})
+	return result, err
+}
+
+// MaintenanceRun is the outcome of a maintenance run.
+type MaintenanceRun struct {
+	At                time.Time
+	Duration          time.Duration
+	CompactionSkipped string
+	Err               error
+}
+
+// LastMaintenance returns the last run in this process, or nil. It is only kept
+// in memory: a full disk is the most likely reason for a failure, and
+// maintenance runs at every start.
+func (s *Store) LastMaintenance() *MaintenanceRun {
+	return s.lastMaintenance.Load()
 }
 
 func normalizeMaintenanceOptions(options ...MaintenanceOptions) MaintenanceOptions {

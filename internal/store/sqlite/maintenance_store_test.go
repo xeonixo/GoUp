@@ -314,3 +314,40 @@ VALUES (?, ?, 'up', 10, '')
 		t.Fatalf("expected incremental auto_vacuum, got %d", autoVacuum)
 	}
 }
+
+func TestMaintenanceRunsOtherStepsWhenOneFails(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))
+	if err != nil {
+		t.Fatalf("open tenant store: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	monitorID := insertMaintenanceMonitor(t, ctx, store)
+	if _, err := store.db.ExecContext(ctx, `
+INSERT INTO monitor_state_events (monitor_id, checked_at, from_status, to_status, message)
+VALUES (?, ?, 'up', 'down', 'old')
+`, monitorID, now.AddDate(0, 0, -30)); err != nil {
+		t.Fatal(err)
+	}
+	// One retention step cannot run; the independent ones must still prune.
+	if _, err := store.db.ExecContext(ctx, `DROP TABLE notification_events`); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := store.RunMaintenance(ctx, now, MaintenanceOptions{
+		StateEventRetentionDays:        7,
+		NotificationEventRetentionDays: 7,
+	})
+	if err == nil || !strings.Contains(err.Error(), "notification_events") {
+		t.Fatalf("the failing step is not reported: %v", err)
+	}
+	if result.DeletedStateEvents != 1 {
+		t.Fatalf("state events were not pruned although only the other step failed: %d", result.DeletedStateEvents)
+	}
+	last := store.LastMaintenance()
+	if last == nil || last.Err == nil || last.At.IsZero() {
+		t.Fatalf("the run is not kept for the admin page: %+v", last)
+	}
+}

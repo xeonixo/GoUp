@@ -42,27 +42,29 @@ func (s *ControlPlaneStore) RunMaintenance(ctx context.Context, now time.Time, o
 	}
 	auditRetentionDays := NormalizeAuditRetentionDays(opts.AuditRetentionDays)
 
-	deleted, err := s.pruneRemoteNodeEvents(ctx, now.UTC().AddDate(0, 0, -remoteNodeEventRetentionDays))
-	if err != nil {
-		return result, err
-	}
-	result.DeletedRemoteNodeEvents = deleted
+	started := time.Now()
 
-	auditDeleted, err := s.PruneAuditEvents(ctx, now.UTC().AddDate(0, 0, -auditRetentionDays))
-	if err != nil {
-		return result, err
+	// Independent steps: a failing one must not stop the others.
+	var pruneErr, auditErr, compactErr error
+	result.DeletedRemoteNodeEvents, pruneErr = s.pruneRemoteNodeEvents(ctx, now.UTC().AddDate(0, 0, -remoteNodeEventRetentionDays))
+	result.DeletedAuditEvents, auditErr = s.PruneAuditEvents(ctx, now.UTC().AddDate(0, 0, -auditRetentionDays))
+	result.Vacuumed, compactErr = compactDatabase(ctx, s.db)
+	if errors.Is(compactErr, ErrInsufficientDiskSpace) {
+		result.CompactionSkipped, compactErr = compactErr.Error(), nil
 	}
-	result.DeletedAuditEvents = auditDeleted
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
+	err := errors.Join(pruneErr, auditErr, compactErr)
+	s.lastMaintenance.Store(&MaintenanceRun{
+		At: time.Now().UTC(), Duration: time.Since(started), CompactionSkipped: result.CompactionSkipped, Err: err,
+	})
+	return result, err
+}
 
-	vacuumed, err := compactDatabase(ctx, s.db)
-	if err != nil {
-		if !errors.Is(err, ErrInsufficientDiskSpace) {
-			return result, err
-		}
-		result.CompactionSkipped = err.Error()
-	}
-	result.Vacuumed = vacuumed
-	return result, nil
+// LastMaintenance returns the last run in this process, or nil.
+func (s *ControlPlaneStore) LastMaintenance() *MaintenanceRun {
+	return s.lastMaintenance.Load()
 }
 
 func (s *ControlPlaneStore) pruneRemoteNodeEvents(ctx context.Context, cutoff time.Time) (int64, error) {

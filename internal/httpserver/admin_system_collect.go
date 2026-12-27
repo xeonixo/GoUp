@@ -68,8 +68,11 @@ func (s *Server) collectSystemView(ctx context.Context) (systemPageView, error) 
 	wg.Wait()
 
 	controlFile := statDBFiles(s.cfg.DataDir, "Control plane", s.cfg.ControlPlaneDBPath)
+	controlFile.setMaintenance(s.controlStore.LastMaintenance())
 	view.Storage = systemStorageView{DataDir: s.cfg.DataDir, Files: append([]systemDBFileView{controlFile}, files...)}
-	if free, ok := freeDiskBytes(s.cfg.DataDir); ok {
+	if free, total, err := store.DiskSpace(s.cfg.DataDir); err == nil && total > 0 {
+		level := store.RateDiskSpace(free, total)
+		view.Storage.DiskLow, view.Storage.DiskFull = level == store.DiskLow, level == store.DiskFull
 		view.Storage.FreeKnown = true
 		view.Storage.FreeSpace = formatByteSize(int64(free))
 	}
@@ -122,6 +125,8 @@ func (s *Server) collectSystemTenant(ctx context.Context, tenant store.Tenant, f
 		row.Err = err.Error()
 		return row, nil
 	}
+
+	file.setMaintenance(tenantStore.LastMaintenance())
 
 	if stats, statsErr := tenantStore.DashboardStats(ctx); statsErr != nil {
 		row.Err = statsErr.Error()

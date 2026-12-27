@@ -249,6 +249,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	if a.controlStore != nil && a.tenantStores != nil {
 		go a.runMaintenance(ctx)
+		go a.runDiskCheck(ctx)
 		go a.runRunnerReconcile(ctx)
 		go a.runChannelHealth(ctx)
 	}
