@@ -87,10 +87,7 @@
             </div>
             <div class="settings-inline-actions">
               <span class="status-badge {{if .ProfileNotify.MatrixEnabled}}status-badge-success{{else}}status-badge-muted{{end}}">{{if .ProfileNotify.MatrixEnabled}}{{index $.Translations "settings.notifications.status.active"}}{{else}}{{index $.Translations "settings.notifications.status.draft"}}{{end}}</span>
-              <form method="POST" action="{{$.AppBase}}settings/profile/notifiers/delete" class="inline-form" data-confirm="{{index $.Translations "settings.notifications.matrix.remove_confirm"}}">
-                <input type="hidden" name="kind" value="matrix">
-                <button type="submit" class="button button-danger button-small">{{index $.Translations "settings.notifications.matrix.remove"}}</button>
-              </form>
+              <button type="submit" form="matrix-delete-form" class="button button-danger button-small">{{index $.Translations "settings.notifications.matrix.remove"}}</button>
             </div>
           </div>
           <div class="inline-grid">
@@ -125,6 +122,11 @@
         <button type="submit" class="button">{{index $.Translations "common.save"}}</button>
       </div>
     </section>
+  </form>
+
+  {{/* Forms cannot be nested; the button in the Matrix card refers to this one. */}}
+  <form method="POST" id="matrix-delete-form" action="{{$.AppBase}}settings/profile/notifiers/delete" data-confirm="{{index $.Translations "settings.notifications.matrix.remove_confirm"}}" hidden>
+    <input type="hidden" name="kind" value="matrix">
   </form>
 
   <section class="card stack admin-form settings-card settings-panel push-panel" id="push-panel"
