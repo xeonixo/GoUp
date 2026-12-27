@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -60,7 +62,7 @@ func (s *runnerTestStore) CurrentOutageStart(context.Context, int64) (time.Time,
 }
 
 func (s *runnerTestStore) ListMonitorSnapshots(context.Context) ([]Snapshot, error) {
-	return nil, nil
+	return slices.Collect(maps.Values(s.snapshots)), nil
 }
 
 func (s *runnerTestStore) SaveMonitorResult(_ context.Context, result Result) error {
@@ -291,7 +293,7 @@ func TestRunnerClearsInFlightWhenCheckerIgnoresTimeout(t *testing.T) {
 		},
 	}
 	r.schedule[snapshot.Monitor.ID] = &monitorScheduleState{nextDue: now}
-	r.dispatchSnapshot(context.Background(), dueSnapshot{snapshot: snapshot, dueAt: now})
+	r.dispatchSnapshot(context.Background(), context.Background(), dueSnapshot{snapshot: snapshot, dueAt: now})
 
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
@@ -364,5 +366,72 @@ func TestRunnerSkipsNotificationsWhileMuted(t *testing.T) {
 				t.Fatalf("notifier calls = %d, want %d", notifier.calls, tc.wantCalls)
 			}
 		})
+	}
+}
+
+type sleepChecker time.Duration
+
+func (d sleepChecker) Check(_ context.Context, item Monitor) Result {
+	time.Sleep(time.Duration(d))
+	return Result{MonitorID: item.ID, Status: StatusUp}
+}
+
+// Workers that become free must take the next due check at once, not only in the next loop, and
+// the checks that have waited longest come first.
+func TestRunnerKeepsWorkersBusyWithinOneLoop(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{}}
+	r := NewRunner(slog.New(slog.NewTextHandler(io.Discard, nil)), store)
+	r.SetWorkers(1)
+	r.checkers[KindHTTPS] = sleepChecker(time.Millisecond)
+	now := time.Now().UTC()
+	const monitors = 20
+	for id := int64(1); id <= monitors; id++ {
+		store.snapshots[id] = Snapshot{Monitor: Monitor{ID: id, Kind: KindHTTPS, Enabled: true, Interval: time.Hour, Timeout: time.Second}}
+		r.schedule[id] = &monitorScheduleState{interval: time.Hour, nextDue: now.Add(-time.Duration(id) * time.Second)}
+	}
+	r.runDueChecks(t.Context())
+	for range 200 {
+		if store.resultCount() == monitors {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.results) != monitors {
+		t.Fatalf("%d of %d checks ran in one loop", len(store.results), monitors)
+	}
+	for i, result := range store.results {
+		if want := int64(monitors - i); result.MonitorID != want {
+			t.Fatalf("check %d was monitor %d, want %d", i, result.MonitorID, want)
+		}
+	}
+}
+
+// With all workers stuck, a loop ends in time for the next one, and stops at once on shutdown.
+func TestRunnerLoopEndsWhenWorkersStayBusy(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{}}
+	r := NewRunner(slog.New(slog.NewTextHandler(io.Discard, nil)), store)
+	r.SetWorkers(1)
+	r.interval = 50 * time.Millisecond
+	unblock := make(chan struct{})
+	defer close(unblock)
+	r.checkers[KindHTTPS] = blockingChecker{unblock: unblock}
+	for id := int64(1); id <= 3; id++ {
+		store.snapshots[id] = Snapshot{Monitor: Monitor{ID: id, Kind: KindHTTPS, Enabled: true, Interval: time.Hour, Timeout: time.Hour}}
+		r.schedule[id] = &monitorScheduleState{interval: time.Hour, nextDue: time.Now().UTC().Add(-time.Second)}
+	}
+	start := time.Now()
+	r.runDueChecks(t.Context())
+	if took := time.Since(start); took < 40*time.Millisecond || took > 5*time.Second {
+		t.Errorf("the loop took %s", took)
+	}
+	r.interval = time.Hour
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start = time.Now()
+	r.runDueChecks(ctx)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the loop went on for %s after the shutdown", took)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -104,8 +105,22 @@ func (r *Runner) runDueChecks(ctx context.Context) {
 		return
 	}
 
-	for _, due := range dueSnapshots {
-		r.dispatchSnapshot(ctx, due)
+	// The longest overdue first, so that an overload does not always hit the same monitors.
+	slices.SortStableFunc(dueSnapshots, func(a, b dueSnapshot) int { return a.dueAt.Compare(b.dueAt) })
+	// Wait for free workers, but only until the next loop, which sees changed monitors.
+	loopCtx, cancel := context.WithDeadline(ctx, loopStartedAt.Add(r.interval))
+	defer cancel()
+	for i, due := range dueSnapshots {
+		if !r.dispatchSnapshot(ctx, loopCtx, due) {
+			if ctx.Err() == nil {
+				r.logger.Warn("monitor checks delayed: worker capacity exhausted",
+					"waiting", len(dueSnapshots)-i,
+					"max_lag_ms", time.Since(due.dueAt).Milliseconds(),
+					"workers", r.workers,
+				)
+			}
+			break
+		}
 	}
 	r.stats.setBacklog(len(dueSnapshots) - int(r.stats.startedTotal()-startedBefore))
 }
@@ -113,7 +128,6 @@ func (r *Runner) runDueChecks(ctx context.Context) {
 type dueSnapshot struct {
 	snapshot Snapshot
 	dueAt    time.Time
-	lag      time.Duration
 }
 
 func (r *Runner) dueSnapshots(snapshots []Snapshot, now time.Time) []dueSnapshot {
@@ -181,7 +195,6 @@ func (r *Runner) dueSnapshots(snapshots []Snapshot, now time.Time) []dueSnapshot
 		due = append(due, dueSnapshot{
 			snapshot: snapshot,
 			dueAt:    dueAt,
-			lag:      now.Sub(dueAt),
 		})
 	}
 
@@ -194,24 +207,20 @@ func (r *Runner) dueSnapshots(snapshots []Snapshot, now time.Time) []dueSnapshot
 	return due
 }
 
-func (r *Runner) dispatchSnapshot(ctx context.Context, due dueSnapshot) {
+// dispatchSnapshot starts a check as soon as a worker is free. It returns false if none became
+// free before waitCtx ended.
+func (r *Runner) dispatchSnapshot(ctx, waitCtx context.Context, due dueSnapshot) bool {
+	select {
+	case r.workerSem <- struct{}{}:
+	case <-waitCtx.Done():
+		return false
+	}
 	r.scheduleMu.Lock()
 	state := r.schedule[due.snapshot.Monitor.ID]
 	if state == nil || state.inFlight {
 		r.scheduleMu.Unlock()
-		return
-	}
-	select {
-	case r.workerSem <- struct{}{}:
-	default:
-		r.scheduleMu.Unlock()
-		r.logger.Warn("monitor check delayed: worker capacity exhausted",
-			"monitor_id", due.snapshot.Monitor.ID,
-			"scheduled_at", due.dueAt.Format(time.RFC3339),
-			"lag_ms", due.lag.Milliseconds(),
-			"workers", r.workers,
-		)
-		return
+		<-r.workerSem
+		return true
 	}
 	state.inFlight = true
 	state.nextDue = due.dueAt.Add(normalizedMonitorInterval(due.snapshot.Monitor.ScheduleInterval()))
@@ -231,6 +240,7 @@ func (r *Runner) dispatchSnapshot(ctx context.Context, due dueSnapshot) {
 		}()
 		r.runSnapshot(ctx, due.snapshot, due.dueAt)
 	}()
+	return true
 }
 
 func (r *Runner) runSnapshot(ctx context.Context, snapshot Snapshot, scheduledAt time.Time) {

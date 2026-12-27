@@ -16,7 +16,7 @@ Configuration is provided through environment variables, typically via `.env` an
 | `GOUP_CONTROL_DB_PATH` | `$GOUP_DATA_DIR/controlplane.db` | Path of the control-plane database |
 | `GOUP_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 | `GOUP_LOG_FORMAT` | `text` | Log format: `text` or `json` (structured `slog` JSON handler) |
-| `GOUP_MONITOR_WORKERS` | `4` | Maximum number of local monitor checks running concurrently |
+| `GOUP_MONITOR_WORKERS` | `4` | Maximum number of local monitor checks running concurrently, per tenant. See [How many monitors](operations.md#how-many-monitors) |
 | `GOUP_TRUSTED_PROXIES` | _(empty)_ | Comma separated CIDRs/IPs of reverse proxies whose `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` headers are trusted. See [Running behind a reverse proxy](#running-behind-a-reverse-proxy). |
 | `GOUP_SETUP_TOKEN` | _(random)_ | Token required for the initial `/admin/setup` form. If unset, a random token is generated at startup and written to the server log while setup is pending. |
 | `GOUP_MONITOR_ALLOW_PRIVATE` | `true` | Allow monitors to reach private/loopback networks. Cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`) are always blocked. **Set to `false` when hosting untrusted tenants** — tenant users could otherwise probe your internal network. The server logs a warning at startup when this stays enabled on a non-loopback bind. |

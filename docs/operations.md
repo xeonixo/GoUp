@@ -187,6 +187,19 @@ Start GoUp with a new key. The admin can now sign in with the password alone. Th
 4. Ask users to enter their Matrix token again.
 5. Rotate the VAPID keys under **Admin → System** and ask users to turn on Web Push again.
 
+## How many monitors
+
+With the default of 4 workers, one tenant can run about **2,000 checks per minute** if targets answer within 100 ms. Slow targets matter more than the number of monitors: a check that runs into its timeout blocks a worker for that long.
+
+| Monitors, every 60 s | Targets that time out after 5 s | Checks done |
+|---|---|---|
+| 500 | none | 100 % |
+| 2,000 | none | 99 % |
+| 500 | 5 % | 100 % |
+| 1,500 | 5 % | 44 % |
+
+Measured with version 0.9.3 on two CPU cores and a local target. Plan for `monitors × average check duration ÷ interval` busy workers, with room for outages, when many checks time out at once. Raise `GOUP_MONITOR_WORKERS` if the log says `monitor checks delayed: worker capacity exhausted` or the backlog under **Admin → System** stays above 0. Up to version 0.9.2, only as many checks as there are workers started every 5 seconds: 48 per minute with 4 workers.
+
 ## Secret rekey
 
 After rotating `GOUP_SSO_SECRET_KEY`, set `GOUP_SSO_SECRET_KEY_PREVIOUS` to the old value and re-encrypt stored secrets:
