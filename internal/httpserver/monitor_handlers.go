@@ -26,6 +26,97 @@ type monitorFormValues struct {
 	executorOffline bool
 }
 
+func composeTCPFormTLSMode(mode monitor.TLSMode, family monitor.TCPAddressFamily) monitor.TLSMode {
+	securityMode, verifyCertificate, _, ok := monitor.ParseTCPTLSMode(mode)
+	if !ok {
+		return mode
+	}
+	return monitor.ComposeTCPTLSMode(securityMode, verifyCertificate, family)
+}
+
+// composeHTTPSFormTLSMode rebuilds an HTTPS/Prometheus TLS mode from the base the form
+// submitted and the address family select. Unlike monitor.ComposeHTTPSTLSMode it keeps the
+// certificate-verification bit, so a stored tls_insecure survives an unrelated form save.
+// Unknown values are returned unchanged and rejected by the store.
+func composeHTTPSFormTLSMode(mode monitor.TLSMode, family monitor.TCPAddressFamily) monitor.TLSMode {
+	raw := strings.ToLower(strings.TrimSpace(string(mode)))
+	if raw != "" && !monitor.IsValidHTTPSTLSMode(monitor.TLSMode(raw)) {
+		return mode
+	}
+	base := raw
+	for _, suffix := range []string{"_dual", "_ipv4", "_ipv6"} {
+		base = strings.TrimSuffix(base, suffix)
+	}
+	if base == "" {
+		// Empty means verified TLS, see monitor.ParseHTTPSTLSMode.
+		base = string(monitor.TLSModeTLS)
+	}
+	return monitor.TLSMode(base + "_" + string(monitor.NormalizeTCPAddressFamily(string(family))))
+}
+
+// composeFormDNSTarget builds the stored DNS target from the form fields while keeping the
+// record-type token verbatim: an unknown legacy value has to reach monitor.ParseDNSTargetStrict
+// and be rejected instead of being rewritten to "mixed".
+func composeFormDNSTarget(host, recordType, server string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	recordType = strings.ToLower(strings.TrimSpace(recordType))
+	if recordType == "" {
+		recordType = string(monitor.DNSRecordTypeMixed)
+	}
+	server = strings.TrimSpace(server)
+	if recordType == string(monitor.DNSRecordTypeMixed) && server == "" {
+		return host
+	}
+	return host + "|" + recordType + "|" + server
+}
+
+// composeFormSDNSTarget mirrors monitor.ComposeSDNSTarget but keeps the raw record-type token
+// so monitor.NormalizeSDNSTarget can reject an unknown legacy value.
+func composeFormSDNSTarget(name, recordType, endpoint, sni string) string {
+	recordType = strings.ToLower(strings.TrimSpace(recordType))
+	if recordType == "" {
+		recordType = string(monitor.DNSRecordTypeMixed)
+	}
+	base := strings.TrimSpace(name) + "|" + recordType + "|" + strings.TrimSpace(endpoint)
+	if sni = strings.TrimSpace(sni); sni != "" {
+		return base + "|" + sni
+	}
+	return base
+}
+
+// invalidFormTLSMode rejects raw TLS mode text that the monitor kind cannot execute. The form
+// used to rewrite unknown values to verified TLS; the API and the import path reject them, so
+// the form has to as well.
+func invalidFormTLSMode(kind monitor.Kind, mode monitor.TLSMode) bool {
+	raw := strings.ToLower(strings.TrimSpace(string(mode)))
+	switch kind {
+	case monitor.KindHTTPS, monitor.KindPrometheus:
+		return !monitor.IsValidHTTPSTLSMode(monitor.TLSMode(raw))
+	case monitor.KindTCP, monitor.KindGRPC:
+		return !monitor.IsValidTCPTLSMode(monitor.TLSMode(raw))
+	case monitor.KindSMTP, monitor.KindIMAP:
+		return !monitor.IsValidMailTLSMode(monitor.TLSMode(raw))
+	default:
+		return false
+	}
+}
+
+// monitorCheckTimeoutGrace matches the runner's grace so a manual check and a scheduled check
+// get the same budget.
+const monitorCheckTimeoutGrace = 2 * time.Second
+
+// effectiveMonitorCheckTimeout mirrors the runner's timeout normalisation: a non-positive
+// stored timeout means one minute, not "no timeout" and not a two-second frame.
+func effectiveMonitorCheckTimeout(timeout time.Duration) time.Duration {
+	if timeout <= 0 {
+		return time.Minute
+	}
+	return timeout
+}
+
 // parseMonitorForm turns the monitor form into what gets saved; save and test share it. The
 // string is a user-facing error (a flash message), empty on success.
 func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
@@ -66,7 +157,14 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 	if kind == "" {
 		kind = monitor.KindHTTPS
 	}
-	tlsMode := normalizeTLSMode(kind, monitor.TLSMode(strings.ToLower(strings.TrimSpace(r.FormValue("tls_mode")))))
+	rawTLSMode := monitor.TLSMode(strings.ToLower(strings.TrimSpace(r.FormValue("tls_mode"))))
+	if invalidFormTLSMode(kind, rawTLSMode) {
+		return parsed, "Ungültige Eingaben"
+	}
+	tlsMode := rawTLSMode
+	if kind != monitor.KindTCP && kind != monitor.KindGRPC {
+		tlsMode = normalizeTLSMode(kind, rawTLSMode)
+	}
 	promQuery := ""
 	promExpectedValue := ""
 	promComparison := ""
@@ -101,10 +199,10 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 	target := strings.TrimSpace(r.FormValue("target"))
 	if kind == monitor.KindDNS {
 		dnsHost := strings.TrimSpace(r.FormValue("dns_host"))
-		dnsRecordType := monitor.NormalizeDNSRecordType(strings.TrimSpace(r.FormValue("dns_record_type")))
+		dnsRecordType := strings.ToLower(strings.TrimSpace(r.FormValue("dns_record_type")))
 		dnsServer := strings.TrimSpace(r.FormValue("dns_server"))
-		if dnsHost != "" || dnsServer != "" || dnsRecordType != monitor.DNSRecordTypeMixed {
-			target = monitor.ComposeDNSTarget(dnsHost, dnsRecordType, dnsServer)
+		if dnsHost != "" || dnsServer != "" || (dnsRecordType != "" && dnsRecordType != string(monitor.DNSRecordTypeMixed)) {
+			target = composeFormDNSTarget(dnsHost, dnsRecordType, dnsServer)
 		}
 		if normalizedTarget, normalizeErr := monitor.NormalizeDNSTarget(target); normalizeErr == nil {
 			target = normalizedTarget
@@ -124,10 +222,10 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 			hostname := strings.TrimSpace(parsedTarget.Hostname())
 			if hostname != "" {
 				if isLiteralIPAddress(hostname) {
-					tlsMode = monitor.ComposeHTTPSTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
+					tlsMode = composeHTTPSFormTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
 				} else {
 					family := monitor.NormalizeTCPAddressFamily(strings.TrimSpace(r.FormValue("https_family")))
-					tlsMode = monitor.ComposeHTTPSTLSMode(tlsMode, family)
+					tlsMode = composeHTTPSFormTLSMode(tlsMode, family)
 				}
 			}
 		}
@@ -140,10 +238,10 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 		}
 		if host, _, splitErr := net.SplitHostPort(target); splitErr == nil {
 			if isLiteralIPAddress(host) {
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, monitor.TCPAddressFamilyDual)
+				tlsMode = composeTCPFormTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
 			} else {
 				family := monitor.NormalizeTCPAddressFamily(strings.TrimSpace(r.FormValue("tcp_family")))
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, family)
+				tlsMode = composeTCPFormTLSMode(tlsMode, family)
 			}
 		}
 	}
@@ -190,11 +288,11 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 	}
 	if kind == monitor.KindSDNS {
 		sdnsHost := strings.TrimSpace(r.FormValue("sdns_host"))
-		sdnsRecordType := monitor.NormalizeDNSRecordType(strings.TrimSpace(r.FormValue("sdns_record_type")))
+		sdnsRecordType := strings.ToLower(strings.TrimSpace(r.FormValue("sdns_record_type")))
 		sdnsEndpoint := strings.TrimSpace(r.FormValue("sdns_endpoint"))
 		sdnsSNI := strings.TrimSpace(r.FormValue("sdns_sni"))
 		if sdnsHost != "" || sdnsEndpoint != "" || sdnsSNI != "" {
-			target = monitor.ComposeSDNSTarget(sdnsHost, sdnsRecordType, sdnsEndpoint, sdnsSNI)
+			target = composeFormSDNSTarget(sdnsHost, sdnsRecordType, sdnsEndpoint, sdnsSNI)
 		}
 		transport := monitor.NormalizeSDNSTransport(r.FormValue("sdns_transport"))
 		method := monitor.NormalizeSDNSMethod(r.FormValue("sdns_method"))
@@ -233,10 +331,10 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 			hostname := strings.TrimSpace(parsedTarget.Hostname())
 			if hostname != "" {
 				if isLiteralIPAddress(hostname) {
-					tlsMode = monitor.ComposeHTTPSTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
+					tlsMode = composeHTTPSFormTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
 				} else {
 					family := monitor.NormalizeTCPAddressFamily(strings.TrimSpace(r.FormValue("https_family")))
-					tlsMode = monitor.ComposeHTTPSTLSMode(tlsMode, family)
+					tlsMode = composeHTTPSFormTLSMode(tlsMode, family)
 				}
 			}
 		}
@@ -249,10 +347,10 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 		}
 		if host, _, splitErr := net.SplitHostPort(target); splitErr == nil {
 			if isLiteralIPAddress(host) {
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, monitor.TCPAddressFamilyDual)
+				tlsMode = composeTCPFormTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
 			} else {
 				family := monitor.NormalizeTCPAddressFamily(strings.TrimSpace(r.FormValue("tcp_family")))
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, family)
+				tlsMode = composeTCPFormTLSMode(tlsMode, family)
 			}
 		}
 	}

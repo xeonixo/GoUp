@@ -81,6 +81,19 @@ func snapshotToAPIMonitor(snap monitor.Snapshot) apiMonitorDTO {
 	}
 }
 
+// keepsEmptyTLSModeKind reports whether an empty tls_mode is a meaningful value instead of
+// "plain". SMTP/IMAP read it as verified TLS (see monitor.ParseMailTLSMode) and HTTPS/Prometheus
+// as verified TLS as well (see monitor.ParseHTTPSTLSMode), so the API must not rewrite it to
+// "none"; doing so made GET->PUT of such a row fail with "http mode requires an http URL".
+func keepsEmptyTLSModeKind(kind string) bool {
+	switch monitor.NormalizeKind(kind) {
+	case monitor.KindSMTP, monitor.KindIMAP, monitor.KindHTTPS, monitor.KindPrometheus:
+		return true
+	default:
+		return false
+	}
+}
+
 func exportRecordToCreateParams(rec monitorExportRecord) store.CreateMonitorParams {
 	intervalSec := rec.IntervalSeconds
 	if intervalSec <= 0 {
@@ -95,7 +108,7 @@ func exportRecordToCreateParams(rec monitorExportRecord) store.CreateMonitorPara
 		executorKind = "local"
 	}
 	tlsMode := strings.TrimSpace(rec.TLSMode)
-	if tlsMode == "" {
+	if tlsMode == "" && !keepsEmptyTLSModeKind(rec.Kind) {
 		tlsMode = string(monitor.TLSModeNone)
 	}
 	return store.CreateMonitorParams{
@@ -520,11 +533,21 @@ func (s *Server) runMonitorCheckNow(ctx context.Context, appStore *store.Store, 
 	if !ok {
 		return monitor.Result{}, errUnsupportedMonitorKind
 	}
-	runCtx, cancel := context.WithTimeout(ctx, snap.Monitor.Timeout+2*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, effectiveMonitorCheckTimeout(snap.Monitor.Timeout)+monitorCheckTimeoutGrace)
 	result := checker.Check(runCtx, snap.Monitor)
 	cancel()
+	// The manual check shares the per-monitor dispatch lock with the runner and the
+	// heartbeat path, and applies the same freshness gate before writing state, so a
+	// manual result cannot overwrite the state of a newer scheduled result or reopen
+	// an incident the newer result already closed.
+	unlock := monitor.LockMonitorDispatch(snap.Monitor.ID)
+	defer unlock()
 	if err := appStore.SaveMonitorResult(ctx, result); err != nil {
 		return monitor.Result{}, fmt.Errorf("unable to store check result")
+	}
+	if advances, err := appStore.MonitorResultAdvancesLatest(ctx, snap.Monitor.ID, result.CheckedAt); err == nil && !advances {
+		// A newer result already recorded the state; keep this row as history only.
+		return result, nil
 	}
 	if err := appStore.RecordMonitorState(ctx, snap.Monitor.ID, result.Status, result.Message, result.CheckedAt); err != nil {
 		return monitor.Result{}, fmt.Errorf("unable to store monitor state")

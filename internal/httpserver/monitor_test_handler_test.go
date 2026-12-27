@@ -231,3 +231,24 @@ func TestMonitorTestAccessAndLimits(t *testing.T) {
 		t.Fatal("global limit not enforced")
 	}
 }
+
+// Manual checks must use the same effective timeout as the runner: a non-positive value means
+// one minute, not a two-second frame.
+func TestEffectiveMonitorCheckTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		in, want time.Duration
+	}{
+		{0, time.Minute},
+		{-5 * time.Second, time.Minute},
+		{7 * time.Second, 7 * time.Second},
+		{90 * time.Second, 90 * time.Second},
+	} {
+		if got := effectiveMonitorCheckTimeout(tc.in); got != tc.want {
+			t.Errorf("effectiveMonitorCheckTimeout(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	// A zero-timeout manual test stays bounded by the test cap.
+	if got := min(effectiveMonitorCheckTimeout(0), monitorTestMaxTimeout); got != monitorTestMaxTimeout {
+		t.Errorf("manual budget = %v, want %v", got, monitorTestMaxTimeout)
+	}
+}

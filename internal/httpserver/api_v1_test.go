@@ -171,3 +171,51 @@ func TestAPIV1AuthScopesAndCRUD(t *testing.T) {
 		t.Fatalf("get after delete: %d", rec.Code)
 	}
 }
+
+// SMTP/IMAP/HTTPS/Prometheus treat an omitted tls_mode as verified TLS. The API used to rewrite
+// it to "none", which the store rejects, so create and GET->PUT failed for the secure default.
+func TestAPIV1MonitorKeepsSecureTLSDefault(t *testing.T) {
+	env := newStatusTestEnv(t)
+	ctx := context.Background()
+	token, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.s.handleRoot(rec, req)
+		return rec
+	}
+	for _, tc := range []struct {
+		body     string
+		wantMode string
+	}{
+		{`{"name":"smtp default","kind":"smtp","target":"mail.example.com:587","interval_seconds":60,"timeout_seconds":5}`, ""},
+		{`{"name":"imap default","kind":"imap","target":"mail.example.com:993","interval_seconds":60,"timeout_seconds":5}`, ""},
+		// Legacy https/prometheus rows can carry an empty mode as well; it means verified TLS.
+		{`{"name":"https default","kind":"https","target":"https://example.com/","interval_seconds":60,"timeout_seconds":5}`, ""},
+		{`{"name":"prom default","kind":"prometheus","target":"https://prom.example.com/","prom_query":"up","interval_seconds":60,"timeout_seconds":5}`, ""},
+		// Other kinds keep the old empty->none behavior.
+		{`{"name":"tcp default","kind":"tcp","target":"example.com:443","interval_seconds":60,"timeout_seconds":5}`, "none"},
+	} {
+		rec := do(http.MethodPost, "/acme/api/v1/monitors", tc.body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("%s: create %d %s", tc.body, rec.Code, rec.Body.String())
+		}
+		var dto apiMonitorDTO
+		if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
+			t.Fatal(err)
+		}
+		if dto.TLSMode != tc.wantMode {
+			t.Fatalf("%s: tls_mode = %q, want %q", tc.body, dto.TLSMode, tc.wantMode)
+		}
+		path := "/acme/api/v1/monitors/" + strconv.FormatInt(dto.ID, 10)
+		if rec := do(http.MethodPut, path, rec.Body.String()); rec.Code != http.StatusOK {
+			t.Fatalf("%s: round trip %d %s", tc.body, rec.Code, rec.Body.String())
+		}
+	}
+}

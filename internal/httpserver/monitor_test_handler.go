@@ -129,7 +129,10 @@ func (s *Server) handleTestMonitor(w http.ResponseWriter, r *http.Request) {
 	s.writeAudit(r, "monitor.test", "tenant", tenantIDFromRequest(r), "kind="+string(item.Kind))
 
 	item.Timeout = min(item.Timeout, monitorTestMaxTimeout)
-	ctx, cancel := context.WithTimeout(r.Context(), item.Timeout+2*time.Second)
+	// Same effective budget as a scheduled run (a non-positive timeout means one minute), bounded
+	// by the test cap so one manual check cannot hold a slot longer than that.
+	budget := min(effectiveMonitorCheckTimeout(item.Timeout), monitorTestMaxTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), budget+monitorCheckTimeoutGrace)
 	defer cancel()
 	result := checker.Check(ctx, item)
 

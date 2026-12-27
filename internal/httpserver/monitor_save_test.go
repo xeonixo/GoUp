@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"goup/internal/auth"
 	"goup/internal/config"
@@ -124,5 +126,116 @@ func TestSaveMonitorInvalidInput(t *testing.T) {
 		if err != nil || loc.Query().Get("error") != tc.want {
 			t.Errorf("%s=%q: location %q, want error %q", tc.key, tc.value, rec.Header().Get("Location"), tc.want)
 		}
+	}
+}
+
+// The edit dialog always submits the hidden tls_mode select. Round-tripping an insecure mode
+// through an unrelated save must not turn it into verified TLS.
+func TestSaveMonitorKeepsInsecureTLSModes(t *testing.T) {
+	cases := []struct {
+		name   string
+		kind   monitor.Kind
+		target string
+		stored monitor.TLSMode
+		form   []string
+		want   monitor.TLSMode
+	}{
+		{"https tls_insecure keeps family", monitor.KindHTTPS, "https://example.com", "tls_insecure_ipv6",
+			[]string{"kind", "https", "http_host", "example.com", "tls_mode", "tls_insecure", "https_family", "ipv6"}, "tls_insecure_ipv6"},
+		{"https starttls stays unverified", monitor.KindHTTPS, "https://example.com", "starttls",
+			[]string{"kind", "https", "http_host", "example.com", "tls_mode", "starttls", "https_family", "dual"}, "starttls_dual"},
+		{"prometheus tls_insecure stays unverified", monitor.KindPrometheus, "https://example.com", "tls_insecure",
+			[]string{"kind", "prometheus", "target", "https://example.com", "tls_mode", "tls_insecure", "prom_query", "up", "prom_expected_value", "1", "https_family", "dual"}, "tls_insecure_dual"},
+		{"tcp tls_insecure keeps family", monitor.KindTCP, "example.com:443", "tls_insecure_ipv6",
+			[]string{"kind", "tcp", "tcp_host", "example.com", "tcp_port", "443", "tls_mode", "tls_insecure", "tcp_family", "ipv6"}, "tls_insecure_ipv6"},
+		{"tcp starttls_insecure stays", monitor.KindTCP, "example.com:993", "starttls_insecure",
+			[]string{"kind", "tcp", "tcp_host", "example.com", "tcp_port", "993", "tls_mode", "starttls_insecure", "tcp_family", "dual"}, "starttls_insecure"},
+		{"grpc family is kept", monitor.KindGRPC, "grpc.example.com:443", "tls_insecure_ipv4",
+			[]string{"kind", "grpc", "tcp_host", "grpc.example.com", "tcp_port", "443", "tls_mode", "tls_insecure", "tcp_family", "ipv4"}, "tls_insecure_ipv4"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newMonitorFormServer(t)
+			params := store.CreateMonitorParams{
+				Name: "seed", Kind: tc.kind, Target: tc.target, Interval: time.Minute,
+				Timeout: 5 * time.Second, Enabled: true, TLSMode: tc.stored,
+			}
+			if tc.kind == monitor.KindPrometheus {
+				params.PromQuery, params.PromExpectedValue = "up", "1"
+			}
+			id, err := s.store.CreateMonitor(context.Background(), params)
+			if err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			form := monitorForm(append([]string{"id", strconv.FormatInt(id, 10)}, tc.form...)...)
+			rec := postForm(s.handleSaveMonitor, "/monitors/save", form)
+			if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.Contains(loc, "notice=") {
+				t.Fatalf("save: %d %q", rec.Code, loc)
+			}
+			snap, err := s.store.GetMonitorSnapshot(context.Background(), id)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if snap.Monitor.TLSMode != tc.want {
+				t.Fatalf("stored tls mode = %q, want %q", snap.Monitor.TLSMode, tc.want)
+			}
+		})
+	}
+}
+
+// Unknown form values have to be rejected like the API and import paths do instead of being
+// rewritten to verified TLS.
+func TestSaveMonitorRejectsUnknownTLSModeFromForm(t *testing.T) {
+	s := newMonitorFormServer(t)
+	for _, form := range []url.Values{
+		monitorForm("kind", "https", "http_host", "example.com", "tls_mode", "garbage"),
+		monitorForm("kind", "prometheus", "target", "https://example.com", "tls_mode", "garbage", "prom_query", "up"),
+		monitorForm("kind", "tcp", "tcp_host", "example.com", "tcp_port", "443", "tls_mode", "garbage"),
+		monitorForm("kind", "smtp", "mail_host", "mail.example.com", "mail_port", "587", "tls_mode", "garbage"),
+	} {
+		rec := postForm(s.handleSaveMonitor, "/monitors/save", form)
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil || loc.Query().Get("error") != "Ungültige Eingaben" {
+			t.Errorf("%s tls_mode=garbage: location %q", form.Get("kind"), rec.Header().Get("Location"))
+		}
+	}
+	if items, err := s.store.ListMonitorSnapshots(context.Background()); err != nil || len(items) != 0 {
+		t.Fatalf("rejected forms must not store monitors: %v %d", err, len(items))
+	}
+}
+
+// A legacy record type must reach the store and be rejected, not be rewritten to "mixed".
+func TestSaveMonitorRejectsUnknownDNSRecordTypeFromForm(t *testing.T) {
+	s := newMonitorFormServer(t)
+	form := monitorForm("kind", "dns", "dns_host", "example.com", "dns_record_type", "typo", "target", "example.com|typo")
+	rec := postForm(s.handleSaveMonitor, "/monitors/save", form)
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || !strings.Contains(loc.Query().Get("error"), "invalid dns record type") {
+		t.Fatalf("location %q", rec.Header().Get("Location"))
+	}
+	if items, err := s.store.ListMonitorSnapshots(context.Background()); err != nil || len(items) != 0 {
+		t.Fatalf("rejected form must not store a monitor: %v %d", err, len(items))
+	}
+}
+
+// Labels must reflect the stored verification bit and parse SDNS suffixes in any order.
+func TestMonitorTLSModeLabels(t *testing.T) {
+	sdns := monitorTLSModeLabel(monitor.Monitor{
+		Kind: monitor.KindSDNS, TLSMode: "doh_get_ipv6_insecure", Target: "example.com|a|https://dns.example/dns-query",
+	})
+	if want := "DoH GET (selfsigned) · IPv6"; sdns != want {
+		t.Errorf("sdns label = %q, want %q", sdns, want)
+	}
+	if got := monitorTLSModeLabel(monitor.Monitor{Kind: monitor.KindSMTP, TLSMode: "bogus", Target: "mail.example.com:587"}); got != "Invalid TLS mode" {
+		t.Errorf("unknown mail label = %q", got)
+	}
+	if got := monitorTLSModeLabel(monitor.Monitor{Kind: monitor.KindSMTP, TLSMode: "tls_insecure", Target: "mail.example.com:587"}); got != "TLS (selfsigned) · Dual Stack" {
+		t.Errorf("mail insecure label = %q", got)
+	}
+	if got := monitorTLSModeLabel(monitor.Monitor{Kind: monitor.KindTCP, TLSMode: "tls_insecure_ipv4", Target: "example.com:443"}); got != "TLS (selfsigned) · IPv4" {
+		t.Errorf("tcp insecure label = %q", got)
+	}
+	if got := monitorHTTPKindLabel("https://example.com", "tls_insecure"); got != "HTTPS (selfsigned) · Dual Stack" {
+		t.Errorf("https insecure label = %q", got)
 	}
 }

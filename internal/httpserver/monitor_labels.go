@@ -3,6 +3,7 @@ package httpserver
 import (
 	"goup/internal/monitor"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -37,10 +38,41 @@ func formatLatencyLabel(duration time.Duration) string {
 	return formatted + "s"
 }
 
+// normalizeHTTPSFormTLSMode returns the HTTPS/Prometheus TLS base without the address-family
+// suffix while keeping the certificate-verification bit: a stored tls_insecure must not become
+// verified tls through a form save. Unknown values are returned unchanged so the store rejects
+// them instead of silently checking something else.
+func normalizeHTTPSFormTLSMode(requested monitor.TLSMode) monitor.TLSMode {
+	raw := strings.ToLower(strings.TrimSpace(string(requested)))
+	if raw == "" {
+		return monitor.TLSModeTLS
+	}
+	if !monitor.IsValidHTTPSTLSMode(monitor.TLSMode(raw)) {
+		return monitor.TLSMode(raw)
+	}
+	base := raw
+	for _, suffix := range []string{"_dual", "_ipv4", "_ipv6"} {
+		base = strings.TrimSuffix(base, suffix)
+	}
+	switch monitor.TLSMode(base) {
+	case monitor.TLSModeNone:
+		return monitor.TLSModeNone
+	case monitor.TLSModeSTARTTLS, monitor.TLSModeSTARTTLSInsecure:
+		// Both are unverified; keep the spelling the user or the stored monitor used.
+		return monitor.TLSMode(base)
+	default:
+		_, verifyCertificate, _ := monitor.ParseHTTPSTLSMode(monitor.TLSMode(raw))
+		if verifyCertificate {
+			return monitor.TLSModeTLS
+		}
+		return monitor.TLSModeTLSInsecure
+	}
+}
+
 func normalizeTLSMode(kind monitor.Kind, requested monitor.TLSMode) monitor.TLSMode {
 	switch kind {
 	case monitor.KindHTTPS:
-		return monitor.NormalizeHTTPSTLSSecurityMode(requested)
+		return normalizeHTTPSFormTLSMode(requested)
 	case monitor.KindTCP:
 		return monitor.NormalizeTCPTLSSecurityMode(requested)
 	case monitor.KindICMP:
@@ -71,7 +103,7 @@ func normalizeTLSMode(kind monitor.Kind, requested monitor.TLSMode) monitor.TLSM
 	case monitor.KindDNS, monitor.KindWhois, monitor.KindHeartbeat:
 		return monitor.TLSModeNone
 	case monitor.KindPrometheus:
-		return monitor.NormalizeHTTPSTLSSecurityMode(requested)
+		return normalizeHTTPSFormTLSMode(requested)
 	case monitor.KindGRPC:
 		return monitor.NormalizeTCPTLSSecurityMode(requested)
 	default:
@@ -170,6 +202,11 @@ func monitorTLSModeLabel(item monitor.Monitor) string {
 	case monitor.KindHTTPS:
 		return ""
 	case monitor.KindSMTP, monitor.KindIMAP:
+		if !monitor.IsValidMailTLSMode(item.TLSMode) {
+			// The checker rejects unknown modes; labeling them "TLS (selfsigned)" would claim
+			// a security mode the monitor never runs.
+			return "Invalid TLS mode"
+		}
 		securityMode, verifyCertificate, family := monitor.ParseMailTLSMode(item.TLSMode)
 		parts := make([]string, 0, 2)
 		switch securityMode {
@@ -204,12 +241,16 @@ func monitorTLSModeLabel(item monitor.Monitor) string {
 		}
 		return strings.Join(parts, " · ")
 	case monitor.KindTCP, monitor.KindGRPC:
-		securityMode, _, family, _ := monitor.ParseTCPTLSMode(item.TLSMode)
+		securityMode, verifyCertificate, family, _ := monitor.ParseTCPTLSMode(item.TLSMode)
 		parts := make([]string, 0, 2)
 		switch securityMode {
-		case monitor.TLSModeTLS:
-			parts = append(parts, "TLS")
-		case monitor.TLSModeSTARTTLS:
+		case monitor.TLSModeTLS, monitor.TLSModeTLSInsecure:
+			if verifyCertificate {
+				parts = append(parts, "TLS")
+			} else {
+				parts = append(parts, "TLS (selfsigned)")
+			}
+		case monitor.TLSModeSTARTTLS, monitor.TLSModeSTARTTLSInsecure:
 			parts = append(parts, "TLS (selfsigned)")
 		}
 		switch family {
@@ -288,27 +329,30 @@ func sdnsRecordLabel(recordType monitor.DNSRecordType) string {
 }
 
 func sdnsModeLabel(mode monitor.TLSMode, endpointHost string) string {
-	settingsTransport := monitor.SDNSTransportOf(mode)
-	raw := strings.ToLower(strings.TrimSpace(string(mode)))
-	label := settingsTransport.Label()
-	if settingsTransport.UsesHTTP() {
-		if strings.Contains(raw, "_get") {
+	settings, err := monitor.ParseSDNSMode(mode)
+	if err != nil {
+		// The checker rejects unknown modes; do not claim a transport it never runs.
+		return ""
+	}
+	label := settings.Transport.Label()
+	if settings.Transport.UsesHTTP() {
+		if settings.Method == monitor.SDNSMethodGET {
 			label += " GET"
 		} else {
 			label += " POST"
 		}
 	}
-	if strings.Contains(raw, "_insecure") {
+	if !settings.Verify {
 		label += " (selfsigned)"
 	}
 	host := strings.Trim(strings.TrimSpace(endpointHost), "[]")
 	if host == "" || isLiteralIPAddress(host) {
 		return label
 	}
-	switch {
-	case strings.HasSuffix(raw, "_ipv4"):
+	switch settings.Family {
+	case monitor.TCPAddressFamilyIPv4:
 		return label + " · IPv4"
-	case strings.HasSuffix(raw, "_ipv6"):
+	case monitor.TCPAddressFamilyIPv6:
 		return label + " · IPv6"
 	default:
 		return label + " · Dual Stack"
@@ -323,7 +367,13 @@ func isTimeoutMessage(message string) bool {
 	return strings.Contains(text, "timeout") ||
 		strings.Contains(text, "timed out") ||
 		strings.Contains(text, "deadline exceeded") ||
-		strings.Contains(text, "i/o timeout")
+		strings.Contains(text, "i/o timeout") ||
+		// Aggregated checks report a spent per-check budget instead of a socket timeout, and a
+		// canceled or address-less attempt has no measured latency either. "no address" also
+		// matches "no addresses" (the single-family and aggregated absence wordings).
+		strings.Contains(text, "check budget exhausted") ||
+		strings.Contains(text, "no address") ||
+		strings.Contains(text, "canceled")
 }
 
 func normalizeHTTPMonitorTarget(raw string, mode monitor.TLSMode) string {
@@ -347,16 +397,18 @@ func isLiteralIPAddress(raw string) bool {
 	if target == "" {
 		return false
 	}
-	return net.ParseIP(target) != nil
+	_, err := netip.ParseAddr(target)
+	return err == nil
 }
 
 func monitorHTTPKindLabel(target string, mode monitor.TLSMode) string {
-	securityMode, _, family := monitor.ParseHTTPSTLSMode(mode)
+	securityMode, verifyCertificate, family := monitor.ParseHTTPSTLSMode(mode)
 	base := "HTTPS"
-	switch securityMode {
-	case monitor.TLSModeNone:
+	switch {
+	case securityMode == monitor.TLSModeNone:
 		base = "HTTP"
-	case monitor.TLSModeSTARTTLS:
+	case !verifyCertificate:
+		// tls_insecure and the legacy starttls alias check without verification.
 		base = "HTTPS (selfsigned)"
 	}
 
