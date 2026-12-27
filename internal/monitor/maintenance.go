@@ -181,17 +181,37 @@ func (w MaintenanceWindow) Occurrence(now time.Time) (start, end time.Time, acti
 		n--
 		startLocal = addRecurrence(first, recurrence, n)
 	}
-	endLocal := startLocal.Add(length)
+	endLocal := w.occurrenceEnd(startLocal)
 	for !nowLocal.Before(endLocal) {
 		n++
 		startLocal = addRecurrence(first, recurrence, n)
-		endLocal = startLocal.Add(length)
+		endLocal = w.occurrenceEnd(startLocal)
 		if n > 100000 {
 			return time.Time{}, time.Time{}, false, false
 		}
 	}
 	active = !nowLocal.Before(startLocal)
 	return startLocal.UTC(), endLocal.UTC(), active, true
+}
+
+// occurrenceEnd returns the end of a recurring occurrence that starts at startLocal. The end keeps
+// the local wall-clock time (and calendar day offset) of the first occurrence, so a window that
+// crosses a daylight-saving change still ends at its configured time instead of an hour early or
+// late. Adding the UTC duration instead would shift it for good after one change.
+func (w MaintenanceWindow) occurrenceEnd(startLocal time.Time) time.Time {
+	loc := startLocal.Location()
+	firstStart := w.StartsAt.In(loc)
+	firstEnd := w.EndsAt.In(loc)
+	dayOffset := calendarDayOffset(firstStart, firstEnd)
+	hour, minute, sec := firstEnd.Clock()
+	return time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day()+dayOffset, hour, minute, sec, firstEnd.Nanosecond(), loc)
+}
+
+// calendarDayOffset counts calendar days between the dates of from and to.
+func calendarDayOffset(from, to time.Time) int {
+	fromDate := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+	toDate := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.UTC)
+	return int(toDate.Sub(fromDate) / (24 * time.Hour))
 }
 
 // ActiveAt reports whether an occurrence is running at now.
