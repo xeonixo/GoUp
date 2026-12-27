@@ -125,10 +125,6 @@ WHERE id = 1
 	if strings.TrimSpace(passwordCiphertext) == "" {
 		return cfg, nil
 	}
-	if len(s.secretKey) == 0 {
-		return GlobalSMTPDeliveryConfig{}, fmt.Errorf("secret key is not configured")
-	}
-
 	password, err := s.decryptSecret(passwordCiphertext)
 	if err != nil {
 		return GlobalSMTPDeliveryConfig{}, fmt.Errorf("decrypt smtp password: %w", err)

@@ -48,6 +48,9 @@ type PushSubscription struct {
 	NotifyRecovery bool
 	NotifyDegraded bool
 	NotifyReminder bool
+
+	// Unreadable is set if the stored keys cannot be decrypted; P256dh and Auth are empty then.
+	Unreadable bool
 }
 
 // PushTarget is a subscription together with the owner's preferred language.
@@ -232,9 +235,10 @@ ORDER BY ps.created_at DESC, ps.id DESC
 		p256, err1 := s.decryptSecret(p256Cipher)
 		auth, err2 := s.decryptSecret(authCipher)
 		if err1 != nil || err2 != nil {
-			continue // undecryptable (key rotated): skip rather than fail every notification
+			t.Unreadable = true
+		} else {
+			t.P256dh, t.Auth = p256, auth
 		}
-		t.P256dh, t.Auth = p256, auth
 		t.NotifyDown, t.NotifyRecovery, t.NotifyDegraded, t.NotifyReminder = down == 1, recovery == 1, degraded == 1, reminder == 1
 		t.LastSuccessAt = nullableTime(lastSuccess)
 		t.LastErrorAt = nullableTime(lastErrorAt)
