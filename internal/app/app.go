@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"goup/internal/auth"
 	"goup/internal/config"
@@ -58,7 +59,7 @@ func New(ctx context.Context) (*App, error) {
 	store.SetUpgradeLogger(logger)
 	monitorrunner.SetAllowPrivateTargets(cfg.MonitorAllowPrivate)
 
-	controlStore, err := store.OpenControlPlane(ctx, cfg.ControlPlaneDBPath)
+	controlStore, err := openControlPlane(ctx, logger, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -116,9 +117,11 @@ func New(ctx context.Context) (*App, error) {
 	}
 
 	// Open a store for the primary tenant (used by TenantStoreManager as default).
+	// A short lock by another process is retried; other errors stay fatal, so a
+	// database written by a newer GoUp still stops the start.
 	var sqliteStore *store.Store
 	if defaultTenant.ID > 0 && tenantHasAppDatabase(defaultTenant.DBPath) {
-		sqliteStore, err = controlStore.OpenTenantDB(ctx, defaultTenant)
+		sqliteStore, err = openTenantStore(ctx, logger, controlStore, defaultTenant)
 		if err != nil {
 			controlStore.Close()
 			return nil, err
@@ -171,9 +174,7 @@ func New(ctx context.Context) (*App, error) {
 		ReadyCheck:     readyCheck,
 	})
 	if err != nil {
-		if sqliteStore != nil {
-			sqliteStore.Close()
-		}
+		tenantStores.Close()
 		controlStore.Close()
 		return nil, err
 	}
@@ -199,6 +200,48 @@ func New(ctx context.Context) (*App, error) {
 	return app, nil
 }
 
+// openControlPlane waits up to a minute for a database that another process has
+// locked, for example an open sqlite3 session.
+func openControlPlane(ctx context.Context, logger *slog.Logger, cfg config.Config) (*store.ControlPlaneStore, error) {
+	var controlStore *store.ControlPlaneStore
+	err := retryWhileLocked(ctx, logger, "control plane database", func() error {
+		var openErr error
+		controlStore, openErr = store.OpenControlPlaneOf(ctx, cfg.DataDir, cfg.ControlPlaneDBPath)
+		return openErr
+	})
+	return controlStore, err
+}
+
+// openTenantStore is the same for the primary tenant. Only a lock is retried:
+// a damaged or newer database must stop the start, as it always did.
+func openTenantStore(ctx context.Context, logger *slog.Logger, control *store.ControlPlaneStore, tenant store.Tenant) (*store.Store, error) {
+	var tenantStore *store.Store
+	err := retryWhileLocked(ctx, logger, "database of tenant "+tenant.Slug, func() error {
+		var openErr error
+		tenantStore, openErr = control.OpenTenantDB(ctx, tenant)
+		return openErr
+	})
+	return tenantStore, err
+}
+
+// retryWhileLocked retries open for a minute while another process holds the
+// write lock. Without it a restart during a short maintenance command fails.
+func retryWhileLocked(ctx context.Context, logger *slog.Logger, what string, open func() error) error {
+	deadline := time.Now().Add(time.Minute)
+	for {
+		err := open()
+		if err == nil || !store.IsLockedError(err) || time.Now().After(deadline) {
+			return err
+		}
+		logger.Warn(what+" is locked by another process, trying again", "error", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 func (a *App) Run(ctx context.Context) error {
 	a.startConfiguredRunners(ctx)
 	if a.controlStore != nil {
@@ -218,11 +261,6 @@ func (a *App) Close() error {
 	a.stopRunners()
 	if a.tenantStores != nil {
 		if err := a.tenantStores.Close(); err != nil {
-			firstErr = err
-		}
-	}
-	if a.store != nil {
-		if err := a.store.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
