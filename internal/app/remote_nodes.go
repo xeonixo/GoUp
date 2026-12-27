@@ -11,6 +11,8 @@ import (
 	store "goup/internal/store/sqlite"
 )
 
+var remoteNodeMonitorNotifierBuilder = notify.Build
+
 func (a *App) runRemoteNodeHeartbeatWatch(ctx context.Context) {
 	a.checkRemoteNodesHeartbeat(ctx)
 	ticker := time.NewTicker(30 * time.Second)
@@ -102,6 +104,9 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 			AdminOnly:  true,
 		})
 		if buildErr != nil {
+			// Accepted trade-off: the event row above is the audit trail, the node-level alert is
+			// best effort (a monitor-status alert must never be lost, which is why the marking
+			// paths below fail closed instead).
 			a.logger.Warn("build notifiers for remote node heartbeat failed", "tenant_id", node.TenantID, "error", buildErr)
 			continue
 		}
@@ -203,7 +208,12 @@ func (a *App) checkRemoteNodeMonitorStaleness(ctx context.Context, node store.Re
 		nodeName = strings.TrimSpace(node.NodeID)
 	}
 	message := fmt.Sprintf("remote node %s is online but stopped delivering results; monitor state is unknown", nodeName)
-	marked := dispatchRemoteNodeUnknownResults(ctx, a.buildTenantDispatcher(ctx, appStore, node.TenantID), stale, previousByID, message, now)
+	dispatcher, err := a.buildTenantDispatcher(ctx, appStore, node.TenantID)
+	if err != nil {
+		a.logger.Warn("build dispatcher for remote monitor staleness marking failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
+		return
+	}
+	marked := dispatchRemoteNodeUnknownResults(ctx, dispatcher, stale, previousByID, message, now)
 	if marked == 0 {
 		return
 	}
@@ -251,31 +261,35 @@ func (a *App) markRemoteNodeMonitorsUnknown(ctx context.Context, appStore *store
 	}
 	message := fmt.Sprintf("remote node %s is offline; monitor state is unknown", nodeName)
 	// The shared dispatcher saves the result and announces the change with the same
-	// notifier set, mute handling and retry queue as the local runner.
-	dispatchRemoteNodeUnknownResults(ctx, a.buildTenantDispatcher(ctx, appStore, node.TenantID), assigned, previousByID, message, checkedAt)
+	// notifier set, mute handling and retry queue as the local runner. Construction failure
+	// skips the whole path rather than saving results whose alerts would be dropped.
+	dispatcher, err := a.buildTenantDispatcher(ctx, appStore, node.TenantID)
+	if err != nil {
+		a.logger.Warn("build dispatcher for remote monitor offline marking failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
+		return
+	}
+	dispatchRemoteNodeUnknownResults(ctx, dispatcher, assigned, previousByID, message, checkedAt)
 }
 
 // buildTenantDispatcher assembles the tenant-scoped dispatcher shared by the
 // offline and staleness marking paths.
-func (a *App) buildTenantDispatcher(ctx context.Context, appStore *store.Store, tenantID int64) *monitorrunner.Dispatcher {
-	var notifiers []monitorrunner.Notifier
-	if a.controlStore != nil {
-		tenant, tenantErr := a.controlStore.GetTenantByID(ctx, tenantID)
-		if tenantErr != nil {
-			a.logger.Warn("load tenant for remote monitor marking failed", "tenant_id", tenantID, "error", tenantErr)
-		} else {
-			var buildErr error
-			notifiers, buildErr = notify.Build(ctx, a.controlStore, appStore, notify.Options{
-				TenantID:   tenantID,
-				TenantSlug: tenant.Slug,
-				BaseURL:    a.config.BaseURL,
-			})
-			if buildErr != nil {
-				a.logger.Warn("build notifiers for remote monitor marking failed", "tenant_id", tenantID, "error", buildErr)
-			}
-		}
+func (a *App) buildTenantDispatcher(ctx context.Context, appStore *store.Store, tenantID int64) (*monitorrunner.Dispatcher, error) {
+	if a.controlStore == nil {
+		return nil, fmt.Errorf("control store is not configured")
 	}
-	return monitorrunner.NewDispatcher(a.logger, appStore, notifiers...)
+	tenant, err := a.controlStore.GetTenantByID(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("load tenant %d: %w", tenantID, err)
+	}
+	notifiers, err := remoteNodeMonitorNotifierBuilder(ctx, a.controlStore, appStore, notify.Options{
+		TenantID:   tenantID,
+		TenantSlug: tenant.Slug,
+		BaseURL:    a.config.BaseURL,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build notifiers for tenant %d: %w", tenantID, err)
+	}
+	return monitorrunner.NewDispatcher(a.logger, appStore, notifiers...), nil
 }
 
 // dispatchRemoteNodeUnknownResults saves an unknown result for each monitor that

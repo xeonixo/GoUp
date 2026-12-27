@@ -41,18 +41,18 @@ func NewRunner(logger *slog.Logger, store Store, notifiers ...Notifier) *Runner 
 		workers:           4,
 		schedule:          make(map[int64]*monitorScheduleState),
 		checkers: map[Kind]Checker{
-			KindHTTPS:     HTTPSChecker{},
-			KindTCP:       TCPChecker{},
-			KindICMP:      ICMPChecker{},
-			KindSMTP:      SMTPChecker{},
-			KindIMAP:      IMAPChecker{},
-			KindDNS:       DNSChecker{},
-			KindSDNS:      SDNSChecker{},
-			KindUDP:       UDPChecker{},
-			KindWhois:       WhoisChecker{},
-			KindHeartbeat:   HeartbeatChecker{},
-			KindPrometheus:  PrometheusChecker{},
-			KindGRPC:        GRPCChecker{},
+			KindHTTPS:      HTTPSChecker{},
+			KindTCP:        TCPChecker{},
+			KindICMP:       ICMPChecker{},
+			KindSMTP:       SMTPChecker{},
+			KindIMAP:       IMAPChecker{},
+			KindDNS:        DNSChecker{},
+			KindSDNS:       SDNSChecker{},
+			KindUDP:        UDPChecker{},
+			KindWhois:      WhoisChecker{},
+			KindHeartbeat:  HeartbeatChecker{},
+			KindPrometheus: PrometheusChecker{},
+			KindGRPC:       GRPCChecker{},
 		},
 	}
 	r.workerSem = make(chan struct{}, r.workers)
@@ -255,7 +255,9 @@ func (r *Runner) runSnapshot(ctx context.Context, snapshot Snapshot, scheduledAt
 	cancel()
 	result.CheckedAt = scheduledAt.UTC()
 
-	if result.Status != StatusUp && snapshot.Monitor.RetryCount > 0 {
+	// Heartbeat monitors are never retried: their state advances with push arrivals, so a retry
+	// would evaluate an outdated ping window again.
+	if result.Status != StatusUp && snapshot.Monitor.Kind != KindHeartbeat && snapshot.Monitor.RetryCount > 0 {
 		for attempt := 0; attempt < snapshot.Monitor.RetryCount; attempt++ {
 			if snapshot.Monitor.RetryInterval > 0 {
 				select {
@@ -294,6 +296,13 @@ func (r *Runner) checkTimeout(item Monitor) time.Duration {
 	timeout := item.Timeout
 	if timeout <= 0 {
 		timeout = time.Minute
+	}
+	if item.Kind == KindHeartbeat {
+		return HeartbeatDeadline(Monitor{Interval: timeout, Timeout: r.checkTimeoutGrace})
+	}
+	const maxDuration = time.Duration(1<<63 - 1)
+	if r.checkTimeoutGrace > 0 && timeout > maxDuration-r.checkTimeoutGrace {
+		return maxDuration
 	}
 	return timeout + r.checkTimeoutGrace
 }

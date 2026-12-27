@@ -68,6 +68,15 @@ func TestMarkRemoteNodeMonitorsUnknown(t *testing.T) {
 		t.Fatalf("open tenant store: %v", err)
 	}
 	defer appStore.Close()
+	controlStore, err := store.OpenControlPlane(ctx, filepath.Join(dir, "controlplane.db"))
+	if err != nil {
+		t.Fatalf("open control plane: %v", err)
+	}
+	defer controlStore.Close()
+	tenant, err := controlStore.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
+	if err != nil {
+		t.Fatalf("create tenant: %v", err)
+	}
 
 	monitorID, err := appStore.CreateMonitor(ctx, store.CreateMonitorParams{
 		Name:         "Remote HTTPS",
@@ -96,9 +105,9 @@ func TestMarkRemoteNodeMonitorsUnknown(t *testing.T) {
 		t.Fatalf("record initial state: %v", err)
 	}
 
-	a := &App{logger: slog.New(slog.NewTextHandler(os.Stdout, nil))}
+	a := &App{logger: slog.New(slog.NewTextHandler(os.Stdout, nil)), controlStore: controlStore}
 	a.markRemoteNodeMonitorsUnknown(ctx, appStore, store.RemoteNode{
-		TenantID: 1,
+		TenantID: tenant.ID,
 		NodeID:   "rn_test",
 		Name:     "Remote Test",
 	}, checkedAt)

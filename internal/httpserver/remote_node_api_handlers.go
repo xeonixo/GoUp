@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"goup/internal/monitor"
-	"goup/internal/notify"
 	store "goup/internal/store/sqlite"
 	"goup/internal/version"
 	"io"
@@ -236,7 +235,14 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 
 	// Remote results go through the same dispatcher as the local runner: identical notifier set
 	// (including webhooks), mute and confirm_after handling, and the persistent retry queue.
-	dispatcher := s.remoteNodeDispatcher(ctx, appStore, node.TenantID)
+	// A broken notifier set fails the whole report, so the node retries instead of the results
+	// being stored and their alerts dropped.
+	dispatcher, err := s.heartbeatDispatcher(ctx, appStore, node.TenantID)
+	if err != nil {
+		s.logger.Error("build notifiers for remote node report failed", "tenant_id", node.TenantID, "error", err)
+		http.Error(w, "unable to build notifiers", http.StatusServiceUnavailable)
+		return
+	}
 
 	accepted := 0
 	rejections := make([]remoteNodeReportRejection, 0, len(payload.Results))
@@ -441,18 +447,13 @@ func summarizeRemoteNodeRejections(rejections []remoteNodeReportRejection) strin
 	return strings.Join(parts, ",")
 }
 
+// remoteNodeDispatcher builds the tenant dispatcher and logs construction failures. Production
+// request paths use heartbeatDispatcher and fail instead, so a broken notifier set cannot silently
+// drop alerts (see handleRemoteNodeReport and the heartbeat ping handler).
 func (s *Server) remoteNodeDispatcher(ctx context.Context, appStore *store.Store, tenantID int64) *monitor.Dispatcher {
-	var notifiers []monitor.Notifier
-	tenant, err := s.controlStore.GetTenantByID(ctx, tenantID)
-	if err == nil {
-		notifiers, err = notify.Build(ctx, s.controlStore, appStore, notify.Options{
-			TenantID:   tenantID,
-			TenantSlug: tenant.Slug,
-			BaseURL:    s.cfg.BaseURL,
-		})
-	}
+	dispatcher, err := s.heartbeatDispatcher(ctx, appStore, tenantID)
 	if err != nil {
 		s.logger.Warn("build notifiers for remote node report failed", "tenant_id", tenantID, "error", err)
 	}
-	return monitor.NewDispatcher(s.logger, appStore, notifiers...)
+	return dispatcher
 }

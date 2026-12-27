@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"goup/internal/monitor"
 	"strings"
@@ -106,6 +108,24 @@ WHERE monitors.id = latest.monitor_id
 		return fmt.Errorf("mark monitor latest result backfill complete: %w", err)
 	}
 	return nil
+}
+
+// MonitorResultAdvancesLatest reports whether a result checked at checkedAt would still advance
+// the monitor's latest status (the same guard updateMonitorLatestResult applies). The dispatcher
+// uses it to skip incidents and notifications for results that a newer one has superseded.
+func (s *Store) MonitorResultAdvancesLatest(ctx context.Context, monitorID int64, checkedAt time.Time) (bool, error) {
+	var last sql.NullTime
+	err := s.db.QueryRowContext(ctx, `SELECT last_checked_at FROM monitors WHERE id = ?`, monitorID).Scan(&last)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read monitor latest result time: %w", err)
+	}
+	if !last.Valid {
+		return true, nil
+	}
+	return !last.Time.After(checkedAt.UTC()), nil
 }
 
 func updateMonitorLatestResult(ctx context.Context, execer sqlExecutor, resultID int64, result monitor.Result, checkedAt time.Time) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"goup/internal/notify/route"
@@ -44,17 +45,136 @@ func (d *Dispatcher) inMaintenance(ctx context.Context, item Monitor, now time.T
 	return d.maintenance != nil && d.maintenance.ActiveMaintenance(ctx, item.ID, item.Group, now)
 }
 
+// ResultFreshnessChecker tells whether a result would still advance the monitor's latest status.
+// The sqlite store implements it; stores that do not are processed without the staleness gate.
+type ResultFreshnessChecker interface {
+	MonitorResultAdvancesLatest(ctx context.Context, monitorID int64, checkedAt time.Time) (bool, error)
+}
+
+// HeartbeatResultStore conditionally persists a push result if its monitor generation is still
+// current. The boolean is false when rotation, pause, a kind switch or a newer ping won the race.
+type HeartbeatResultStore interface {
+	SaveHeartbeatResult(ctx context.Context, result Result, token string) (bool, error)
+}
+
+// monitorDispatchLocks serializes the state-changing tail of result processing per monitor. Every
+// Dispatcher in the process (runner, heartbeat handler, remote-node report path) shares it. The
+// store's state writes (RecordMonitorState, incidents, notifications) carry no checked_at
+// predicate, so the freshness re-read alone leaves a window open: a newer result could commit
+// between that read and the older result's state write, and the older result would then overwrite
+// the newer state, reopen an ended incident and send a late alert. Holding the monitor's lock from
+// the re-read through the last side effect makes concurrent results decide the state in commit
+// order instead. Entries are kept for the life of the process; monitor IDs are bounded.
+//
+// Notifier implementations run while the monitor's lock is held: they must never
+// synchronously trigger result dispatch for the same monitor (self-deadlock on this
+// non-reentrant mutex); asynchronous paths merely wait for the lock to be released.
+var monitorDispatchLocks sync.Map // map[int64]*sync.Mutex
+
+// lockMonitorDispatch locks the side effects of one monitor and returns the release function.
+func lockMonitorDispatch(monitorID int64) func() {
+	value, _ := monitorDispatchLocks.LoadOrStore(monitorID, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// LockMonitorDispatch exposes the per-monitor dispatch lock for callers outside this
+// package that persist results and state directly (manual "check now"). Acquire it
+// before saving and hold it until every state write is done.
+func LockMonitorDispatch(monitorID int64) func() { return lockMonitorDispatch(monitorID) }
+
+// resultHandling selects the optional parts of result processing.
+type resultHandling struct {
+	// save persists the result first; stored results were already persisted by their writer.
+	save bool
+	// gate skips side effects when a newer latest result has already superseded this one.
+	gate bool
+	// heartbeatToken enables the conditional generation check for push results.
+	heartbeatToken string
+}
+
 // ProcessResult persists a check result, records the state change and sends the resulting
 // notification. snapshot is the monitor with its result from before this check. It reports
 // whether the result could be saved.
 func (d *Dispatcher) ProcessResult(ctx context.Context, snapshot Snapshot, result Result) bool {
+	return d.processResult(ctx, snapshot, result, resultHandling{save: true, gate: true})
+}
+
+// ProcessStoredResult runs only the state and notification side effects of a result that the
+// store already persisted (heartbeat missed-window results). The freshness gate still applies:
+// a newer result may have committed and dispatched while this result waited for its turn.
+func (d *Dispatcher) ProcessStoredResult(ctx context.Context, snapshot Snapshot, result Result) bool {
+	return d.processResult(ctx, snapshot, result, resultHandling{gate: true})
+}
+
+// ProcessHeartbeatResult persists and dispatches a push result only if its token, enabled state,
+// kind and ping generation are still current. The conditional store write is the linearization
+// point: a later rotation or pause cannot retract an already accepted result.
+func (d *Dispatcher) ProcessHeartbeatResult(ctx context.Context, snapshot Snapshot, result Result, token string) bool {
+	return d.processResult(ctx, snapshot, result, resultHandling{save: true, gate: true, heartbeatToken: token})
+}
+
+func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, result Result, handling resultHandling) bool {
 	now := d.now()
 	inMaintenance := d.inMaintenance(ctx, snapshot.Monitor, now)
 	result.InMaintenance = inMaintenance
 
-	if err := d.store.SaveMonitorResult(ctx, result); err != nil {
-		d.logger.Error("save monitor result failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-		return false
+	// The first gate runs before saving: the saved result becomes the latest one itself.
+	stale := false
+	if handling.gate {
+		stale = d.resultIsStale(ctx, result)
+	}
+
+	if handling.save {
+		if handling.heartbeatToken != "" {
+			saver, ok := d.store.(HeartbeatResultStore)
+			if !ok {
+				d.logger.Error("save heartbeat result failed: store has no generation guard", "monitor_id", snapshot.Monitor.ID)
+				return false
+			}
+			saved, err := saver.SaveHeartbeatResult(ctx, result, handling.heartbeatToken)
+			if err != nil {
+				d.logger.Error("save monitor result failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+				return false
+			}
+			if !saved {
+				d.logger.Info("heartbeat result generation changed: state and notifications skipped",
+					"monitor_id", snapshot.Monitor.ID,
+					"checked_at", result.CheckedAt.UTC().Format(time.RFC3339Nano),
+				)
+				return true
+			}
+		} else if err := d.store.SaveMonitorResult(ctx, result); err != nil {
+			d.logger.Error("save monitor result failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+			return false
+		}
+	}
+
+	// The lock is taken after the save so the history stays monotonic, and it is held from the
+	// freshness re-read below through the last state, incident and notification side effect: a
+	// result that saves while this one holds the lock waits here, and a result that saved before
+	// this one was dispatched has already advanced the latest columns.
+	unlock := lockMonitorDispatch(snapshot.Monitor.ID)
+	defer unlock()
+
+	// Re-read the freshness after the save and immediately before the state writes below. Those
+	// writes (and the incident and alert they cause) are not guarded by checked_at themselves, so
+	// a newer result that committed while this one was being saved must still suppress them;
+	// otherwise a stale down can reopen an incident after a recovery and send a late alert.
+	if handling.gate && !stale {
+		stale = d.resultIsStale(ctx, result)
+	}
+
+	if stale {
+		// The result stays in the history, but a newer one already decided the state: recording
+		// the state again or announcing an incident would report a past that already ended.
+		d.logger.Info("stale check result: state and notifications skipped",
+			"monitor_id", snapshot.Monitor.ID,
+			"checked_at", result.CheckedAt.UTC().Format(time.RFC3339Nano),
+			"status", result.Status,
+		)
+		return true
 	}
 
 	// Downtime inside a maintenance window must not open incidents or state events; a recovery
@@ -133,6 +253,21 @@ func (d *Dispatcher) ProcessResult(ctx context.Context, snapshot Snapshot, resul
 		d.maybeRemind(ctx, snapshot, result, now)
 	}
 	return true
+}
+
+// resultIsStale reports whether the result would not advance the monitor's latest status. It
+// fails open (not stale) when the store cannot answer, so a read error cannot swallow an alert.
+func (d *Dispatcher) resultIsStale(ctx context.Context, result Result) bool {
+	checker, ok := d.store.(ResultFreshnessChecker)
+	if !ok || checker == nil {
+		return false
+	}
+	advanced, err := checker.MonitorResultAdvancesLatest(ctx, result.MonitorID, result.CheckedAt)
+	if err != nil {
+		d.logger.Warn("check result freshness failed", "monitor_id", result.MonitorID, "error", err)
+		return false
+	}
+	return !advanced
 }
 
 func (d *Dispatcher) markAlerted(ctx context.Context, monitorID int64, at time.Time) {

@@ -140,6 +140,16 @@ SET
     remind_every_minutes = ?,
     config_json = ?,
     heartbeat_token = CASE WHEN ? = 'heartbeat' THEN COALESCE(NULLIF(heartbeat_token, ''), ?) ELSE '' END,
+    -- Entering the heartbeat kind, or resuming it with a ping that is older than its own
+    -- deadline, starts a fresh window; the ping of a still-running pause is kept.
+    last_heartbeat_at = CASE
+        WHEN ? <> 'heartbeat' OR kind <> 'heartbeat' THEN NULL
+        WHEN ? = 1 AND enabled = 0 AND (last_heartbeat_at IS NULL OR last_heartbeat_at <= ?) THEN NULL
+        ELSE last_heartbeat_at END,
+    last_heartbeat_ok = CASE
+        WHEN ? <> 'heartbeat' OR kind <> 'heartbeat' THEN 1
+        WHEN ? = 1 AND enabled = 0 AND (last_heartbeat_at IS NULL OR last_heartbeat_at <= ?) THEN 1
+        ELSE last_heartbeat_ok END,
     updated_at = ?
 WHERE id = ?
 `,
@@ -164,6 +174,12 @@ WHERE id = ?
 		encodeMonitorConfigJSON(params.CreateMonitorParams),
 		string(params.Kind),
 		newToken,
+		string(params.Kind),
+		boolToInt(params.Enabled),
+		now.Add(-monitor.HeartbeatDeadline(monitor.Monitor{Interval: params.Interval, Timeout: params.Timeout})),
+		string(params.Kind),
+		boolToInt(params.Enabled),
+		now.Add(-monitor.HeartbeatDeadline(monitor.Monitor{Interval: params.Interval, Timeout: params.Timeout})),
 		now,
 		params.ID,
 	)
@@ -231,11 +247,18 @@ func (s *Store) SetMonitorEnabled(ctx context.Context, id int64, enabled bool) e
 		return errors.New("monitor id is required")
 	}
 
-	result, err := s.db.ExecContext(ctx, `
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin set monitor enabled transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
 UPDATE monitors
 SET enabled = ?, updated_at = ?
 WHERE id = ?
-`, boolToInt(enabled), time.Now().UTC(), id)
+`, boolToInt(enabled), now, id)
 	if err != nil {
 		return fmt.Errorf("set monitor enabled: %w", err)
 	}
@@ -246,6 +269,16 @@ WHERE id = ?
 	}
 	if affected == 0 {
 		return sql.ErrNoRows
+	}
+	if enabled {
+		// The enable and rebase commit together, so a runner can never observe an enabled
+		// monitor with the ancient ping that the rebase is meant to clear.
+		if err := rebaseStaleHeartbeat(ctx, tx, id, now); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit set monitor enabled transaction: %w", err)
 	}
 
 	s.bumpDashboardRevision()

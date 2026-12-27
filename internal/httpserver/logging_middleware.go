@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -91,12 +92,15 @@ func (s *Server) logging(next http.Handler) http.Handler {
 }
 
 // redactHeartbeatToken masks the token segment of /hb/{tenantSlug}/{token}
-// paths so heartbeat secrets do not end up in access logs.
-func redactHeartbeatToken(path string) string {
-	if !strings.HasPrefix(path, "/hb/") {
-		return path
+// paths so heartbeat secrets do not end up in access logs. The path is cleaned first, exactly
+// like the ServeMux does before routing: duplicate or leading slashes and dot segments would
+// otherwise move the token into a segment that is not masked.
+func redactHeartbeatToken(requestPath string) string {
+	cleaned := path.Clean("/" + strings.TrimPrefix(requestPath, "/"))
+	if !strings.HasPrefix(cleaned, "/hb/") {
+		return requestPath
 	}
-	rest := strings.TrimPrefix(path, "/hb/")
+	rest := strings.TrimPrefix(cleaned, "/hb/")
 	parts := strings.SplitN(rest, "/", 3)
 	if len(parts) >= 2 && parts[1] != "" {
 		parts[1] = "***"

@@ -2,25 +2,30 @@ package httpserver
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"goup/internal/monitor"
+	"goup/internal/notify"
 	store "goup/internal/store/sqlite"
 )
 
 type heartbeatEnv struct {
-	s     *Server
-	st    *store.Store
-	mux   *http.ServeMux
-	id    int64
-	token string
+	s      *Server
+	st     *store.Store
+	mux    *http.ServeMux
+	id     int64
+	token  string
+	dbPath string
 }
 
 func newHeartbeatEnv(t *testing.T) *heartbeatEnv {
@@ -35,7 +40,8 @@ func newHeartbeatEnv(t *testing.T) *heartbeatEnv {
 	if _, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db")); err != nil {
 		t.Fatalf("create tenant: %v", err)
 	}
-	st, err := store.Open(ctx, filepath.Join(dir, "tenant.db"))
+	dbPath := filepath.Join(dir, "tenant.db")
+	st, err := store.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -60,7 +66,7 @@ func newHeartbeatEnv(t *testing.T) *heartbeatEnv {
 	if err != nil || snap.Monitor.HeartbeatToken == "" {
 		t.Fatalf("expected token, got %+v err=%v", snap.Monitor, err)
 	}
-	return &heartbeatEnv{s: s, st: st, mux: mux, id: id, token: snap.Monitor.HeartbeatToken}
+	return &heartbeatEnv{s: s, st: st, mux: mux, id: id, token: snap.Monitor.HeartbeatToken, dbPath: dbPath}
 }
 
 func (e *heartbeatEnv) call(method, path, body string) *httptest.ResponseRecorder {
@@ -69,6 +75,18 @@ func (e *heartbeatEnv) call(method, path, body string) *httptest.ResponseRecorde
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, req)
 	return rec
+}
+
+func (e *heartbeatEnv) exec(t *testing.T, query string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *heartbeatEnv) snapshot(t *testing.T) monitor.Snapshot {
@@ -179,22 +197,6 @@ func TestHeartbeatPausedMonitorRemembersPingOnly(t *testing.T) {
 	}
 }
 
-func TestHeartbeatRateLimitsUnknownTokens(t *testing.T) {
-	e := newHeartbeatEnv(t)
-	for i := 0; i < bootstrapMaxFailures; i++ {
-		if rec := e.call(http.MethodGet, "/hb/acme/wrong", ""); rec.Code != http.StatusNotFound {
-			t.Fatalf("attempt %d status %d", i, rec.Code)
-		}
-	}
-	if rec := e.call(http.MethodGet, "/hb/acme/wrong", ""); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected 429 after repeated misses, got %d", rec.Code)
-	}
-	// Even a correct token from the locked-out address is refused.
-	if rec := e.call(http.MethodGet, "/hb/acme/"+e.token, ""); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("locked-out client got %d", rec.Code)
-	}
-}
-
 func TestHeartbeatPathsExemptFromSameOriginAndBodyLimited(t *testing.T) {
 	if !isRemoteNodeAPIPath("/hb/acme/abc") || isRemoteNodeAPIPath("/acme/monitors/save") {
 		t.Fatalf("same-origin exemption wrong")
@@ -211,5 +213,342 @@ func TestHeartbeatSubtitle(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: subtitle = %q", lang, got)
 		}
+	}
+}
+
+func (e *heartbeatEnv) results(t *testing.T) []monitor.Result {
+	t.Helper()
+	results, err := e.st.ListMonitorResults(context.Background(), e.id, 10)
+	if err != nil {
+		t.Fatalf("list results: %v", err)
+	}
+	return results
+}
+
+func TestHeartbeatLatePingRecordsOutageThenRecovery(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	oldPing := now.Add(-3 * time.Hour)
+	if _, err := e.st.RecordHeartbeatPing(ctx, store.HeartbeatPingParams{
+		MonitorID: e.id, Token: e.token, At: oldPing, OK: true,
+	}); err != nil {
+		t.Fatalf("seed ping: %v", err)
+	}
+
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, "late run"); rec.Code != http.StatusOK {
+		t.Fatalf("late ping status %d", rec.Code)
+	}
+	results := e.results(t)
+	if len(results) != 2 {
+		t.Fatalf("results = %+v, want outage and recovery", results)
+	}
+	recovery, outage := results[0], results[1]
+	if recovery.Status != monitor.StatusUp || recovery.Message != "late run" {
+		t.Fatalf("recovery = %+v", recovery)
+	}
+	// The outage is dated at the missed deadline, not at the late arrival.
+	if outage.Status != monitor.StatusDown || !outage.CheckedAt.Equal(oldPing.Add(time.Hour+5*time.Minute)) {
+		t.Fatalf("outage = %+v, want down at %s", outage, oldPing.Add(time.Hour+5*time.Minute))
+	}
+	snap := e.snapshot(t)
+	if snap.LastResult == nil || snap.LastResult.Status != monitor.StatusUp {
+		t.Fatalf("latest result = %+v", snap.LastResult)
+	}
+}
+
+func TestHeartbeatFutureStoredPingIsNotFresh(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	ctx := context.Background()
+	future := time.Now().UTC().Add(time.Hour)
+	if _, err := e.st.RecordHeartbeatPing(ctx, store.HeartbeatPingParams{
+		MonitorID: e.id, Token: e.token, At: future, OK: true,
+	}); err != nil {
+		t.Fatalf("seed future ping: %v", err)
+	}
+
+	// A ping with the real clock loses against the stored future timestamp: nothing changes.
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	snap := e.snapshot(t)
+	if snap.Monitor.LastHeartbeatAt == nil || !snap.Monitor.LastHeartbeatAt.Equal(future) {
+		t.Fatalf("future ping must stay monotonic: %+v", snap.Monitor.LastHeartbeatAt)
+	}
+	if len(e.results(t)) != 0 {
+		t.Fatalf("future ping must not emit a result: %+v", e.results(t))
+	}
+	// The checker reports the clock problem instead of a fresh monitor.
+	if got := (monitor.HeartbeatChecker{}).Check(ctx, snap.Monitor); got.Status != monitor.StatusUnknown || got.Message != monitor.HeartbeatMessageClockSkew {
+		t.Fatalf("checker = %s (%q)", got.Status, got.Message)
+	}
+}
+
+func TestHeartbeatUnknownTokenLockoutExemptsValidToken(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	for i := 0; i < bootstrapMaxFailures; i++ {
+		if rec := e.call(http.MethodGet, "/hb/acme/wrong", ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("attempt %d status %d", i, rec.Code)
+		}
+	}
+	if rec := e.call(http.MethodGet, "/hb/acme/wrong", ""); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after repeated misses, got %d", rec.Code)
+	}
+	// A valid token is never blocked by other clients' misses behind the same address.
+	if rec := e.call(http.MethodGet, "/hb/acme/"+e.token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("valid token from a locked-out address got %d", rec.Code)
+	}
+	if snap := e.snapshot(t); snap.LastResult == nil || snap.LastResult.Status != monitor.StatusUp {
+		t.Fatalf("valid ping not recorded: %+v", snap.LastResult)
+	}
+}
+
+func TestHeartbeatOperationalFailureIsNotALockout(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	if err := e.s.controlStore.Close(); err != nil {
+		t.Fatalf("close control plane: %v", err)
+	}
+	for i := 0; i < bootstrapMaxFailures+2; i++ {
+		rec := e.call(http.MethodGet, "/hb/acme/"+e.token, "")
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("attempt %d status = %d, want 503", i, rec.Code)
+		}
+	}
+	if len(e.s.bootstrapAttempts) != 0 {
+		t.Fatalf("operational failures must not be counted: %+v", e.s.bootstrapAttempts)
+	}
+}
+
+func TestHeartbeatBodyReadErrorIsRejected(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	req := httptest.NewRequest(http.MethodPost, "/hb/acme/"+e.token, io.NopCloser(&failingReader{}))
+	req.RemoteAddr = "203.0.113.7:5555"
+	rec := httptest.NewRecorder()
+	e.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if snap := e.snapshot(t); snap.Monitor.LastHeartbeatAt != nil || snap.LastResult != nil {
+		t.Fatalf("a broken body must not record a ping: %+v", snap.Monitor)
+	}
+}
+
+type failingReader struct{}
+
+func (*failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("connection reset")
+}
+
+func TestHeartbeatNotifierBuildFailureFailsRequest(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	original := heartbeatNotifierBuilder
+	heartbeatNotifierBuilder = func(context.Context, *store.ControlPlaneStore, *store.Store, notify.Options) ([]monitor.Notifier, error) {
+		return nil, errors.New("email settings unavailable")
+	}
+	t.Cleanup(func() { heartbeatNotifierBuilder = original })
+
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ping status = %d, want 503", rec.Code)
+	}
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token+"/fail", "disk full"); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/fail status = %d, want 503", rec.Code)
+	}
+	if snap := e.snapshot(t); snap.Monitor.LastHeartbeatAt != nil || snap.LastResult != nil {
+		t.Fatalf("a failed notifier build must not record the ping: %+v", snap.Monitor)
+	}
+}
+
+func TestRemoteNodeReportNotifierBuildFailureIsRetried(t *testing.T) {
+	env := newRemoteNodeAPITestEnv(t)
+	monitorID := env.createMonitor(t, "assigned", env.node.NodeID, nil)
+	original := heartbeatNotifierBuilder
+	heartbeatNotifierBuilder = func(context.Context, *store.ControlPlaneStore, *store.Store, notify.Options) ([]monitor.Notifier, error) {
+		return nil, errors.New("email settings unavailable")
+	}
+	t.Cleanup(func() { heartbeatNotifierBuilder = original })
+
+	rec, _ := env.postReport(t, env.token, []remoteNodeResultPayload{
+		resultPayload(monitorID, time.Now().UTC(), monitor.StatusDown),
+	})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("report status = %d, want 503", rec.Code)
+	}
+	results, err := env.appStore.ListMonitorResults(context.Background(), monitorID, 10)
+	if err != nil {
+		t.Fatalf("list results: %v", err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("results must not be stored without notifiers: %+v", results)
+	}
+}
+
+func TestRedactHeartbeatTokenCleansPath(t *testing.T) {
+	cases := map[string]string{
+		"/hb/acme/SECRET":      "/hb/acme/***",
+		"/hb/acme/SECRET/fail": "/hb/acme/***/fail",
+		"/hb//acme/SECRET":     "/hb/acme/***",
+		"//hb/acme/SECRET":     "/hb/acme/***",
+		"/hb/acme/./SECRET":    "/hb/acme/***",
+		"/hb/acme/x/../SECRET": "/hb/acme/***",
+		"/hb/acme/SECRET/":     "/hb/acme/***",
+		"/hb/acme":             "/hb/acme",
+		"/acme/hb/SECRET":      "/acme/hb/SECRET",
+		"/hbx/acme/SECRET":     "/hbx/acme/SECRET",
+		"/acme/monitors/1":     "/acme/monitors/1",
+	}
+	for path, want := range cases {
+		if got := redactHeartbeatToken(path); got != want {
+			t.Errorf("redact %q = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestHeartbeatMiddlewareChainRedactsToken(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	var logs strings.Builder
+	e.s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	handler, err := e.s.routes()
+	if err != nil {
+		t.Fatalf("routes: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/hb//acme/"+e.token, nil)
+	req.RemoteAddr = "203.0.113.7:5555"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code < 300 || rec.Code >= 400 {
+		// ServeMux redirects the non-canonical path; the log line is written either way.
+		t.Fatalf("status = %d, want a redirect or 200", rec.Code)
+	}
+	output := logs.String()
+	if strings.Contains(output, e.token) {
+		t.Fatalf("access log leaked the heartbeat token: %s", output)
+	}
+	if !strings.Contains(output, "/hb/acme/***") {
+		t.Fatalf("access log is not redacted: %s", output)
+	}
+}
+
+type heartbeatDelayReader struct {
+	reader  *strings.Reader
+	delayed bool
+}
+
+func (r *heartbeatDelayReader) Read(p []byte) (int, error) {
+	if !r.delayed {
+		time.Sleep(5 * time.Millisecond)
+		r.delayed = true
+	}
+	return r.reader.Read(p)
+}
+
+func TestHeartbeatPushResultMeasuresRequestLatency(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	body := &heartbeatDelayReader{reader: strings.NewReader("slow body")}
+	req := httptest.NewRequest(http.MethodPost, "/hb/acme/"+e.token, io.NopCloser(body))
+	req.RemoteAddr = "203.0.113.7:5555"
+	rec := httptest.NewRecorder()
+	e.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := e.snapshot(t).LastResult.Latency; got < time.Millisecond {
+		t.Fatalf("persisted push latency = %s, want the delayed request body included", got)
+	}
+}
+
+func TestHeartbeatRetryAfterPostCommitReloadFailureProcessesResult(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	original := heartbeatReloadMonitor
+	failReload := true
+	heartbeatReloadMonitor = func(ctx context.Context, appStore *store.Store, monitorID int64) (monitor.Snapshot, error) {
+		if failReload {
+			failReload = false
+			return monitor.Snapshot{}, errors.New("forced reload failure")
+		}
+		return original(ctx, appStore, monitorID)
+	}
+	t.Cleanup(func() { heartbeatReloadMonitor = original })
+
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, "first"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("post-commit reload failure status = %d, want 500", rec.Code)
+	}
+	if snap := e.snapshot(t); snap.Monitor.LastHeartbeatAt == nil || snap.LastResult != nil {
+		t.Fatalf("failed request should have committed only the ping: %+v", snap)
+	}
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, "retry"); rec.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200", rec.Code)
+	}
+	snap := e.snapshot(t)
+	if snap.LastResult == nil || snap.LastResult.Status != monitor.StatusUp || snap.LastResult.Message != "retry" {
+		t.Fatalf("rapid retry was suppressed instead of processed: %+v", snap.LastResult)
+	}
+}
+
+func TestHeartbeatRetryAfterResultSaveFailureProcessesResult(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	e.exec(t, `
+CREATE TRIGGER fail_heartbeat_result_insert
+BEFORE INSERT ON monitor_results
+BEGIN
+    SELECT RAISE(ABORT, 'forced result save failure');
+END`)
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, "first"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("result save failure status = %d, want 500", rec.Code)
+	}
+	e.exec(t, `DROP TRIGGER fail_heartbeat_result_insert`)
+
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, "retry"); rec.Code != http.StatusOK {
+		t.Fatalf("retry status = %d, want 200", rec.Code)
+	}
+	if snap := e.snapshot(t); snap.LastResult == nil || snap.LastResult.Message != "retry" {
+		t.Fatalf("retry after save failure did not process its result: %+v", snap.LastResult)
+	}
+}
+
+type heartbeatTransitionRecorder struct {
+	mu          sync.Mutex
+	transitions []monitor.Transition
+}
+
+func (n *heartbeatTransitionRecorder) Enabled() bool     { return true }
+func (n *heartbeatTransitionRecorder) EndpointID() int64 { return 1 }
+func (n *heartbeatTransitionRecorder) EventType() string { return "status_transition" }
+func (n *heartbeatTransitionRecorder) Notify(_ context.Context, transition monitor.Transition) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.transitions = append(n.transitions, transition)
+	return nil
+}
+
+func TestHeartbeatLatePingDispatchesOutageBeforeRecovery(t *testing.T) {
+	e := newHeartbeatEnv(t)
+	recorder := &heartbeatTransitionRecorder{}
+	original := heartbeatNotifierBuilder
+	heartbeatNotifierBuilder = func(context.Context, *store.ControlPlaneStore, *store.Store, notify.Options) ([]monitor.Notifier, error) {
+		return []monitor.Notifier{recorder}, nil
+	}
+	t.Cleanup(func() { heartbeatNotifierBuilder = original })
+
+	ctx := context.Background()
+	oldPing := time.Now().UTC().Add(-3 * time.Hour)
+	if _, err := e.st.RecordHeartbeatPing(ctx, store.HeartbeatPingParams{MonitorID: e.id, Token: e.token, At: oldPing, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SaveMonitorResult(ctx, monitor.Result{MonitorID: e.id, CheckedAt: oldPing, Status: monitor.StatusUp}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE monitors SET notify_on_recovery = 1 WHERE id = ?`, e.id)
+	if rec := e.call(http.MethodPost, "/hb/acme/"+e.token, "late"); rec.Code != http.StatusOK {
+		t.Fatalf("late ping status = %d, want 200", rec.Code)
+	}
+
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	if len(recorder.transitions) != 2 {
+		t.Fatalf("transitions = %+v, want outage then recovery", recorder.transitions)
+	}
+	if recorder.transitions[0].Current != monitor.StatusDown || recorder.transitions[1].Current != monitor.StatusUp {
+		t.Fatalf("transition order = %s then %s, want down then up", recorder.transitions[0].Current, recorder.transitions[1].Current)
 	}
 }

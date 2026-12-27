@@ -102,6 +102,14 @@ func (s *Server) clearAdminAccessAttempts(key string) {
 	s.deletePersistedRateLimitAttempt(key)
 }
 
+// heartbeatAttemptKey is the unknown-token lockout key of the public ping URLs. It is IP-only
+// and is only consulted for requests that do not present a valid token: a job behind a shared
+// address is never locked out by other clients' misses, while an invalid-token spray still fills
+// the counter and is stopped (see serveHeartbeat).
+func (s *Server) heartbeatAttemptKey(r *http.Request) string {
+	return "heartbeat|" + s.rateLimitIP(r)
+}
+
 // bootstrapAttemptKey is IP-only. The node ID comes from the request body, so
 // mixing it into the key lets a random-ID spray create one map entry plus one
 // synchronous SQLite upsert per request.

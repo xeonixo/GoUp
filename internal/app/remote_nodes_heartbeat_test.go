@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"goup/internal/config"
 	"goup/internal/monitor"
+	"goup/internal/notify"
 	store "goup/internal/store/sqlite"
 )
 
@@ -54,8 +56,8 @@ func newHeartbeatTestEnv(t *testing.T) *heartbeatTestEnv {
 	return &heartbeatTestEnv{
 		app:      app,
 		cp:       cp,
-		appStore:  appStore,
-		tenantID:  tenant.ID,
+		appStore: appStore,
+		tenantID: tenant.ID,
 		node:     node,
 	}
 }
@@ -186,8 +188,8 @@ func TestHeartbeatWatchMarksStaleMonitorsOfOnlineNode(t *testing.T) {
 	freshID := env.createAssignedMonitor(t, "fresh", time.Minute)          // window: 5 min
 	slowID := env.createAssignedMonitor(t, "slow-interval", 2*time.Minute) // window: 10 min
 	for _, item := range []struct {
-		id     int64
-		age    time.Duration
+		id  int64
+		age time.Duration
 	}{
 		{staleID, 10 * time.Minute}, // older than 5 min -> stale
 		{freshID, time.Minute},      // fresh -> keep
@@ -268,5 +270,34 @@ func TestHeartbeatWatchStaleMarkerRecovers(t *testing.T) {
 	env.app.checkRemoteNodesHeartbeat(ctx)
 	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
 		t.Fatalf("recovered monitor must be up, got %q", got)
+	}
+}
+
+func TestHeartbeatMonitorMarkingSkipsDispatcherBuildFailure(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	monitorID := env.createAssignedMonitor(t, "web", time.Minute)
+	previousAt := time.Now().UTC().Add(-10 * time.Minute)
+	if err := env.appStore.SaveMonitorResult(ctx, monitor.Result{
+		MonitorID: monitorID, CheckedAt: previousAt, Status: monitor.StatusUp, Message: "ok",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original := remoteNodeMonitorNotifierBuilder
+	remoteNodeMonitorNotifierBuilder = func(context.Context, *store.ControlPlaneStore, *store.Store, notify.Options) ([]monitor.Notifier, error) {
+		return nil, errors.New("forced notifier construction failure")
+	}
+	t.Cleanup(func() { remoteNodeMonitorNotifierBuilder = original })
+
+	env.app.markRemoteNodeMonitorsUnknown(ctx, env.appStore, env.node, time.Now().UTC())
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("monitor status = %s after dispatcher construction failure, want unchanged up", got)
+	}
+	results, err := env.appStore.ListMonitorResults(ctx, monitorID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("result rows = %d after dispatcher construction failure, want the original row only", len(results))
 	}
 }
