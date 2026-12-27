@@ -175,15 +175,14 @@ func (c ICMPChecker) checkTarget(ctx context.Context, item Monitor, checkedAt ti
 			continue
 		}
 
-		switch reply.Type {
-		case target.protocol.replyType:
-			result.Status = StatusUp
-			result.Message = fmt.Sprintf("ICMP echo ok from %s in %s", target.ip.String(), formatLatency(result.Latency))
-			return result
-		default:
-			result.Message = fmt.Sprintf("unexpected icmp reply type %v", reply.Type)
-			return result
+		// Linux also hands us our own request when the target is this host.
+		if reply.Type != target.protocol.replyType {
+			continue
 		}
+
+		result.Status = StatusUp
+		result.Message = fmt.Sprintf("ICMP echo ok from %s in %s", target.ip.String(), formatLatency(result.Latency))
+		return result
 	}
 }
 
