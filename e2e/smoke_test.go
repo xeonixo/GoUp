@@ -207,6 +207,30 @@ func TestSmoke(t *testing.T) {
 		u.waitFor(card("Smoke Edited") + ` && !` + card("Smoke Copy"))
 	})
 
+	u.step(t, "maintenance and bulk delete", func() {
+		u.menu("Smoke Edited", ".clone-monitor")
+		u.waitFor(`document.getElementById("monitor-modal").open && document.getElementById("monitor-id").value === ""`)
+		u.fill("#monitor-name", "Smoke Bulk")
+		u.clickNav(`document.getElementById("monitor-submit")`)
+		u.noError()
+		u.menu("Smoke Bulk", "[value=maintenance_1h]")
+		u.waitFor(`!!` + card("Smoke Bulk") + `?.querySelector(".monitor-status-pill[title]")`)
+
+		u.click(`document.getElementById("bulk-toggle")`)
+		u.click(card("Smoke Bulk") + `.querySelector(".bulk-select")`)
+		u.answer(false)
+		u.click(`document.querySelector("#bulk-form [value=delete]")`)
+		u.reload()
+		u.waitFor(card("Smoke Bulk")) // "cancel" keeps it
+		u.click(`document.getElementById("bulk-toggle")`)
+		u.click(card("Smoke Bulk") + `.querySelector(".bulk-select")`)
+		u.answer(true)
+		u.click(`document.querySelector("#bulk-form [value=delete]")`)
+		u.waitFor(`!` + card("Smoke Bulk"))
+		u.reload()
+		u.waitFor(card("Smoke Edited") + ` && !` + card("Smoke Bulk"))
+	})
+
 	var detail string
 	u.step(t, "detail page", func() {
 		u.expand("Smoke Edited")

@@ -119,7 +119,7 @@ Dabei gefunden:
 | S2 | ~~Browser-Rauchtest für das neue UI~~ Erledigt: `e2e/`, läuft lokal und auf GitHub (`scripts/test.sh browser`) | M |
 | S3 | ~~Belastungstest~~ Erledigt: Der Planer startete je 5 Sekunden nur so viele Prüfungen, wie es Worker gibt (48 pro Minute). Behoben, jetzt rund 2000 pro Minute; Empfehlung in `docs/operations.md` | M |
 | S4 | ~~Fehlende Übersetzungen von Meldungen~~ Erledigt: 35 Meldungen ergänzt, Prüfergebnisse von WHOIS, Heartbeat und SMTP einheitlich englisch (**Release Notes**: betrifft Filter auf Benachrichtigungstexte). Auch Seitentitel, Testnachrichten, Heartbeat-Karten und Fehler beim Logo-Upload sind übersetzt | S |
-| S5 | Barrierefreiheit des neuen UI prüfen: Tastatur, Fokus, Kontrast | M |
+| S5 | ~~Barrierefreiheit des neuen UI prüfen~~ Erledigt: Tastatur, Fokus, Kontrast und Ansagen, mit Browser-Tests. Offen: Prüfung mit echtem Screenreader, Firefox und Safari | M |
 
 ## Bewusst nach 1.0
 

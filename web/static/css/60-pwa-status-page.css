@@ -441,7 +441,7 @@ a[target="_blank"]::after {
 }
 
 .maintenance-state-active {
-  background: rgba(var(--rgb-accent), 0.14);
+  background: rgba(var(--rgb-accent), 0.08);
   border-color: rgba(var(--rgb-accent), 0.38);
   color: var(--primary-solid);
 }
