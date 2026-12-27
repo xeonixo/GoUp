@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -17,7 +18,37 @@ const (
 	dnsNSMaxParentServers = 4
 )
 
-// lookupDNSNS resolves NS records without relying on recursive answer caches.
+// dnsResolvConfPath is a seam so tests can exercise an unreadable system
+// resolver configuration without touching the host.
+var dnsResolvConfPath = "/etc/resolv.conf"
+
+// dnsNSAnswer is an NS lookup result including its provenance: only an answer
+// with the AA flag that came from a configured resolver counts as authoritative.
+type dnsNSAnswer struct {
+	records       []string
+	authoritative bool
+	source        string
+}
+
+// dnsNSExchange is one successful NS exchange including its provenance: the
+// server that answered and whether the answer section carried the AA flag.
+type dnsNSExchange struct {
+	records       []string
+	server        string
+	authoritative bool
+}
+
+// lookupDNSNS returns only the NS records of lookupDNSNSAnswer.
+func lookupDNSNS(ctx context.Context, host string, preferredServer string, timeout time.Duration) ([]string, error) {
+	answer, err := lookupDNSNSAnswer(ctx, host, preferredServer, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return answer.records, nil
+}
+
+// lookupDNSNSAnswer resolves NS records without relying on recursive answer
+// caches and reports whether the answer was authoritative.
 //
 // Strategy (Docker/firewall friendly):
 //  1. Ask the configured/system recursive resolvers with RD=false. Public
@@ -28,38 +59,44 @@ const (
 //
 // Root-hint spraying is avoided: many container networks allow DNS only to the
 // configured resolvers and would otherwise stall on UDP timeouts.
-func lookupDNSNS(ctx context.Context, host string, preferredServer string, timeout time.Duration) ([]string, error) {
+func lookupDNSNSAnswer(ctx context.Context, host string, preferredServer string, timeout time.Duration) (dnsNSAnswer, error) {
 	host = strings.Trim(strings.TrimSpace(host), ".")
 	if host == "" {
-		return nil, fmt.Errorf("missing hostname")
+		return dnsNSAnswer{}, fmt.Errorf("missing hostname")
 	}
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 
-	resolvers := dnsResolverServersFn(preferredServer)
-	if records, err := lookupDNSNSFromResolvers(ctx, host, resolvers, false, timeout); err == nil && len(records) > 0 {
-		return records, nil
-	} else if err != nil && ctx.Err() != nil {
-		return nil, err
-	}
-
-	if records, err := lookupDNSNSViaParentReferral(ctx, host, preferredServer, resolvers, timeout); err == nil && len(records) > 0 {
-		return records, nil
-	} else if err != nil && ctx.Err() != nil {
-		return nil, err
-	}
-
-	records, err := lookupDNSRawRR(ctx, host, mdns.TypeNS, preferredServer, timeout)
+	resolvers, err := dnsResolverServersFn(preferredServer)
 	if err != nil {
-		return nil, err
+		return dnsNSAnswer{}, err
 	}
-	return formatNSRecords(records), nil
+
+	if records, source, authoritative, err := lookupDNSNSFromResolvers(ctx, host, resolvers, false, timeout); err == nil && len(records) > 0 {
+		return dnsNSAnswer{records: records, authoritative: authoritative, source: source}, nil
+	} else if err != nil && (ctx.Err() != nil || errors.Is(err, errDNSNXDomain) || errors.Is(err, errDNSBlockedAddress)) {
+		return dnsNSAnswer{}, err
+	}
+
+	if answer, err := lookupDNSNSViaParentReferral(ctx, host, preferredServer, resolvers, timeout); err == nil && len(answer.records) > 0 {
+		return answer, nil
+	} else if err != nil && ctx.Err() != nil {
+		return dnsNSAnswer{}, err
+	}
+
+	raw, err := lookupDNSRawRR(ctx, host, mdns.TypeNS, preferredServer, timeout)
+	if err != nil {
+		return dnsNSAnswer{}, err
+	}
+	// The recursive fallback (RD=true) may be answered from a cache, so its
+	// answer is never authoritative even when a server sets AA.
+	return dnsNSAnswer{records: formatNSRecords(raw.records), authoritative: false, source: raw.server}, nil
 }
 
-func lookupDNSNSFromResolvers(ctx context.Context, host string, resolvers []string, recursionDesired bool, timeout time.Duration) ([]string, error) {
+func lookupDNSNSFromResolvers(ctx context.Context, host string, resolvers []string, recursionDesired bool, timeout time.Duration) ([]string, string, bool, error) {
 	if len(resolvers) == 0 {
-		return nil, fmt.Errorf("no dns resolvers")
+		return nil, "", false, fmt.Errorf("no dns resolvers")
 	}
 	perTry := dnsNSPerServerTimeout
 	if timeout < perTry {
@@ -68,42 +105,53 @@ func lookupDNSNSFromResolvers(ctx context.Context, host string, resolvers []stri
 
 	var lastErr error
 	for _, server := range resolvers {
-		records, _, err := exchangeNS(ctx, server, host, recursionDesired, perTry)
+		records, authoritative, err := exchangeNS(ctx, server, host, recursionDesired, perTry)
 		if err != nil {
 			lastErr = err
-			if ctx.Err() != nil {
-				return nil, err
+			if ctx.Err() != nil || errors.Is(err, errDNSNXDomain) || errors.Is(err, errDNSBlockedAddress) {
+				return nil, "", false, err
 			}
 			continue
 		}
 		if len(records) > 0 {
-			return records, nil
+			return records, server, authoritative, nil
 		}
 	}
 	if lastErr != nil {
-		return nil, lastErr
+		return nil, "", false, lastErr
 	}
-	return nil, fmt.Errorf("no NS records from resolvers")
+	return nil, "", false, fmt.Errorf("no NS records from resolvers")
 }
-
-func lookupDNSNSViaParentReferral(ctx context.Context, host string, preferredServer string, resolvers []string, timeout time.Duration) ([]string, error) {
+func lookupDNSNSViaParentReferral(ctx context.Context, host string, preferredServer string, resolvers []string, timeout time.Duration) (dnsNSAnswer, error) {
 	parent := dnsParentName(host)
 	if parent == "" {
-		return nil, fmt.Errorf("no parent zone")
+		return dnsNSAnswer{}, fmt.Errorf("no parent zone")
 	}
 
 	parentNSHosts, err := lookupParentNSHosts(ctx, parent, preferredServer, resolvers, timeout)
 	if err != nil {
-		return nil, err
+		return dnsNSAnswer{}, err
 	}
 	if len(parentNSHosts) == 0 {
-		return nil, fmt.Errorf("parent %q has no NS records", parent)
+		return dnsNSAnswer{}, fmt.Errorf("parent %q has no NS records", parent)
 	}
+
+	// Parent nameserver hostnames are resolved with the selected resolver, not
+	// with an unconfigured system lookup.
+	resolveTimeout := minDuration(timeout, dnsNSPerServerTimeout)
+	resolver := dnsLookupResolver(preferredServer, resolveTimeout)
 
 	servers := make([]string, 0, dnsNSMaxParentServers)
 	seen := make(map[string]struct{}, dnsNSMaxParentServers)
 	for _, nsHost := range parentNSHosts {
-		for _, addr := range resolveDNSHostPortsFn(ctx, nsHost, minDuration(timeout, dnsNSPerServerTimeout)) {
+		addresses, resolveErr := resolveDNSHostPortsFn(ctx, nsHost, resolver, resolveTimeout)
+		if resolveErr != nil {
+			if errors.Is(resolveErr, errDNSBlockedAddress) {
+				return dnsNSAnswer{}, resolveErr
+			}
+			continue
+		}
+		for _, addr := range addresses {
 			if _, ok := seen[addr]; ok {
 				continue
 			}
@@ -118,16 +166,22 @@ func lookupDNSNSViaParentReferral(ctx context.Context, host string, preferredSer
 		}
 	}
 	if len(servers) == 0 {
-		return nil, fmt.Errorf("could not resolve parent nameservers for %q", parent)
+		return dnsNSAnswer{}, fmt.Errorf("could not resolve parent nameservers for %q", parent)
 	}
 
-	return exchangeNSFirstSuccess(ctx, servers, host, false, timeout)
+	records, err := exchangeNSFirstSuccess(ctx, servers, host, false, timeout)
+	if err != nil {
+		return dnsNSAnswer{}, err
+	}
+	// The answer came from a referred zone nameserver, not from the configured
+	// server: keep both the real source and the AA flag of the answer section.
+	return dnsNSAnswer{records: records.records, authoritative: records.authoritative, source: records.server}, nil
 }
 
 func lookupParentNSHosts(ctx context.Context, parent string, preferredServer string, resolvers []string, timeout time.Duration) ([]string, error) {
 	if parent == "." {
 		// Ask a recursive resolver for the root NS set instead of hard-coded root hints.
-		records, err := lookupDNSNSFromResolvers(ctx, ".", resolvers, true, timeout)
+		records, _, _, err := lookupDNSNSFromResolvers(ctx, ".", resolvers, true, timeout)
 		if err != nil {
 			return nil, err
 		}
@@ -137,12 +191,12 @@ func lookupParentNSHosts(ctx context.Context, parent string, preferredServer str
 	if err != nil {
 		return nil, err
 	}
-	return formatNSRecords(rrs), nil
+	return formatNSRecords(rrs.records), nil
 }
 
-func exchangeNSFirstSuccess(ctx context.Context, servers []string, host string, recursionDesired bool, timeout time.Duration) ([]string, error) {
+func exchangeNSFirstSuccess(ctx context.Context, servers []string, host string, recursionDesired bool, timeout time.Duration) (dnsNSExchange, error) {
 	if len(servers) == 0 {
-		return nil, fmt.Errorf("no servers")
+		return dnsNSExchange{}, fmt.Errorf("no servers")
 	}
 	perTry := dnsNSPerServerTimeout
 	if timeout < perTry {
@@ -153,8 +207,8 @@ func exchangeNSFirstSuccess(ctx context.Context, servers []string, host string, 
 	defer cancel()
 
 	type result struct {
-		records []string
-		err     error
+		exchange dnsNSExchange
+		err      error
 	}
 	results := make(chan result, len(servers))
 	var wg sync.WaitGroup
@@ -162,7 +216,7 @@ func exchangeNSFirstSuccess(ctx context.Context, servers []string, host string, 
 		wg.Add(1)
 		go func(server string) {
 			defer wg.Done()
-			records, _, err := exchangeNS(ctx, server, host, recursionDesired, perTry)
+			records, authoritative, err := exchangeNS(ctx, server, host, recursionDesired, perTry)
 			if err != nil {
 				results <- result{err: err}
 				return
@@ -171,7 +225,7 @@ func exchangeNSFirstSuccess(ctx context.Context, servers []string, host string, 
 				results <- result{err: fmt.Errorf("empty NS answer from %s", server)}
 				return
 			}
-			results <- result{records: records}
+			results <- result{exchange: dnsNSExchange{records: records, server: server, authoritative: authoritative}}
 		}(server)
 	}
 	go func() {
@@ -186,12 +240,12 @@ func exchangeNSFirstSuccess(ctx context.Context, servers []string, host string, 
 			continue
 		}
 		cancel()
-		return item.records, nil
+		return item.exchange, nil
 	}
 	if lastErr != nil {
-		return nil, lastErr
+		return dnsNSExchange{}, lastErr
 	}
-	return nil, fmt.Errorf("authoritative NS lookup returned no records")
+	return dnsNSExchange{}, fmt.Errorf("authoritative NS lookup returned no records")
 }
 
 func exchangeNS(ctx context.Context, server string, host string, recursionDesired bool, timeout time.Duration) ([]string, bool, error) {
@@ -202,24 +256,30 @@ func exchangeNS(ctx context.Context, server string, host string, recursionDesire
 	}
 	question.SetQuestion(mdns.Fqdn(qname), mdns.TypeNS)
 	question.RecursionDesired = recursionDesired
-	client := &mdns.Client{Net: "udp", Timeout: timeout}
-	response, _, err := client.ExchangeContext(ctx, question, server)
+	response, err := dnsExchange(ctx, server, question, timeout)
 	if err != nil {
 		return nil, false, err
 	}
-	if response == nil {
-		return nil, false, fmt.Errorf("empty dns response from %s", server)
+	if response.Rcode == mdns.RcodeNameError {
+		return nil, false, fmt.Errorf("%w: %s", errDNSNXDomain, qname)
 	}
-	if response.Rcode != mdns.RcodeSuccess && response.Rcode != mdns.RcodeNameError {
-		return nil, false, fmt.Errorf("dns rcode %s from %s", mdns.RcodeToString[response.Rcode], server)
+	if response.Rcode != mdns.RcodeSuccess {
+		label := mdns.RcodeToString[response.Rcode]
+		if label == "" {
+			label = fmt.Sprintf("%d", response.Rcode)
+		}
+		return nil, false, fmt.Errorf("dns rcode %s from %s", label, server)
 	}
 
 	records := collectNSRecords(response.Answer, qname)
+	// AA only describes the answer section. A delegation NS set in the
+	// authority section is a referral, never an authoritative answer.
+	authoritative := response.Authoritative && len(records) > 0
 	if len(records) == 0 {
 		// Parent referrals put the delegation NS set in the authority section.
 		records = collectNSRecords(response.Ns, qname)
 	}
-	return records, response.Authoritative, nil
+	return records, authoritative, nil
 }
 
 func collectNSRecords(section []mdns.RR, host string) []string {
@@ -291,68 +351,120 @@ func dnsParentName(host string) string {
 	return strings.Join(parts[1:], ".")
 }
 
-func dnsResolverServers(preferredServer string) []string {
-	servers := make([]string, 0, 4)
-	seen := make(map[string]struct{}, 4)
-	add := func(server string) {
-		normalized, err := NormalizeDNSServer(server)
-		if err != nil || normalized == "" {
-			return
-		}
-		if _, ok := seen[normalized]; ok {
-			return
-		}
-		seen[normalized] = struct{}{}
-		servers = append(servers, normalized)
+// dnsResolverServers returns the resolvers for raw queries. A configured
+// server is exclusive (the system resolvers are never added), and an
+// unreadable resolv.conf is a clear error instead of a silent public fallback.
+func dnsResolverServers(preferredServer string) ([]string, error) {
+	normalized, err := NormalizeDNSServer(preferredServer)
+	if err != nil {
+		return nil, err
 	}
-	add(preferredServer)
-	if cfg, err := mdns.ClientConfigFromFile("/etc/resolv.conf"); err == nil {
-		port := strings.TrimSpace(cfg.Port)
-		if port == "" {
-			port = "53"
+	if normalized != "" {
+		return []string{normalized}, nil
+	}
+
+	cfg, err := mdns.ClientConfigFromFile(dnsResolvConfPath)
+	if err != nil {
+		return nil, fmt.Errorf("system resolver configuration is unreadable: %w", err)
+	}
+	port := strings.TrimSpace(cfg.Port)
+	if port == "" {
+		port = "53"
+	}
+	servers := make([]string, 0, len(cfg.Servers))
+	seen := make(map[string]struct{}, len(cfg.Servers))
+	for _, srv := range cfg.Servers {
+		hostPort, joinErr := NormalizeDNSServer(net.JoinHostPort(strings.TrimSpace(srv), port))
+		if joinErr != nil || hostPort == "" {
+			continue
 		}
-		for _, srv := range cfg.Servers {
-			add(net.JoinHostPort(strings.TrimSpace(srv), port))
+		if _, ok := seen[hostPort]; ok {
+			continue
 		}
+		seen[hostPort] = struct{}{}
+		servers = append(servers, hostPort)
 	}
 	if len(servers) == 0 {
-		add("1.1.1.1:53")
+		return nil, fmt.Errorf("system resolver configuration lists no usable nameservers")
 	}
-	return servers
+	return servers, nil
 }
 
-func resolveDNSHostPorts(ctx context.Context, host string, timeout time.Duration) []string {
+// dnsLookupResolver builds a resolver that dials one configured server through
+// the monitor dialer, or returns the system resolver when none is configured.
+func dnsLookupResolver(server string, timeout time.Duration) *net.Resolver {
+	server = strings.TrimSpace(server)
+	if server == "" {
+		return net.DefaultResolver
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	dialer := newMonitorDialer(timeout)
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, server)
+		},
+	}
+}
+
+// resolveDNSHostPorts resolves a referred nameserver hostname to host:port
+// addresses. Blocked addresses are rejected and IPv6 zones are preserved.
+func resolveDNSHostPorts(ctx context.Context, host string, resolver *net.Resolver, timeout time.Duration) ([]string, error) {
 	host = strings.Trim(strings.TrimSpace(host), ".")
 	if host == "" {
-		return nil
+		return nil, fmt.Errorf("missing nameserver host")
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return []string{net.JoinHostPort(ip.String(), "53")}
+	if addr, ok := parseIPLiteral(host); ok {
+		if !monitorAllowsIP(net.IP(addr.AsSlice())) {
+			return nil, errDNSBlockedAddress
+		}
+		return []string{net.JoinHostPort(strings.Trim(host, "[]"), "53")}, nil
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	if resolver == nil {
+		resolver = net.DefaultResolver
 	}
 
 	resolveCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	ips, err := net.DefaultResolver.LookupIPAddr(resolveCtx, host)
+	ips, err := resolver.LookupIPAddr(resolveCtx, host)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	addrs := make([]string, 0, len(ips))
 	seen := make(map[string]struct{}, len(ips))
+	blocked := false
 	for _, ip := range ips {
-		formatted := strings.TrimSpace(ip.IP.String())
-		if formatted == "" {
+		if !monitorAllowsIP(ip.IP) {
+			blocked = true
 			continue
 		}
-		addr := net.JoinHostPort(formatted, "53")
+		hostPart := strings.TrimSpace(ip.IP.String())
+		if hostPart == "" {
+			continue
+		}
+		if ip.Zone != "" {
+			hostPart += "%" + ip.Zone
+		}
+		addr := net.JoinHostPort(hostPart, "53")
 		if _, ok := seen[addr]; ok {
 			continue
 		}
 		seen[addr] = struct{}{}
 		addrs = append(addrs, addr)
 	}
-	return addrs
+	if len(addrs) == 0 {
+		if blocked {
+			return nil, errDNSBlockedAddress
+		}
+		return nil, nil
+	}
+	return addrs, nil
 }
-
 func minDuration(a, b time.Duration) time.Duration {
 	if a < b {
 		return a
@@ -362,6 +474,6 @@ func minDuration(a, b time.Duration) time.Duration {
 
 // Test seams for authoritative NS lookup (production defaults below).
 var (
-	resolveDNSHostPortsFn = resolveDNSHostPorts
-	dnsResolverServersFn  = dnsResolverServers
+	resolveDNSHostPortsFn func(context.Context, string, *net.Resolver, time.Duration) ([]string, error) = resolveDNSHostPorts
+	dnsResolverServersFn  func(string) ([]string, error)                                                = dnsResolverServers
 )

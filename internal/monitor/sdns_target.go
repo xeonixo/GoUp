@@ -63,6 +63,12 @@ func ComposeSDNSTarget(name string, recordType DNSRecordType, endpoint, sni stri
 
 // NormalizeSDNSTarget validates and canonicalizes a secure-DNS target for transport.
 func NormalizeSDNSTarget(raw string, transport SDNSTransport) (string, error) {
+	if err := rejectSDNSTargetPipes(raw); err != nil {
+		return "", err
+	}
+	if err := validateRawDNSRecordType(raw); err != nil {
+		return "", err
+	}
 	parsed := ParseSDNSTarget(raw)
 	name, err := normalizeSDNSQueryName(parsed.Name)
 	if err != nil {
@@ -76,7 +82,25 @@ func NormalizeSDNSTarget(raw string, transport SDNSTransport) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := validateSDNSSNIEndpoint(transport, endpoint, sni); err != nil {
+		return "", err
+	}
 	return ComposeSDNSTarget(name, parsed.RecordType, endpoint, sni), nil
+}
+
+// validateSDNSSNIEndpoint rejects an SNI that can only be a fragment of the
+// endpoint. On a DoH URL the TLS name is the URL host anyway, so a differing
+// name ("...?a=1|2" becomes endpoint "...?a=1" plus SNI "2") is a parsing
+// artefact, not a configuration. An IP endpoint may still name its certificate.
+func validateSDNSSNIEndpoint(transport SDNSTransport, endpoint string, sni string) error {
+	if sni == "" || !NormalizeSDNSTransport(string(transport)).UsesHTTP() {
+		return nil
+	}
+	host := SDNSEndpointHost(transport, endpoint)
+	if host == "" || net.ParseIP(host) != nil || strings.EqualFold(host, sni) {
+		return nil
+	}
+	return fmt.Errorf("TLS server name must match the resolver host when the endpoint is a hostname ('|' in an endpoint must be percent-encoded as %%7C)")
 }
 
 // SDNSEndpointHost returns the host the checker dials (no port, no brackets).
@@ -134,7 +158,57 @@ func normalizeSDNSSNI(raw string) (string, error) {
 	return sni, nil
 }
 
+// rejectSDNSTargetPipes rejects a '|' that would land inside a field. The
+// stored form "name|type|endpoint|sni" has exactly three separators, so a
+// fourth field can only be an embedded pipe (for example
+// "https://dns.example/dns-query?a=1|2", which used to be split into the
+// endpoint "...?a=1" plus the SNI "2") or a trailing separator. The check must
+// run before ParseSDNSTarget splits, otherwise the endpoint-level check never
+// sees the embedded pipe.
+func rejectSDNSTargetPipes(raw string) error {
+	fields := strings.Split(strings.TrimSpace(raw), "|")
+	if len(fields) > 4 {
+		return fmt.Errorf("secure DNS target must not contain '|' in the query name, endpoint or TLS server name (percent-encode it as %%7C)")
+	}
+	if len(fields) < 4 {
+		return nil
+	}
+	if strings.TrimSpace(fields[3]) == "" {
+		return fmt.Errorf("secure DNS target must not end with an empty TLS server name field ('|')")
+	}
+	// A URL endpoint may contain a literal '|' (usually in a query). The split
+	// above cannot see that pipe; it just moves the tail into the SNI field,
+	// which would then be accepted as a plausible server name. Only an IP
+	// endpoint needs an explicit TLS server name (its certificate names a
+	// host), so a four-field target whose endpoint is a URL with a hostname is
+	// an embedded pipe, not a configuration.
+	// Accepted limitation: on a host:port transport (DoT/DoQ) a pipe inside the
+	// endpoint cannot be told apart from the legitimate endpoint|sni form; only
+	// a URL endpoint has an unambiguous "SNI must be absent" shape.
+	if endpoint, err := url.Parse(strings.TrimSpace(fields[2])); err == nil && endpoint != nil && endpoint.Host != "" && net.ParseIP(endpoint.Hostname()) == nil {
+		return fmt.Errorf("secure DNS target must not contain '|' in the endpoint; percent-encode it as %%7C and leave the TLS server name empty")
+	}
+	return nil
+}
+
+// validateRawDNSRecordType checks the stored record-type token before it is
+// normalized, so an unknown value can never silently become "mixed".
+func validateRawDNSRecordType(raw string) error {
+	parts := strings.SplitN(strings.TrimSpace(raw), "|", 3)
+	if len(parts) < 2 {
+		return nil
+	}
+	token := strings.TrimSpace(parts[1])
+	if !IsValidDNSRecordType(token) {
+		return fmt.Errorf("%w %q", errInvalidDNSRecordType, token)
+	}
+	return nil
+}
+
 func normalizeSDNSEndpoint(transport SDNSTransport, raw string) (string, error) {
+	if strings.Contains(raw, "|") {
+		return "", fmt.Errorf("resolver endpoint must not contain '|'")
+	}
 	transport = NormalizeSDNSTransport(string(transport))
 	if transport.UsesHTTP() {
 		return normalizeSDNSHTTPEndpoint(raw)

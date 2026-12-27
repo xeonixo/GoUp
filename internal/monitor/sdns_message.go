@@ -18,9 +18,9 @@ const (
 )
 
 // buildSDNSQuery builds one recursive DNS question.
-// DoH and DoH3 use id 0, which is the RFC 8484 recommendation and matches
-// the dns= query parameter operators paste from curl. DoT and DoQ use a
-// non-zero id so two queries on one connection (A and AAAA) stay distinct.
+// DoH, DoH3 and DoQ use id 0: RFC 8484 recommends it and RFC 9250 §4.2.1
+// requires it for DoQ, where every query gets its own stream. DoT multiplexes
+// queries on one TCP stream, so it keeps a non-zero id per query type.
 func buildSDNSQuery(name string, qtype uint16, id uint16) (*mdns.Msg, error) {
 	fqdn := mdns.Fqdn(strings.TrimSpace(name))
 	if _, ok := mdns.IsDomainName(fqdn); fqdn == "." || !ok {
@@ -34,7 +34,9 @@ func buildSDNSQuery(name string, qtype uint16, id uint16) (*mdns.Msg, error) {
 }
 
 func sdnsQueryID(transport SDNSTransport, qtype uint16) uint16 {
-	if transport.UsesHTTP() {
+	if NormalizeSDNSTransport(string(transport)) != SDNSTransportDoT {
+		// RFC 9250 §4.2.1: the DoQ message ID MUST be 0. DoH/DoH3 use 0 as
+		// well (RFC 8484 recommendation, matches pasted dns= parameters).
 		return 0
 	}
 	if qtype == 0 {
@@ -75,15 +77,43 @@ func readDNSFrame(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
-func unpackSDNSResponse(raw []byte, queryID uint16) (*mdns.Msg, error) {
+// unpackSDNSResponse unpacks a response and validates it against the query it
+// answers: the QR bit must be set and the question name, type and class must
+// match. A resolver that streams another name's cached answer is rejected.
+func unpackSDNSResponse(raw []byte, query *mdns.Msg) (*mdns.Msg, error) {
 	msg := new(mdns.Msg)
 	if err := msg.Unpack(raw); err != nil {
 		return nil, fmt.Errorf("dns response unpack failed: %w", err)
 	}
-	if queryID != 0 && msg.Id != queryID {
-		return nil, fmt.Errorf("dns response id mismatch")
+	if !msg.Response {
+		return nil, fmt.Errorf("dns message is not a response")
+	}
+	if query != nil {
+		if !sameSDNSQuestion(query, msg) {
+			return nil, fmt.Errorf("dns response question does not match the query")
+		}
+		// The response id must always echo the query id: DoH/DoH3/DoQ use 0
+		// (RFC 8484, RFC 9250 §4.2.1), DoT uses a non-zero id per query.
+		if msg.Id != query.Id {
+			return nil, fmt.Errorf("dns response id mismatch")
+		}
 	}
 	return msg, nil
+}
+
+// sameSDNSQuestion compares the question section case-insensitively as FQDNs.
+func sameSDNSQuestion(query, response *mdns.Msg) bool {
+	if query == nil || response == nil {
+		return false
+	}
+	if len(query.Question) != 1 || len(response.Question) != 1 {
+		return false
+	}
+	asked, answered := query.Question[0], response.Question[0]
+	if asked.Qtype != answered.Qtype || asked.Qclass != answered.Qclass {
+		return false
+	}
+	return strings.EqualFold(mdns.Fqdn(asked.Name), mdns.Fqdn(answered.Name))
 }
 
 func sdnsQtypes(recordType DNSRecordType) []uint16 {
@@ -128,14 +158,28 @@ func interpretSDNSResponse(msg *mdns.Msg, qtype uint16) ([]string, error) {
 		}
 		return nil, fmt.Errorf("dns rcode %s", label)
 	}
-	return formatSDNSAnswers(msg.Answer, qtype), nil
+	return formatSDNSAnswers(msg.Answer, qtype, sdnsQuestionName(msg)), nil
 }
 
-func formatSDNSAnswers(records []mdns.RR, qtype uint16) []string {
+// sdnsQuestionName returns the lowercased FQDN of the single question, so an
+// owner-validated record type cannot be satisfied by another name's record.
+func sdnsQuestionName(msg *mdns.Msg) string {
+	if msg == nil || len(msg.Question) != 1 {
+		return ""
+	}
+	return strings.ToLower(mdns.Fqdn(msg.Question[0].Name))
+}
+
+func formatSDNSAnswers(records []mdns.RR, qtype uint16, qname string) []string {
 	results := make([]string, 0, len(records))
 	seen := make(map[string]struct{}, len(records))
 	for _, record := range records {
 		if record == nil || record.Header() == nil || record.Header().Rrtype != qtype {
+			continue
+		}
+		// A CNAME must be owned by the queried name, like the raw DNS check:
+		// an unrelated-owner CNAME does not prove the name has one.
+		if qtype == mdns.TypeCNAME && qname != "" && strings.ToLower(mdns.Fqdn(record.Header().Name)) != qname {
 			continue
 		}
 		formatted := formatSDNSRR(record)

@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -11,16 +12,52 @@ import (
 	mdns "github.com/miekg/dns"
 )
 
-func lookupDNSCNAME(ctx context.Context, resolver *net.Resolver, host string) ([]string, error) {
-	value, err := resolver.LookupCNAME(ctx, host)
+var (
+	// errDNSNXDomain marks an authoritative "name does not exist" answer.
+	errDNSNXDomain = errors.New("NXDOMAIN")
+	// errDNSNoRecords marks a NOERROR answer without matching records; that is
+	// an empty answer, not a failure.
+	errDNSNoRecords = errors.New("dns answer contains no matching records")
+	// errDNSBlockedAddress marks a peer rejected by the monitor network policy.
+	errDNSBlockedAddress = errors.New("target address is blocked")
+)
+
+// dnsRawAnswer is one raw wire answer plus the server that produced it.
+type dnsRawAnswer struct {
+	records       []mdns.RR
+	server        string
+	authoritative bool
+}
+
+// lookupDNSCNAME issues an explicit TypeCNAME query that requires an
+// owner-validated CNAME RR. net.Resolver.LookupCNAME returns the canonical name
+// after zero or more CNAMEs (its own name when no CNAME exists), so it cannot
+// prove the record exists.
+func lookupDNSCNAME(ctx context.Context, host string, preferredServer string, timeout time.Duration) ([]string, string, error) {
+	answer, err := lookupDNSRawRR(ctx, host, mdns.TypeCNAME, preferredServer, timeout)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	trimmed := strings.TrimSpace(strings.TrimSuffix(value, "."))
-	if trimmed == "" {
-		return nil, nil
+	results := make([]string, 0, len(answer.records))
+	seen := make(map[string]struct{}, len(answer.records))
+	for _, record := range answer.records {
+		cname, ok := record.(*mdns.CNAME)
+		if !ok {
+			continue
+		}
+		target := trimSDNSName(cname.Target)
+		if target == "" {
+			continue
+		}
+		key := strings.ToLower(target)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		results = append(results, target)
 	}
-	return []string{trimmed}, nil
+	sort.Strings(results)
+	return results, answer.server, nil
 }
 
 func lookupDNSMX(ctx context.Context, resolver *net.Resolver, host string) ([]string, error) {
@@ -80,11 +117,12 @@ func lookupDNSSRV(ctx context.Context, resolver *net.Resolver, host string) ([]s
 	return results, nil
 }
 
-func lookupDNSCAA(ctx context.Context, host string, preferredServer string, timeout time.Duration) ([]string, error) {
-	records, err := lookupDNSRawRR(ctx, host, mdns.TypeCAA, preferredServer, timeout)
+func lookupDNSCAA(ctx context.Context, host string, preferredServer string, timeout time.Duration) ([]string, string, error) {
+	answer, err := lookupDNSRawRR(ctx, host, mdns.TypeCAA, preferredServer, timeout)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	records := answer.records
 	results := make([]string, 0, len(records))
 	for _, record := range records {
 		caa, ok := record.(*mdns.CAA)
@@ -94,14 +132,15 @@ func lookupDNSCAA(ctx context.Context, host string, preferredServer string, time
 		results = append(results, fmt.Sprintf("%d %s %s", caa.Flag, strings.TrimSpace(caa.Tag), strings.TrimSpace(caa.Value)))
 	}
 	sort.Strings(results)
-	return results, nil
+	return results, answer.server, nil
 }
 
-func lookupDNSSOA(ctx context.Context, host string, preferredServer string, timeout time.Duration) ([]string, error) {
-	records, err := lookupDNSRawRR(ctx, host, mdns.TypeSOA, preferredServer, timeout)
+func lookupDNSSOA(ctx context.Context, host string, preferredServer string, timeout time.Duration) ([]string, string, error) {
+	answer, err := lookupDNSRawRR(ctx, host, mdns.TypeSOA, preferredServer, timeout)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	records := answer.records
 	results := make([]string, 0, len(records))
 	for _, record := range records {
 		soa, ok := record.(*mdns.SOA)
@@ -113,65 +152,267 @@ func lookupDNSSOA(ctx context.Context, host string, preferredServer string, time
 		results = append(results, fmt.Sprintf("%s %s %d %d %d %d %d", ns, mbox, soa.Serial, soa.Refresh, soa.Retry, soa.Expire, soa.Minttl))
 	}
 	sort.Strings(results)
-	return results, nil
+	return results, answer.server, nil
 }
 
-func lookupDNSRawRR(ctx context.Context, host string, qtype uint16, preferredServer string, timeout time.Duration) ([]mdns.RR, error) {
-	servers := make([]string, 0, 3)
-	if normalizedServer, err := NormalizeDNSServer(preferredServer); err == nil && normalizedServer != "" {
-		servers = append(servers, normalizedServer)
-	} else {
-		if cfg, err := mdns.ClientConfigFromFile("/etc/resolv.conf"); err == nil {
-			for _, srv := range cfg.Servers {
-				port := cfg.Port
-				if strings.TrimSpace(port) == "" {
-					port = "53"
-				}
-				hostPort, joinErr := NormalizeDNSServer(net.JoinHostPort(strings.TrimSpace(srv), port))
-				if joinErr == nil && hostPort != "" {
-					servers = append(servers, hostPort)
-				}
-			}
-		}
+// lookupDNSRawAddresses resolves A/AAAA through explicit wire queries.
+func lookupDNSRawAddresses(ctx context.Context, host string, qtype uint16, preferredServer string, timeout time.Duration) ([]string, string, error) {
+	answer, err := lookupDNSRawRR(ctx, host, qtype, preferredServer, timeout)
+	if err != nil {
+		return nil, "", err
 	}
-	if len(servers) == 0 {
-		servers = append(servers, "1.1.1.1:53")
-	}
-
-	question := new(mdns.Msg)
-	question.SetQuestion(mdns.Fqdn(strings.TrimSpace(host)), qtype)
-	question.RecursionDesired = true
-	client := &mdns.Client{Net: "udp", Timeout: timeout}
-
-	var lastErr error
-	for _, server := range servers {
-		response, _, err := client.ExchangeContext(ctx, question, server)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if response == nil {
-			continue
-		}
-		if response.Rcode != mdns.RcodeSuccess && response.Rcode != mdns.RcodeNameError {
-			lastErr = fmt.Errorf("dns rcode %s", mdns.RcodeToString[response.Rcode])
-			continue
-		}
-		matches := make([]mdns.RR, 0, len(response.Answer))
-		for _, answer := range response.Answer {
-			if answer == nil || answer.Header() == nil {
+	results := make([]string, 0, len(answer.records))
+	seen := make(map[string]struct{}, len(answer.records))
+	for _, record := range answer.records {
+		var formatted string
+		switch rr := record.(type) {
+		case *mdns.A:
+			if rr.A == nil {
 				continue
 			}
-			if answer.Header().Rrtype == qtype {
-				matches = append(matches, answer)
+			formatted = strings.TrimSpace(rr.A.String())
+		case *mdns.AAAA:
+			if rr.AAAA == nil {
+				continue
 			}
+			formatted = strings.TrimSpace(rr.AAAA.String())
+		default:
+			continue
 		}
-		return matches, nil
+		if formatted == "" {
+			continue
+		}
+		if _, ok := seen[formatted]; ok {
+			continue
+		}
+		seen[formatted] = struct{}{}
+		results = append(results, formatted)
+	}
+	sort.Strings(results)
+	return results, answer.server, nil
+}
+
+// lookupDNSRawRR performs an exclusive raw wire query. A configured server
+// answers alone; without one the resolv.conf servers are used. There is no
+// silent public-resolver fallback.
+func lookupDNSRawRR(ctx context.Context, host string, qtype uint16, preferredServer string, timeout time.Duration) (dnsRawAnswer, error) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	qname := mdns.Fqdn(strings.TrimSpace(host))
+	if _, ok := mdns.IsDomainName(qname); !ok {
+		return dnsRawAnswer{}, fmt.Errorf("invalid dns name %q", host)
+	}
+	servers, err := dnsResolverServersFn(preferredServer)
+	if err != nil {
+		return dnsRawAnswer{}, err
+	}
+	if len(servers) == 0 {
+		return dnsRawAnswer{}, fmt.Errorf("no dns resolvers configured")
+	}
+
+	var lastErr error
+	var empty *dnsRawAnswer
+	for _, server := range servers {
+		question := new(mdns.Msg)
+		question.SetQuestion(qname, qtype)
+		question.RecursionDesired = true
+		response, exchangeErr := dnsExchange(ctx, server, question, timeout)
+		if exchangeErr != nil {
+			lastErr = exchangeErr
+			if ctx.Err() != nil {
+				return dnsRawAnswer{}, ctx.Err()
+			}
+			if errors.Is(exchangeErr, errDNSBlockedAddress) {
+				return dnsRawAnswer{}, exchangeErr
+			}
+			continue
+		}
+		if response.Rcode == mdns.RcodeNameError {
+			return dnsRawAnswer{}, fmt.Errorf("%w: %s", errDNSNXDomain, strings.TrimSuffix(qname, "."))
+		}
+		if response.Rcode != mdns.RcodeSuccess {
+			label := mdns.RcodeToString[response.Rcode]
+			if label == "" {
+				label = fmt.Sprintf("%d", response.Rcode)
+			}
+			lastErr = fmt.Errorf("dns rcode %s from %s", label, server)
+			continue
+		}
+		matches := matchingDNSAnswers(response.Answer, qname, qtype)
+		if len(matches) == 0 {
+			// NOERROR without matching records is an empty answer, not NXDOMAIN.
+			empty = &dnsRawAnswer{server: server, authoritative: response.Authoritative}
+			continue
+		}
+		return dnsRawAnswer{records: matches, server: server, authoritative: response.Authoritative}, nil
+	}
+	if empty != nil {
+		return *empty, nil
 	}
 	if lastErr != nil {
-		return nil, lastErr
+		return dnsRawAnswer{}, lastErr
 	}
-	return nil, nil
+	return dnsRawAnswer{}, fmt.Errorf("%w: %s %s", errDNSNoRecords, qname, sdnsRecordTypeName(qtype))
+}
+
+// matchingDNSAnswers keeps answers of the requested type. A CNAME query also
+// requires the owner to be the queried name: only an owner-validated CNAME
+// proves the name has a CNAME record.
+func matchingDNSAnswers(answers []mdns.RR, qname string, qtype uint16) []mdns.RR {
+	want := strings.ToLower(mdns.Fqdn(qname))
+	requireOwner := qtype == mdns.TypeCNAME
+	matches := make([]mdns.RR, 0, len(answers))
+	for _, answer := range answers {
+		if answer == nil || answer.Header() == nil {
+			continue
+		}
+		header := answer.Header()
+		if header.Rrtype != qtype {
+			continue
+		}
+		if requireOwner && strings.ToLower(mdns.Fqdn(header.Name)) != want {
+			continue
+		}
+		matches = append(matches, answer)
+	}
+	return matches
+}
+
+// validateDNSResponse rejects a message that does not answer the query: the QR
+// bit must be set and the question name, type and class must match. The same
+// rule the secure-DNS transports apply (unpackSDNSResponse), so a same-id
+// message for another question can never satisfy a check.
+func validateDNSResponse(response *mdns.Msg, question *mdns.Msg) error {
+	if response == nil || question == nil {
+		return fmt.Errorf("dns response is missing")
+	}
+	if !response.Response {
+		return fmt.Errorf("dns message is not a response")
+	}
+	if !sameSDNSQuestion(question, response) {
+		return fmt.Errorf("dns response question does not match the query")
+	}
+	return nil
+}
+
+// dnsAttemptDeadline derives one attempt deadline from the absolute check
+// deadline carried by ctx, so a slow attempt never gets a fresh full timeout.
+func dnsAttemptDeadline(ctx context.Context, timeout time.Duration) time.Time {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	if checkDeadline, ok := ctx.Deadline(); ok && checkDeadline.Before(deadline) {
+		return checkDeadline
+	}
+	return deadline
+}
+
+// dnsExchange sends one question to one server over UDP and retries a
+// truncated (TC=1) response over TCP within the same deadline.
+func dnsExchange(ctx context.Context, server string, question *mdns.Msg, timeout time.Duration) (*mdns.Msg, error) {
+	deadline := dnsAttemptDeadline(ctx, timeout)
+	udpNetwork, tcpNetwork := dnsExchangeNetworks(server)
+	response, err := dnsExchangeOnce(ctx, udpNetwork, server, question, deadline)
+	if err != nil {
+		return nil, err
+	}
+	if response.Truncated {
+		return dnsExchangeOnce(ctx, tcpNetwork, server, question, deadline)
+	}
+	return response, nil
+}
+
+func dnsExchangeNetworks(server string) (string, string) {
+	host, _, err := net.SplitHostPort(server)
+	if err != nil {
+		return "udp", "tcp"
+	}
+	addr, ok := parseIPLiteral(host)
+	if !ok {
+		return "udp", "tcp"
+	}
+	if addr.Is4() || addr.Is4In6() {
+		return "udp4", "tcp4"
+	}
+	return "udp6", "tcp6"
+}
+
+// dnsExchangeOnce performs a single guarded exchange. miekg/dns only applies
+// ctx deadlines to the socket and never selects on ctx.Done(), so the
+// connection is closed by context.AfterFunc on cancellation.
+func dnsExchangeOnce(ctx context.Context, network, server string, question *mdns.Msg, deadline time.Time) (*mdns.Msg, error) {
+	if strings.TrimSpace(server) == "" {
+		return nil, fmt.Errorf("missing dns server")
+	}
+	if host, _, err := net.SplitHostPort(server); err == nil {
+		if addr, ok := parseIPLiteral(host); ok && !monitorAllowsIP(net.IP(addr.AsSlice())) {
+			return nil, errDNSBlockedAddress
+		}
+	}
+	payload, err := question.Pack()
+	if err != nil {
+		return nil, err
+	}
+	dialTimeout := time.Until(deadline)
+	if dialTimeout <= 0 {
+		return nil, context.DeadlineExceeded
+	}
+	dialer := newMonitorDialer(dialTimeout)
+	conn, err := dialer.DialContext(ctx, network, server)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+
+	if strings.HasPrefix(network, "udp") {
+		if _, err := conn.Write(payload); err != nil {
+			return nil, err
+		}
+		buffer := make([]byte, 65535)
+		for {
+			n, readErr := conn.Read(buffer)
+			if readErr != nil {
+				return nil, readErr
+			}
+			response := new(mdns.Msg)
+			if unpackErr := response.Unpack(buffer[:n]); unpackErr != nil {
+				return nil, fmt.Errorf("dns response unpack failed: %w", unpackErr)
+			}
+			if response.Id != question.Id {
+				continue // stray datagram
+			}
+			if err := validateDNSResponse(response, question); err != nil {
+				return nil, err
+			}
+			return response, nil
+		}
+	}
+
+	if err := writeDNSFrame(conn, payload); err != nil {
+		return nil, err
+	}
+	raw, err := readDNSFrame(conn)
+	if err != nil {
+		return nil, err
+	}
+	response := new(mdns.Msg)
+	if err := response.Unpack(raw); err != nil {
+		return nil, fmt.Errorf("dns response unpack failed: %w", err)
+	}
+	if response.Id != question.Id {
+		return nil, fmt.Errorf("dns response id mismatch")
+	}
+	if err := validateDNSResponse(response, question); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 func parseSRVHost(raw string) (service string, proto string, name string) {

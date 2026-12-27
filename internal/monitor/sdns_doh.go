@@ -34,6 +34,9 @@ type dohSession struct {
 func openDoHSession(ctx context.Context, target SDNSTarget, settings sdnsSettings, network string, timeout time.Duration) (sdnsSession, error) {
 	host := SDNSEndpointHost(SDNSTransportDoH, target.Endpoint)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// No proxy: a proxy would hide the real destination from the netguard
+	// dialer and let a monitor reach internal or metadata addresses.
+	transport.Proxy = nil
 	transport.DisableCompression = true
 	transport.ForceAttemptHTTP2 = true
 	transport.TLSHandshakeTimeout = timeout
@@ -74,16 +77,16 @@ func (s *dohSession) Exchange(ctx context.Context, query *mdns.Msg) (*mdns.Msg, 
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
+		// CheckRedirect rejects redirects, but Go still returns the 3xx
+		// response; keep its status and certificate as real observations.
+		if resp != nil {
+			s.captureResponseState(resp)
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
 
-	code := resp.StatusCode
-	s.status = &code
-	if resp.TLS != nil {
-		state := *resp.TLS
-		s.tlsState = &state
-	}
+	s.captureResponseState(resp)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, sdnsMaxMessageBytes+1))
 	if err != nil {
 		return nil, err
@@ -97,7 +100,21 @@ func (s *dohSession) Exchange(ctx context.Context, query *mdns.Msg) (*mdns.Msg, 
 	if !isDNSMessageType(resp.Header.Get("Content-Type")) {
 		return nil, fmt.Errorf("unexpected content type %q", resp.Header.Get("Content-Type"))
 	}
-	return unpackSDNSResponse(body, query.Id)
+	return unpackSDNSResponse(body, query)
+}
+
+// captureResponseState records the HTTP status and the TLS state of a response,
+// including the 3xx response Go returns when CheckRedirect rejects a redirect.
+func (s *dohSession) captureResponseState(resp *http.Response) {
+	if resp == nil {
+		return
+	}
+	code := resp.StatusCode
+	s.status = &code
+	if resp.TLS != nil {
+		state := *resp.TLS
+		s.tlsState = &state
+	}
 }
 
 func (s *dohSession) newRequest(ctx context.Context, wire []byte) (*http.Request, error) {
@@ -150,7 +167,8 @@ func (s *dohSession) Close() {
 func isDNSMessageType(header string) bool {
 	header = strings.TrimSpace(header)
 	if header == "" {
-		return true
+		// RFC 8484 requires application/dns-message; an empty header is not it.
+		return false
 	}
 	media, _, err := mime.ParseMediaType(header)
 	if err != nil {

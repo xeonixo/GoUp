@@ -1,6 +1,13 @@
 package monitor
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
+
+// errInvalidSDNSMode is returned by ParseSDNSMode for values that do not encode
+// a known transport, so IsValidSDNSMode can never diverge from the parser.
+var errInvalidSDNSMode = errors.New("invalid secure dns transport")
 
 // SDNSTransport is the encrypted DNS transport of a secure-DNS monitor.
 type SDNSTransport string
@@ -79,57 +86,65 @@ func NormalizeSDNSMethod(raw string) SDNSMethod {
 	return SDNSMethodPOST
 }
 
-// ParseSDNSMode decodes the tls_mode column of a secure-DNS monitor.
-//
-// Shape: transport, optional _get, optional _insecure, optional _ipv4/_ipv6/_dual.
-// POST, certificate verification, and dual-stack are the defaults and are omitted
-// from the stored value. Examples: "doh", "doh_get_ipv6", "dot_insecure", "doq_ipv4".
-func ParseSDNSMode(mode TLSMode) sdnsSettings {
-	raw := strings.ToLower(strings.TrimSpace(string(mode)))
-	settings := sdnsSettings{
+func defaultSDNSSettings() sdnsSettings {
+	return sdnsSettings{
 		Transport: SDNSTransportDoH,
 		Method:    SDNSMethodPOST,
 		Verify:    true,
 		Family:    TCPAddressFamilyDual,
 	}
+}
+
+// ParseSDNSMode decodes the tls_mode column of a secure-DNS monitor. Unknown or
+// empty values return errInvalidSDNSMode instead of silently falling back to
+// DoH, so a monitor can never check a different transport than it stores.
+//
+// Shape: transport, optional _get/_post, optional _insecure, optional _ipv4/_ipv6/_dual.
+// POST, certificate verification, and dual-stack are the defaults and are omitted
+// from the stored value. Examples: "doh", "doh_get_ipv6", "dot_insecure", "doq_ipv4".
+func ParseSDNSMode(mode TLSMode) (sdnsSettings, error) {
+	settings := defaultSDNSSettings()
+	raw := strings.ToLower(strings.TrimSpace(string(mode)))
 	if raw == "" {
-		return settings
+		return settings, errInvalidSDNSMode
 	}
 
-	switch {
-	case strings.HasSuffix(raw, "_ipv4"):
-		settings.Family = TCPAddressFamilyIPv4
-		raw = strings.TrimSuffix(raw, "_ipv4")
-	case strings.HasSuffix(raw, "_ipv6"):
-		settings.Family = TCPAddressFamilyIPv6
-		raw = strings.TrimSuffix(raw, "_ipv6")
-	case strings.HasSuffix(raw, "_dual"):
-		settings.Family = TCPAddressFamilyDual
-		raw = strings.TrimSuffix(raw, "_dual")
-	}
-
-	if strings.HasSuffix(raw, "_insecure") {
-		settings.Verify = false
-		raw = strings.TrimSuffix(raw, "_insecure")
-	}
-	if strings.HasSuffix(raw, "_get") {
-		settings.Method = SDNSMethodGET
-		raw = strings.TrimSuffix(raw, "_get")
-	} else if strings.HasSuffix(raw, "_post") {
-		settings.Method = SDNSMethodPOST
-		raw = strings.TrimSuffix(raw, "_post")
+peel:
+	for {
+		switch {
+		case strings.HasSuffix(raw, "_ipv4"):
+			settings.Family = TCPAddressFamilyIPv4
+			raw = strings.TrimSuffix(raw, "_ipv4")
+		case strings.HasSuffix(raw, "_ipv6"):
+			settings.Family = TCPAddressFamilyIPv6
+			raw = strings.TrimSuffix(raw, "_ipv6")
+		case strings.HasSuffix(raw, "_dual"):
+			settings.Family = TCPAddressFamilyDual
+			raw = strings.TrimSuffix(raw, "_dual")
+		case strings.HasSuffix(raw, "_insecure"):
+			settings.Verify = false
+			raw = strings.TrimSuffix(raw, "_insecure")
+		case strings.HasSuffix(raw, "_get"):
+			settings.Method = SDNSMethodGET
+			raw = strings.TrimSuffix(raw, "_get")
+		case strings.HasSuffix(raw, "_post"):
+			settings.Method = SDNSMethodPOST
+			raw = strings.TrimSuffix(raw, "_post")
+		default:
+			break peel
+		}
 	}
 
 	switch SDNSTransport(raw) {
 	case SDNSTransportDoH, SDNSTransportDoT, SDNSTransportDoQ, SDNSTransportDoH3:
 		settings.Transport = SDNSTransport(raw)
 	default:
-		return sdnsSettings{Transport: SDNSTransportDoH, Method: SDNSMethodPOST, Verify: true, Family: TCPAddressFamilyDual}
+		return settings, errInvalidSDNSMode
 	}
 	if !settings.Transport.UsesHTTP() {
 		settings.Method = SDNSMethodPOST
 	}
-	return settings
+	return settings, nil
 }
 
 // ComposeSDNSMode encodes transport, HTTP method, certificate verification, and address family.
@@ -149,38 +164,19 @@ func ComposeSDNSMode(transport SDNSTransport, method SDNSMethod, verify bool, fa
 	return TLSMode(base)
 }
 
-// SDNSTransportOf returns the transport encoded in mode.
+// SDNSTransportOf returns the transport encoded in mode. An invalid mode falls
+// back to DoH for display purposes only; Check rejects it first.
 func SDNSTransportOf(mode TLSMode) SDNSTransport {
-	return ParseSDNSMode(mode).Transport
+	settings, err := ParseSDNSMode(mode)
+	if err != nil {
+		return SDNSTransportDoH
+	}
+	return settings.Transport
 }
 
-// IsValidSDNSMode reports whether mode is a known secure-DNS mode.
-// An empty mode is not valid; the form always stores an explicit transport.
+// IsValidSDNSMode reports whether mode is a known secure-DNS mode. It delegates
+// to ParseSDNSMode so validation and parsing cannot drift apart.
 func IsValidSDNSMode(mode TLSMode) bool {
-	raw := strings.ToLower(strings.TrimSpace(string(mode)))
-	if raw == "" {
-		return false
-	}
-	switch {
-	case strings.HasSuffix(raw, "_ipv4"):
-		raw = strings.TrimSuffix(raw, "_ipv4")
-	case strings.HasSuffix(raw, "_ipv6"):
-		raw = strings.TrimSuffix(raw, "_ipv6")
-	case strings.HasSuffix(raw, "_dual"):
-		raw = strings.TrimSuffix(raw, "_dual")
-	}
-	if strings.HasSuffix(raw, "_insecure") {
-		raw = strings.TrimSuffix(raw, "_insecure")
-	}
-	if strings.HasSuffix(raw, "_get") {
-		raw = strings.TrimSuffix(raw, "_get")
-	} else if strings.HasSuffix(raw, "_post") {
-		raw = strings.TrimSuffix(raw, "_post")
-	}
-	switch SDNSTransport(raw) {
-	case SDNSTransportDoH, SDNSTransportDoT, SDNSTransportDoQ, SDNSTransportDoH3:
-		return true
-	default:
-		return false
-	}
+	_, err := ParseSDNSMode(mode)
+	return err == nil
 }

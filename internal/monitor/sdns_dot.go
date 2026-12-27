@@ -41,6 +41,10 @@ func (s *dotSession) Exchange(ctx context.Context, query *mdns.Msg) (*mdns.Msg, 
 	if err != nil {
 		return nil, err
 	}
+	// The frame read does not select on ctx.Done(): close the connection on
+	// cancellation so a cancelled check cannot keep the socket alive.
+	stop := context.AfterFunc(ctx, func() { _ = s.conn.Close() })
+	defer stop()
 	_ = s.conn.SetDeadline(deadlineFromContext(ctx, s.timeout))
 	if err := writeDNSFrame(s.conn, wire); err != nil {
 		return nil, err
@@ -49,7 +53,7 @@ func (s *dotSession) Exchange(ctx context.Context, query *mdns.Msg) (*mdns.Msg, 
 	if err != nil {
 		return nil, err
 	}
-	return unpackSDNSResponse(raw, query.Id)
+	return unpackSDNSResponse(raw, query)
 }
 
 func (s *dotSession) HTTPStatus() *int { return nil }
