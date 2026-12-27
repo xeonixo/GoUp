@@ -405,7 +405,7 @@ func buildStatusPageView(settings store.StatusPageSettings, selected []store.Sta
 	}
 
 	groupIndex := make(map[string]int)
-	active, down, impaired, underMaintenance := 0, 0, 0, 0
+	healthy, down, impaired, unknown, paused, underMaintenance := 0, 0, 0, 0, 0, 0
 	for _, item := range selected {
 		snap, ok := byID[item.MonitorID]
 		if !ok {
@@ -446,14 +446,16 @@ func buildStatusPageView(settings store.StatusPageSettings, selected []store.Sta
 		}
 
 		switch status {
+		case "up":
+			healthy++
 		case "down":
-			active++
 			down++
 		case "degraded":
-			active++
 			impaired++
-		case "up", "unknown":
-			active++
+		case "unknown":
+			unknown++
+		case "paused":
+			paused++
 		case "maintenance":
 			underMaintenance++
 		}
@@ -468,19 +470,34 @@ func buildStatusPageView(settings store.StatusPageSettings, selected []store.Sta
 		view.Groups[idx].Monitors = append(view.Groups[idx].Monitors, mv)
 	}
 
+	// "OK" needs services that were actually checked: unknown (no result yet, or its node is gone)
+	// and paused must not read as healthy, and a still-open incident contradicts it as well.
+	checked := healthy + down + impaired
+	openIncidents := 0
+	for _, incident := range incidents {
+		if incident.ResolvedAt == nil {
+			openIncidents++
+		}
+	}
 	switch {
 	case len(view.Groups) == 0:
 		view.OverallClass = "is-none"
 		view.OverallLabel = statusPageTr(tr, "status_page.overall.empty", "No services to display")
-	case active == 0 && underMaintenance > 0:
+	case checked == 0 && underMaintenance > 0:
 		view.OverallClass = "is-maintenance"
 		view.OverallLabel = statusPageTr(tr, "status_page.overall.maintenance", "Scheduled maintenance")
-	case active > 0 && down == active:
+	case checked == 0 && unknown+paused > 0:
+		view.OverallClass = "is-none"
+		view.OverallLabel = statusPageTr(tr, "status_page.overall.no_checks", "No current checks")
+	case checked > 0 && down == checked:
 		view.OverallClass = "is-down"
 		view.OverallLabel = statusPageTr(tr, "status_page.overall.down", "Outage")
-	case down > 0 || impaired > 0:
+	case down > 0 || impaired > 0 || openIncidents > 0:
 		view.OverallClass = "is-partial"
 		view.OverallLabel = statusPageTr(tr, "status_page.overall.partial", "Partial outage")
+	case unknown > 0 || paused > 0:
+		view.OverallClass = "is-none"
+		view.OverallLabel = statusPageTr(tr, "status_page.overall.unknown", "Status partly unknown")
 	default:
 		view.OverallClass = "is-ok"
 		view.OverallLabel = statusPageTr(tr, "status_page.overall.ok", "All systems operational")

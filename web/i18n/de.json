@@ -1191,6 +1191,8 @@
   "status_page.overall.partial": "Teilweise Störung",
   "status_page.overall.down": "Störung",
   "status_page.overall.empty": "Keine Dienste ausgewählt",
+  "status_page.overall.unknown": "Status teilweise unbekannt",
+  "status_page.overall.no_checks": "Keine aktuellen Prüfungen",
   "status_page.status.up": "Betriebsbereit",
   "status_page.status.degraded": "Eingeschränkt",
   "status_page.status.down": "Störung",

@@ -173,6 +173,8 @@ Tenant admins and operators manage windows under **Settings → Maintenance wind
 
 Each tenant can publish an opt-in status page at `/{slug}/status`. It needs no login and is disabled by default.
 
+The banner only says "All systems operational" while every shown service is enabled, has a result and is up or degraded. Paused, never-checked or unknown services and an ongoing incident produce a neutral or partial banner instead.
+
 1. Sign in as a tenant admin and open **Settings → Status & metrics**.
 2. Enable the page, set a title and optional description, tick the monitors to show and give each a public display name (defaults to the monitor name). Use **Copy public URL** to share the link.
 3. Optional branding: logo, brand color, custom CSS (size-capped, sanitized, injected only as a `<style>` block on the public page), and a custom domain.

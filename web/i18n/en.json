@@ -1191,6 +1191,8 @@
   "status_page.overall.partial": "Partial outage",
   "status_page.overall.down": "Outage",
   "status_page.overall.empty": "No services selected",
+  "status_page.overall.unknown": "Status partly unknown",
+  "status_page.overall.no_checks": "No current checks",
   "status_page.status.up": "Operational",
   "status_page.status.degraded": "Degraded",
   "status_page.status.down": "Outage",
