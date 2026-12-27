@@ -178,6 +178,40 @@ func TestSmoke(t *testing.T) {
 		u.waitStatus("Smoke HTTP", "DOWN")
 	})
 
+	u.step(t, "events pagination survives a live update", func() {
+		// Enough state events for a second page.
+		for i := 0; i < 6; i++ {
+			down.Store(false)
+			u.checkNow("Smoke HTTP")
+			u.waitStatus("Smoke HTTP", "UP")
+			down.Store(true)
+			u.checkNow("Smoke HTTP")
+			u.waitStatus("Smoke HTTP", "DOWN")
+		}
+
+		u.open("/smoke/")
+		// The dashboard's live panel holds the client-side paginated events table.
+		u.click(`document.querySelector("#dashboard-live-state-events > summary")`)
+		u.waitFor(`!document.getElementById("state-events-pagination")?.hidden`)
+		u.click(`document.querySelector("#state-events-pagination .table-pagination-actions button:last-child")`)
+		// Page 2 of 2: the previous button is enabled and the next one is not.
+		u.waitFor(`(() => { const b = document.querySelectorAll("#state-events-pagination .table-pagination-actions button"); return !b[0].disabled && b[1].disabled; })()`)
+
+		// A new event replaces the section through a live update; the reader stays on
+		// their page instead of being yanked back to the first one.
+		eval[string](u, `window.e2eOldSummary = document.querySelector("#state-events-pagination .table-pagination-summary").textContent, ""`)
+		down.Store(false)
+		u.checkNow("Smoke HTTP")
+		u.waitStatus("Smoke HTTP", "UP")
+		u.waitFor(`document.querySelector("#state-events-pagination .table-pagination-summary").textContent !== window.e2eOldSummary`)
+		u.waitFor(`(() => { const b = document.querySelectorAll("#state-events-pagination .table-pagination-actions button"); return !b[0].disabled && b[1].disabled; })()`)
+
+		// The later steps expect the monitor down again.
+		down.Store(true)
+		u.checkNow("Smoke HTTP")
+		u.waitStatus("Smoke HTTP", "DOWN")
+	})
+
 	u.step(t, "edit, clone, pause, delete", func() {
 		u.menu("Smoke HTTP", ".edit-monitor")
 		u.waitFor(`document.getElementById("monitor-name").value === "Smoke HTTP" && document.getElementById("monitor-http-port").value === "` + targetURL.Port() + `"`)

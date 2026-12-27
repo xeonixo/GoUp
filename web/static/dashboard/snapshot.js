@@ -4,7 +4,6 @@ import { bindDynamicDashboardListeners } from './dashboard-listeners.js';
 import { applySafeGroupOptionsHTML, keepFocus, replaceSectionByID } from './dom-patch.js';
 import { hasOpenDialog } from './dom-utils.js';
 import { reformatLiveContent } from './formatting.js';
-import { S } from './state.js';
 import {
   currentOpenActionMenus, currentOpenGroups, currentOpenMonitorDetails,
   restoreOpenActionMenus, restoreOpenGroups, restoreOpenMonitorDetails
@@ -17,6 +16,12 @@ const liveSnapshotHashes = {
   notificationEvents: '',
   groupOptions: ''
 };
+
+// Snapshot responses can arrive out of order (live tick vs. the refresh after a user
+// action). Each request gets a generation; a response older than the last applied one
+// would roll the board back and is dropped.
+let snapshotRequestGeneration = 0;
+let snapshotAppliedGeneration = 0;
 
 // App icon badge (installed PWA): number of monitors that are currently down. The push
 // handler in sw.js sets the same number while the app is closed.
@@ -43,6 +48,7 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
   if (hasOpenDialog()) {
     return false;
   }
+  const generation = ++snapshotRequestGeneration;
 
   const parts = Array.isArray(requestedParts)
     ? requestedParts
@@ -77,6 +83,10 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
   if (!payload || typeof payload !== 'object') {
     return false;
   }
+  if (generation < snapshotAppliedGeneration) {
+    // A newer snapshot was applied while this one was on the wire.
+    return false;
+  }
 
   // Read what is open only now, right before the patch: the request above can take a while (a large
   // board, a slow link, the full resync after a reconnect). A menu or details the user opened while
@@ -105,12 +115,14 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
   if (typeof payload.state_events_hash === 'string' && payload.state_events_hash !== liveSnapshotHashes.stateEvents) {
     updates.push(replaceSectionByID('dashboard-live-state-events', payload.state_events_html));
     liveSnapshotHashes.stateEvents = payload.state_events_hash;
-    S.stateEventsPage = 1;
+    // The reader's page stays where it is; applyStateEventFilters clamps it to the
+    // new row count. New events land on page 1, which is where a reader on page 1
+    // already is — paging back into history must not be yanked to the front by
+    // every incoming event.
   }
   if (typeof payload.notification_events_hash === 'string' && payload.notification_events_hash !== liveSnapshotHashes.notificationEvents) {
     updates.push(replaceSectionByID('dashboard-live-notification-events', payload.notification_events_html));
     liveSnapshotHashes.notificationEvents = payload.notification_events_hash;
-    S.notificationEventsPage = 1;
   }
 
   const groupOptions = document.getElementById('monitor-group-options');
@@ -138,6 +150,7 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
 
   document.dispatchEvent(new CustomEvent('goup:board-updated'));
   restoreFocus();
+  snapshotAppliedGeneration = generation;
   return true;
 }
 
