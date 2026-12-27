@@ -1137,6 +1137,7 @@
   "settings.status_page.copied": "Copied",
   "settings.status_page.open": "Open page",
   "settings.status_page.saved": "Status page saved",
+  "settings.status_page.error_custom_domain": "This custom domain cannot be used",
   "settings.status_page.error_save": "Status page could not be saved",
   "settings.status_page.tokens_title": "API tokens",
   "settings.status_page.tokens_hint": "Bearer tokens for Prometheus metrics (scope metrics) and the /api/v1 automation API (monitors:read / monitors:write).",

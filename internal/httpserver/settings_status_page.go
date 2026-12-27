@@ -265,6 +265,13 @@ func (s *Server) handleSettingsStatusPageSave(w http.ResponseWriter, r *http.Req
 		// Keep hash so switching back to token mode can reuse or regenerate explicitly.
 	}
 
+	customDomain := store.NormalizeStatusPageCustomDomain(r.FormValue("custom_domain"))
+	owner, taken := s.lookupTenantByStatusCustomDomain(r.Context(), customDomain)
+	if s.isOwnHost(customDomain) || (taken && owner.ID != user.TenantID) {
+		s.statusPageSettingsRedirect(w, r, "error", s.settingsFlash(r, "settings.status_page.error_custom_domain", "This custom domain cannot be used"))
+		return
+	}
+
 	announceHours, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("announce_hours")))
 	settings := store.StatusPageSettings{
 		Enabled:         r.FormValue("enabled") == "on",
@@ -278,7 +285,7 @@ func (s *Server) handleSettingsStatusPageSave(w http.ResponseWriter, r *http.Req
 		NoIndex:         r.FormValue("noindex") == "on",
 		AnnounceHours:   announceHours,
 		CustomCSS:       r.FormValue("custom_css"),
-		CustomDomain:    r.FormValue("custom_domain"),
+		CustomDomain:    customDomain,
 	}
 	if err := appStore.SaveStatusPageSettings(r.Context(), settings, monitors); err != nil {
 		s.logger.Error("settings status page save failed", "tenant_id", user.TenantID, "error", err)

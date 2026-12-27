@@ -54,7 +54,7 @@ func (s *Server) handleCustomDomainStatus(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	host := store.NormalizeStatusPageCustomDomain(r.Host)
-	if host == "" {
+	if host == "" || s.isOwnHost(host) {
 		return false
 	}
 	tenant, ok := s.lookupTenantByStatusCustomDomain(r.Context(), host)
@@ -113,6 +113,12 @@ func (s *Server) serveStatusPageSubpath(w http.ResponseWriter, r *http.Request, 
 		http.NotFound(w, r)
 		return true
 	}
+}
+
+// isOwnHost reports whether a normalized host is the one GoUp itself is served on. No tenant may
+// claim it as custom domain: that would replace the app of every tenant with a status page.
+func (s *Server) isOwnHost(host string) bool {
+	return host != "" && host == store.NormalizeStatusPageCustomDomain(s.cfg.BaseURL)
 }
 
 func (s *Server) lookupTenantByStatusCustomDomain(ctx context.Context, host string) (store.Tenant, bool) {
