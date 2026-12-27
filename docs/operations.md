@@ -200,6 +200,8 @@ With the default of 4 workers, one tenant can run about **2,000 checks per minut
 
 Measured with version 0.9.3 on two CPU cores and a local target. Plan for `monitors × average check duration ÷ interval` busy workers, with room for outages, when many checks time out at once. Raise `GOUP_MONITOR_WORKERS` if the log says `monitor checks delayed: worker capacity exhausted` or the backlog under **Admin → System** stays above 0. Up to version 0.9.2, only as many checks as there are workers started every 5 seconds: 48 per minute with 4 workers.
 
+GoUp itself needs about 100 to 130 MB of memory. If you limit the container, allow at least 256 MB: the rest is used to cache the database, and without it every page reads from the disk again.
+
 ## Secret rekey
 
 After rotating `GOUP_SSO_SECRET_KEY`, set `GOUP_SSO_SECRET_KEY_PREVIOUS` to the old value and re-encrypt stored secrets:
