@@ -140,10 +140,10 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 		}
 		if host, _, splitErr := net.SplitHostPort(target); splitErr == nil {
 			if isLiteralIPAddress(host) {
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
+				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, monitor.TCPAddressFamilyDual)
 			} else {
 				family := monitor.NormalizeTCPAddressFamily(strings.TrimSpace(r.FormValue("tcp_family")))
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, family)
+				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, family)
 			}
 		}
 	}
@@ -249,10 +249,10 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 		}
 		if host, _, splitErr := net.SplitHostPort(target); splitErr == nil {
 			if isLiteralIPAddress(host) {
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, monitor.TCPAddressFamilyDual)
+				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, monitor.TCPAddressFamilyDual)
 			} else {
 				family := monitor.NormalizeTCPAddressFamily(strings.TrimSpace(r.FormValue("tcp_family")))
-				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, family)
+				tlsMode = monitor.ComposeTCPTLSMode(tlsMode, true, family)
 			}
 		}
 	}

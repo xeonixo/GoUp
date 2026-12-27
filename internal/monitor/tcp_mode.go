@@ -22,31 +22,56 @@ func NormalizeTCPAddressFamily(raw string) TCPAddressFamily {
 }
 
 func NormalizeTCPTLSSecurityMode(mode TLSMode) TLSMode {
-	securityMode, _, _ := ParseTCPTLSMode(mode)
+	securityMode, _, _, ok := ParseTCPTLSMode(mode)
+	if !ok {
+		return mode
+	}
 	return securityMode
 }
 
 // ParseTCPTLSMode parses a TCP monitor TLS mode string and returns the
-// canonical security mode, whether certificate verification is enabled, and
-// the address family to use.
+// canonical security mode, whether certificate verification is enabled, the
+// address family to use, and whether the raw mode is supported.
 //
 // Supported modes:
 //   - "none" (default): plain TCP, no TLS
 //   - "tls": TLS with full certificate verification
 //   - "tls_insecure": TLS without certificate verification (explicit)
-//   - "starttls": TLS without certificate verification (backward-compatible alias for tls_insecure)
-//   - "starttls_insecure": TLS without certificate verification (explicit)
+//   - "starttls": immediate TLS without verification (legacy alias, not STARTTLS negotiation)
+//   - "starttls_insecure": immediate TLS without verification (legacy explicit alias)
 //
 // The _ipv4 / _ipv6 suffixes control address-family selection.
-func ParseTCPTLSMode(mode TLSMode) (TLSMode, bool, TCPAddressFamily) {
+func ParseTCPTLSMode(mode TLSMode) (TLSMode, bool, TCPAddressFamily, bool) {
+	base, family, ok := parseTCPTLSModeParts(mode)
+	if !ok {
+		return TLSModeNone, false, TCPAddressFamilyDual, false
+	}
+
+	switch TLSMode(base) {
+	case TLSModeNone:
+		return TLSModeNone, false, family, true
+	case TLSModeTLS:
+		return TLSModeTLS, true, family, true
+	case TLSModeSTARTTLS:
+		// Legacy TCP alias: immediate TLS without certificate verification.
+		return TLSModeSTARTTLS, false, family, true
+	case TLSModeTLSInsecure:
+		return TLSModeTLSInsecure, false, family, true
+	case TLSModeSTARTTLSInsecure:
+		return TLSModeSTARTTLSInsecure, false, family, true
+	default:
+		return TLSModeNone, false, TCPAddressFamilyDual, false
+	}
+}
+
+func parseTCPTLSModeParts(mode TLSMode) (string, TCPAddressFamily, bool) {
 	raw := strings.ToLower(strings.TrimSpace(string(mode)))
 	if raw == "" {
-		return TLSModeNone, false, TCPAddressFamilyDual
+		return string(TLSModeNone), TCPAddressFamilyDual, true
 	}
 
 	family := TCPAddressFamilyDual
 	base := raw
-
 	switch {
 	case strings.HasSuffix(raw, "_ipv4"):
 		family = TCPAddressFamilyIPv4
@@ -57,36 +82,43 @@ func ParseTCPTLSMode(mode TLSMode) (TLSMode, bool, TCPAddressFamily) {
 	}
 
 	switch TLSMode(base) {
-	case TLSModeNone:
-		return TLSModeNone, false, family
-	case TLSModeTLS:
-		return TLSModeTLS, true, family
-	case TLSModeSTARTTLS:
-		// Backward-compatible: "starttls" for TCP monitors means TLS without
-		// certificate verification (e.g. self-signed certs). Prefer tls_insecure
-		// or starttls_insecure for new monitors.
-		return TLSModeSTARTTLS, false, family
-	case TLSModeTLSInsecure:
-		// Explicit insecure TLS mode.
-		return TLSModeTLS, false, family
-	case TLSModeSTARTTLSInsecure:
-		// Explicit insecure STARTTLS mode.
-		return TLSModeSTARTTLS, false, family
+	case TLSModeNone, TLSModeTLS, TLSModeTLSInsecure, TLSModeSTARTTLS, TLSModeSTARTTLSInsecure:
+		return base, family, true
 	default:
-		return TLSModeNone, false, TCPAddressFamilyDual
+		return "", TCPAddressFamilyDual, false
 	}
 }
 
-func ComposeTCPTLSMode(securityMode TLSMode, family TCPAddressFamily) TLSMode {
-	securityMode = NormalizeTCPTLSSecurityMode(securityMode)
+func ComposeTCPTLSMode(securityMode TLSMode, verifyCertificate bool, family TCPAddressFamily) TLSMode {
+	normalized := NormalizeTCPTLSSecurityMode(securityMode)
+	base := normalized
+	switch normalized {
+	case TLSModeNone:
+		base = TLSModeNone
+	case TLSModeTLS:
+		if verifyCertificate {
+			base = TLSModeTLS
+		} else {
+			base = TLSModeTLSInsecure
+		}
+	case TLSModeTLSInsecure:
+		base = TLSModeTLSInsecure
+	case TLSModeSTARTTLS:
+		// Preserve the legacy immediate-TLS alias and its insecure behavior.
+		base = TLSModeSTARTTLS
+	case TLSModeSTARTTLSInsecure:
+		base = TLSModeSTARTTLSInsecure
+	default:
+		return normalized
+	}
 	family = NormalizeTCPAddressFamily(string(family))
 	if family == TCPAddressFamilyDual {
-		return securityMode
+		return base
 	}
-	return TLSMode(string(securityMode) + "_" + string(family))
+	return TLSMode(string(base) + "_" + string(family))
 }
 
 func IsValidTCPTLSMode(mode TLSMode) bool {
-	securityMode, _, _ := ParseTCPTLSMode(mode)
-	return securityMode == TLSModeNone || securityMode == TLSModeTLS || securityMode == TLSModeSTARTTLS
+	_, _, ok := parseTCPTLSModeParts(mode)
+	return ok
 }

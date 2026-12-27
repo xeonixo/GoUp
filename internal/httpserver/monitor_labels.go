@@ -204,7 +204,7 @@ func monitorTLSModeLabel(item monitor.Monitor) string {
 		}
 		return strings.Join(parts, " · ")
 	case monitor.KindTCP, monitor.KindGRPC:
-		securityMode, _, family := monitor.ParseTCPTLSMode(item.TLSMode)
+		securityMode, _, family, _ := monitor.ParseTCPTLSMode(item.TLSMode)
 		parts := make([]string, 0, 2)
 		switch securityMode {
 		case monitor.TLSModeTLS:
