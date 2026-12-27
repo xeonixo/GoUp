@@ -297,6 +297,31 @@ func TestOIDCLoginDoesNotTakeOverLocalUser(t *testing.T) {
 	}
 }
 
+// The session issued by an SSO login must be the remembered 30-day session:
+// the login page has no "remember me" checkbox next to the OIDC buttons, so the
+// callback always grants RememberedSessionLifetime.
+func TestOIDCLoginSessionIsRemembered(t *testing.T) {
+	t.Parallel()
+	e, issuer := newOIDCEnv(t)
+	authURL, cookies := e.beginOIDC("acme")
+	session := e.finishOIDC("acme", issuer.approve(authURL, issuer.key, nil), cookies)
+	if session == nil {
+		t.Fatal("login refused")
+	}
+	var cookie *http.Cookie
+	for _, c := range session {
+		if c.Name == "goup_session" {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		t.Fatal("no session cookie")
+	}
+	if cookie.Expires.IsZero() || cookie.MaxAge < int((29 * 24 * time.Hour).Seconds()) {
+		t.Fatalf("SSO session must be a persistent 30 day cookie: expires=%v maxage=%d", cookie.Expires, cookie.MaxAge)
+	}
+}
+
 // Deleting a provider in the settings only marks it as disabled. Nobody may sign in through it.
 func TestOIDCDeletedProviderIsClosed(t *testing.T) {
 	t.Parallel()

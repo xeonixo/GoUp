@@ -233,7 +233,7 @@ func (s *Server) handleTenantAuthCallback(w http.ResponseWriter, r *http.Request
 		Role:              resolvedUser.Role,
 		AuthProvider:      provider.ProviderKey,
 		SessionVersion:    resolvedUser.SessionVersion,
-		ExpiresAt:         time.Now().Add(auth.DefaultSessionLifetime),
+		ExpiresAt:         time.Now().Add(auth.RememberedSessionLifetime),
 	}
 	if err := s.sessions.SetSecure(w, session, s.requestIsHTTPS(r)); err != nil {
 		http.Error(w, "unable to create session", http.StatusInternalServerError)
