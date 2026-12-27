@@ -38,7 +38,7 @@
 }
 
 .trend-up {
-  background: rgba(var(--rgb-ok-3), 0.5);
+  background: light-dark(rgba(var(--rgb-ok-3), 0.95), rgba(var(--rgb-ok-3), 0.55));
 }
 
 .trend-degraded {
@@ -433,11 +433,8 @@ dialog.framed .checkbox-row > span {
 }
 
 .mf-kind small {
-  overflow: hidden;
   color: var(--text-muted);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .mf-kind:hover {

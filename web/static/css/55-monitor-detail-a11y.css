@@ -265,6 +265,24 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* Tabbing backwards must not leave the focused control behind the sticky topbar. */
+  scroll-padding-top: calc(var(--topbar-h) + 1.5rem + env(safe-area-inset-top));
+}
+
+/* The same for the bulk bar at the bottom, which wraps on phones. */
+html:has(.bulk-selecting) {
+  scroll-padding-bottom: 5rem;
+}
+
+@media (width <= 768px) {
+  html:has(.bulk-selecting) {
+    scroll-padding-bottom: 12rem;
+  }
+}
+
+.checkbox-row,
+.toggle-row {
+  min-height: 24px;
 }
 
 a,
