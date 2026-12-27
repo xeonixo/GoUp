@@ -13,6 +13,8 @@
   </div>
 
   <form method="POST" action="{{$.AppBase}}settings/profile/save" class="stack settings-grid settings-panel-grid">
+    {{/* Enter uses the first submit button, which would send a test message. */}}
+    <button type="submit" class="mf-default-submit" tabindex="-1" aria-hidden="true"></button>
     <section class="card stack admin-form settings-card settings-panel">
       <div class="settings-card-header">
         <div>

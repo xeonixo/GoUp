@@ -278,6 +278,10 @@ func TestSmoke(t *testing.T) {
 		for _, lang := range []string{"de", "en"} {
 			u.open("/smoke/settings/profile")
 			u.choose("#preferred_language", lang)
+			// Enter uses the first submit button. It must save, not send a test message.
+			if eval[bool](u, `document.querySelector('form[action$="settings/profile/save"] [type=submit]').hasAttribute("formaction")`) {
+				u.t.Error("Enter in the profile does not save")
+			}
 			u.clickNav(`document.querySelector('form[action$="settings/profile/save"] button.button:not([formaction]):not(.button-small)')`)
 			u.noError()
 			u.waitFor(`document.documentElement.lang === "` + lang + `"`)
