@@ -88,6 +88,40 @@ func (r Route) Matches(monitorGroup string, monitorID int64, severity string, no
 	return true
 }
 
+// SuppressedByQuietHours reports whether only quiet hours block this delivery at now, so the
+// caller can postpone it instead of dropping it.
+func (r Route) SuppressedByQuietHours(monitorGroup string, monitorID int64, severity string, now time.Time) bool {
+	if !r.matchesTarget(monitorGroup, monitorID) {
+		return false
+	}
+	if !r.matchesSeverity(severity) {
+		return false
+	}
+	return r.inQuietHours(now)
+}
+
+// QuietHoursEnd returns when the quiet-hours window running at now ends.
+func (r Route) QuietHoursEnd(now time.Time) (time.Time, bool) {
+	q := r.QuietHours
+	if q == nil {
+		return time.Time{}, false
+	}
+	loc, err := time.LoadLocation(strings.TrimSpace(q.TZ))
+	if err != nil || loc == nil {
+		return time.Time{}, false
+	}
+	endMin, ok := parseHHMM(q.End)
+	if !ok {
+		return time.Time{}, false
+	}
+	local := now.In(loc)
+	end := time.Date(local.Year(), local.Month(), local.Day(), endMin/60, endMin%60, 0, 0, loc)
+	if !end.After(local) {
+		end = end.AddDate(0, 0, 1)
+	}
+	return end, true
+}
+
 func (r Route) matchesTarget(monitorGroup string, monitorID int64) bool {
 	groups := normalizeStrings(r.Groups, false)
 	ids := uniqueIDs(r.MonitorIDs)

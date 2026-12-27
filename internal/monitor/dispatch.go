@@ -153,6 +153,12 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 		}
 	}
 
+	// The result is stored: the tail must survive a shutdown. With the canceled runner context
+	// the alert and its retry row would both be dropped, and the next check would only see
+	// down == down, so the outage would stay unannounced for good.
+	ctx, cancelTail := context.WithTimeout(context.WithoutCancel(ctx), dispatchTailTimeout)
+	defer cancelTail()
+
 	// The lock is taken after the save so the history stays monotonic, and it is held from the
 	// freshness re-read below through the last state, incident and notification side effect: a
 	// result that saves while this one holds the lock waits here, and a result that saved before
@@ -250,6 +256,10 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 	d.maybeRemind(ctx, snapshot, result, now)
 	return true
 }
+
+// dispatchTailTimeout bounds the state and notification work after a result was saved, so a
+// shutdown cannot drop a stored outage's alert.
+const dispatchTailTimeout = 30 * time.Second
 
 // announcedStatus is the status the notification routes last learned about. Snapshots from stores
 // or fixtures without the column fall back to the latest result status.
@@ -394,6 +404,7 @@ type notificationRouteSource interface {
 // dispatchTransition sends a transition to every enabled notifier and queues failed deliveries.
 func (d *Dispatcher) dispatchTransition(ctx context.Context, transition Transition) {
 	monitorID := transition.Monitor.ID
+	now := d.now()
 	for _, notifier := range d.notifiers {
 		if notifier == nil || !notifier.Enabled() {
 			continue
@@ -404,7 +415,18 @@ func (d *Dispatcher) dispatchTransition(ctx context.Context, transition Transiti
 			continue
 		}
 
-		if !d.systemRouteMatches(ctx, notifier.EventType(), transition) {
+		decision, quietEnd := d.systemRouteDecision(ctx, notifier.EventType(), transition, now)
+		if decision == routeQuiet {
+			// Nothing is dropped at night: the alert is queued for the end of quiet hours, and a
+			// recovery that overtakes it supersedes it. A reminder would only repeat an outage
+			// that was already announced, so it is not postponed.
+			if !transition.Reminder {
+				d.recordSuppressed(ctx, transition, "quiet hours")
+				d.enqueueRetryAt(ctx, monitorID, notifier.EndpointID(), notifier.EventType(), transition, quietEnd)
+			}
+			continue
+		}
+		if decision == routeSkip {
 			continue
 		}
 
@@ -432,32 +454,54 @@ func (d *Dispatcher) dispatchTransition(ctx context.Context, transition Transiti
 
 		if err != nil {
 			d.logger.Error("send transition notification failed", "monitor_id", monitorID, "endpoint_id", notifier.EndpointID(), "error", err)
-			d.enqueueRetry(ctx, monitorID, notifier.EndpointID(), notifier.EventType(), transition)
+			d.enqueueRetry(ctx, monitorID, notifier.EndpointID(), notifier.EventType(), transition, retryDelay(err, d.notifyRetryInterval))
 		}
 	}
 }
 
-func (d *Dispatcher) systemRouteMatches(ctx context.Context, eventType string, transition Transition) bool {
+// routeDecision tells what a notifier's route does with a transition right now.
+type routeDecision int
+
+const (
+	routeDeliver routeDecision = iota
+	// routeQuiet blocks the delivery only because of quiet hours: it belongs after them.
+	routeQuiet
+	// routeSkip means the route does not want this monitor's event at all.
+	routeSkip
+)
+
+// systemRouteDecision applies the per-kind route config. quietEnd is the end of the running
+// quiet-hours window for routeQuiet.
+func (d *Dispatcher) systemRouteDecision(ctx context.Context, eventType string, transition Transition, now time.Time) (routeDecision, time.Time) {
 	kind := systemNotificationKind(eventType)
 	if kind == "" {
-		return true
+		return routeDeliver, time.Time{}
 	}
 	src, ok := d.store.(notificationRouteSource)
 	if !ok || src == nil {
-		return true
+		return routeDeliver, time.Time{}
 	}
 	configJSON, err := src.GetNotificationEndpointConfigJSON(ctx, kind)
 	if err != nil {
 		d.logger.Warn("load notification route config failed", "kind", kind, "error", err)
-		return true
+		return routeDeliver, time.Time{}
 	}
 	rt, err := route.Parse([]byte(configJSON))
 	if err != nil {
 		d.logger.Warn("parse notification route config failed", "kind", kind, "error", err)
-		return true
+		return routeDeliver, time.Time{}
 	}
 	severity := route.SeverityOf(string(transition.Previous), string(transition.Current), transition.Reminder)
-	return rt.Matches(transition.Monitor.Group, transition.Monitor.ID, severity, d.now())
+	if rt.Matches(transition.Monitor.Group, transition.Monitor.ID, severity, now) {
+		return routeDeliver, time.Time{}
+	}
+	if !rt.SuppressedByQuietHours(transition.Monitor.Group, transition.Monitor.ID, severity, now) {
+		return routeSkip, time.Time{}
+	}
+	if end, ok := rt.QuietHoursEnd(now); ok {
+		return routeQuiet, end
+	}
+	return routeQuiet, now.Add(d.notifyRetryInterval)
 }
 
 func systemNotificationKind(eventType string) string {

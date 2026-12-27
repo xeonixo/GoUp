@@ -7,7 +7,28 @@ import (
 	"time"
 )
 
-func (d *Dispatcher) enqueueRetry(ctx context.Context, monitorID, endpointID int64, eventType string, transition Transition) {
+// retryAfterError is implemented by notifiers that can say when their channel accepts deliveries
+// again (HTTP 429 with Retry-After or retry_after_ms).
+type retryAfterError interface {
+	RetryAfter() time.Duration
+}
+
+// retryDelay returns the delay a failed delivery asked for, or the default retry interval.
+func retryDelay(err error, fallback time.Duration) time.Duration {
+	var rateLimited retryAfterError
+	if errors.As(err, &rateLimited) {
+		if wait := rateLimited.RetryAfter(); wait > 0 {
+			return wait
+		}
+	}
+	return fallback
+}
+
+func (d *Dispatcher) enqueueRetry(ctx context.Context, monitorID, endpointID int64, eventType string, transition Transition, delay time.Duration) {
+	d.enqueueRetryAt(ctx, monitorID, endpointID, eventType, transition, d.now().UTC().Add(delay))
+}
+
+func (d *Dispatcher) enqueueRetryAt(ctx context.Context, monitorID, endpointID int64, eventType string, transition Transition, nextAttemptAt time.Time) {
 	if d.notifyMaxRetries <= 0 {
 		return
 	}
@@ -17,7 +38,7 @@ func (d *Dispatcher) enqueueRetry(ctx context.Context, monitorID, endpointID int
 		EventType:     eventType,
 		Transition:    transition,
 		MaxAttempts:   d.notifyMaxRetries,
-		NextAttemptAt: time.Now().UTC().Add(d.notifyRetryInterval),
+		NextAttemptAt: nextAttemptAt.UTC(),
 	}
 	if enqErr := d.store.EnqueueNotificationRetry(ctx, retryParams); enqErr != nil {
 		d.logger.Error("enqueue notification retry failed", "monitor_id", monitorID, "endpoint_id", endpointID, "error", enqErr)
@@ -52,7 +73,7 @@ func (d *Dispatcher) dispatchFanoutTransition(ctx context.Context, monitorID int
 			d.logger.Error("record notification event failed", "monitor_id", monitorID, "endpoint_id", result.EndpointID, "error", recordErr)
 		}
 		if result.Error != nil {
-			d.enqueueRetry(ctx, monitorID, result.EndpointID, notifier.EventType(), transition)
+			d.enqueueRetry(ctx, monitorID, result.EndpointID, notifier.EventType(), transition, retryDelay(result.Error, d.notifyRetryInterval))
 		}
 	}
 }
@@ -104,17 +125,17 @@ func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetr
 			return true, "superseded: a newer notification was already delivered"
 		}
 	}
-	if retry.Transition.Reminder {
-		now := d.now()
-		if snapshot.Monitor.IsMuted(now) {
-			return true, "superseded: monitor is muted"
-		}
-		if snapshot.Monitor.RemindEveryMinutes <= 0 {
-			return true, "superseded: reminders are off"
-		}
-		if d.inMaintenance(ctx, snapshot.Monitor, now) {
-			return true, "superseded: monitor is in maintenance"
-		}
+	// A queued alert must not reach the user after they muted the monitor or the outage moved
+	// into a maintenance window; a queued reminder additionally dies with the reminders.
+	now := d.now()
+	if snapshot.Monitor.IsMuted(now) {
+		return true, "superseded: monitor is muted"
+	}
+	if d.inMaintenance(ctx, snapshot.Monitor, now) {
+		return true, "superseded: monitor is in maintenance"
+	}
+	if retry.Transition.Reminder && snapshot.Monitor.RemindEveryMinutes <= 0 {
+		return true, "superseded: reminders are off"
 	}
 	return false, ""
 }
@@ -151,11 +172,21 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 		return
 	}
 
-	if fanout == nil && !d.systemRouteMatches(ctx, retry.EventType, retry.Transition) {
-		if updateErr := d.store.UpdateNotificationRetry(ctx, retry.ID, true, "", time.Time{}, false); updateErr != nil {
-			d.logger.Error("update notification retry failed", "retry_id", retry.ID, "error", updateErr)
+	if fanout == nil {
+		decision, quietEnd := d.systemRouteDecision(ctx, retry.EventType, retry.Transition, d.now())
+		switch decision {
+		case routeSkip:
+			if err := d.store.SupersedeNotificationRetry(ctx, retry.ID, "superseded: the route no longer matches"); err != nil {
+				d.logger.Error("supersede notification retry failed", "retry_id", retry.ID, "error", err)
+			}
+			return
+		case routeQuiet:
+			// Quiet hours: keep the alert queued for their end without using up an attempt.
+			if err := d.store.RescheduleNotificationRetry(ctx, retry.ID, "quiet hours", quietEnd); err != nil {
+				d.logger.Error("reschedule notification retry failed", "retry_id", retry.ID, "error", err)
+			}
+			return
 		}
-		return
 	}
 
 	notifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -172,6 +203,18 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 		if updateErr := d.store.UpdateNotificationRetry(ctx, retry.ID, true, "", time.Time{}, false); updateErr != nil {
 			d.logger.Error("update notification retry failed", "retry_id", retry.ID, "error", updateErr)
 		}
+		return
+	}
+
+	var rateLimited retryAfterError
+	if err != nil && errors.As(err, &rateLimited) && rateLimited.RetryAfter() > 0 {
+		wait := rateLimited.RetryAfter()
+		// The channel asked us to wait: postpone without using up an attempt, so a burst on a
+		// rate-limited channel does not abandon the alerts of the last monitors in it.
+		if reschedErr := d.store.RescheduleNotificationRetry(ctx, retry.ID, err.Error(), time.Now().UTC().Add(wait)); reschedErr != nil {
+			d.logger.Error("reschedule notification retry failed", "retry_id", retry.ID, "error", reschedErr)
+		}
+		d.logger.Warn("notification retry postponed by channel rate limit", "retry_id", retry.ID, "endpoint_id", retry.EndpointID, "wait_ms", wait.Milliseconds())
 		return
 	}
 
