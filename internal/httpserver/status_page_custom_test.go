@@ -29,16 +29,21 @@ func TestStatusPageCustomCSSInjectedAndSanitized(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "<style>") || !strings.Contains(body, ".status-banner{outline:2px solid #f00;}") {
-		t.Fatalf("expected sanitized custom CSS in style tag, got: %s", body)
+	// The CSP blocks inline styles, so the page must link the stylesheet.
+	if body := rec.Body.String(); strings.Contains(body, "<style") || !strings.Contains(body, `href="/acme/status/brand.css"`) {
+		t.Fatalf("expected a stylesheet link and no inline style, got: %s", body)
 	}
-	lower := strings.ToLower(body)
-	if strings.Contains(lower, "</style><script") || strings.Contains(body, "<script>") || strings.Contains(body, "<img") {
-		t.Fatalf("custom CSS leaked markup: %s", body)
+
+	rec = env.get("/acme/status/brand.css")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("brand.css = %d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
-	if strings.Count(body, "<style>") != strings.Count(lower, "</style>") {
-		t.Fatalf("unbalanced style tags in body")
+	css := rec.Body.String()
+	if !strings.Contains(css, ".status-banner{outline:2px solid #f00;}") {
+		t.Fatalf("custom CSS missing: %s", css)
+	}
+	if strings.Contains(css, "<") || strings.Contains(css, "--status-brand") {
+		t.Fatalf("unexpected content in custom CSS: %s", css)
 	}
 }
 
@@ -77,9 +82,13 @@ func TestStatusPageCustomDomainHostMapping(t *testing.T) {
 		if !strings.Contains(body, "/status/feed.xml") {
 			t.Fatalf("%s missing slug-free feed path", path)
 		}
-		if !strings.Contains(body, ".status-page{--accent:#123456;}") {
+		if !strings.Contains(body, `href="/status/brand.css"`) {
 			t.Fatalf("%s missing custom css", path)
 		}
+	}
+
+	if rec := getHost("/status/brand.css", "status.acme.example"); !strings.Contains(rec.Body.String(), ".status-page{--accent:#123456;}") {
+		t.Fatalf("custom domain brand.css = %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Unknown host must not map to the tenant status page.

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"html/template"
 	"io"
 	"net/http"
 	"os"
@@ -72,7 +71,6 @@ type statusPageView struct {
 	Description    string
 	LogoURL        string
 	BrandCSSURL    string
-	CustomCSS      template.CSS
 	FeedURL        string
 	SubscribeURL   string
 	HideGoUpFooter bool
@@ -249,7 +247,8 @@ func (s *Server) handleStatusPageLogo(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(payload)
 }
 
-// handleStatusPageBrandCSS serves a tiny stylesheet that sets --status-brand.
+// handleStatusPageBrandCSS serves the brand color as --status-brand, followed by the custom CSS.
+// Both need a stylesheet of their own because the CSP blocks inline styles.
 func (s *Server) handleStatusPageBrandCSS(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -261,7 +260,8 @@ func (s *Server) handleStatusPageBrandCSS(w http.ResponseWriter, r *http.Request
 		http.Error(w, "status page unavailable", http.StatusInternalServerError)
 		return
 	}
-	if !enabled || strings.TrimSpace(settings.BrandColor) == "" {
+	customCSS := store.SanitizeStatusPageCustomCSS(settings.CustomCSS)
+	if !enabled || (strings.TrimSpace(settings.BrandColor) == "" && customCSS == "") {
 		http.NotFound(w, r)
 		return
 	}
@@ -273,7 +273,10 @@ func (s *Server) handleStatusPageBrandCSS(w http.ResponseWriter, r *http.Request
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = fmt.Fprintf(w, ".status-page{--status-brand:%s;}\n", settings.BrandColor)
+	if strings.TrimSpace(settings.BrandColor) != "" {
+		_, _ = fmt.Fprintf(w, ".status-page{--status-brand:%s;}\n", settings.BrandColor)
+	}
+	_, _ = io.WriteString(w, customCSS)
 }
 
 // buildStatusPage renders the page; it returns a nil body when the page is not enabled.
@@ -366,9 +369,6 @@ func buildStatusPageView(settings store.StatusPageSettings, selected []store.Sta
 		HideGoUpFooter: settings.HideGoUpFooter,
 		UpdatedAt:      now.UTC().Format("2006-01-02 15:04 UTC"),
 	}
-	if css := store.SanitizeStatusPageCustomCSS(settings.CustomCSS); css != "" {
-		view.CustomCSS = template.CSS(css)
-	}
 	if view.Title == "" {
 		view.Title = strings.TrimSpace(tenantName)
 	}
@@ -382,7 +382,7 @@ func buildStatusPageView(settings store.StatusPageSettings, selected []store.Sta
 	if strings.TrimSpace(settings.LogoRef) != "" {
 		view.LogoURL = pathPrefix + "/logo"
 	}
-	if strings.TrimSpace(settings.BrandColor) != "" {
+	if strings.TrimSpace(settings.BrandColor) != "" || store.SanitizeStatusPageCustomCSS(settings.CustomCSS) != "" {
 		view.BrandCSSURL = pathPrefix + "/brand.css"
 	}
 	view.FeedURL = pathPrefix + "/feed.xml"
