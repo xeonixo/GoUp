@@ -200,5 +200,26 @@ func (s *ControlPlaneStore) initSchema(ctx context.Context) error {
 	if err := s.ensureRateLimitAttemptsTable(ctx); err != nil {
 		return err
 	}
+	if err := s.ensureHotPathIndexes(ctx); err != nil {
+		return err
+	}
 	return setSchemaVersion(ctx, s.db, controlPlaneSchemaVersion)
+}
+
+// ensureHotPathIndexes keeps control-plane lookups on index seeks. The audit
+// prune deletes by age from the largest control-plane table, and the
+// user-centric lookups (tenant user lists, user removal, OIDC resolution
+// without a pinned tenant, tenant purge) filter by user_id while the existing
+// unique keys lead with tenant_id or (provider, subject) and cannot serve them.
+func (s *ControlPlaneStore) ensureHotPathIndexes(ctx context.Context) error {
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_audit_events_created_at ON audit_events(created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_tenant_memberships_user ON tenant_memberships(user_id)`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("create control-plane index: %w", err)
+		}
+	}
+	return nil
 }

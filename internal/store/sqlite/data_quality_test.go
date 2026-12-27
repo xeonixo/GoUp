@@ -348,7 +348,7 @@ func TestSuppressedEventsAndSupersededRetries(t *testing.T) {
 func TestPhase2IndexesExist(t *testing.T) {
 	ctx := context.Background()
 	st, _ := openDataQualityStore(t)
-	for _, name := range []string{"idx_notification_events_monitor_created", "idx_incidents_monitor"} {
+	for _, name := range []string{"idx_notification_events_monitor_created", "idx_incidents_monitor_started"} {
 		var count int
 		if err := st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("index %s missing (count=%d err=%v)", name, count, err)

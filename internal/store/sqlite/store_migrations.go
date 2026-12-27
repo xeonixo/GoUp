@@ -106,11 +106,31 @@ func (s *Store) useDatabaseDirForTempFiles(ctx context.Context) {
 	_, _ = s.db.ExecContext(ctx, `PRAGMA temp_store_directory = `+quoted)
 }
 
+// ensureIncidentIndexes keeps incident reads on index seeks. Incidents are the
+// one per-tenant table that is never pruned, so any full scan or sort grows
+// over the lifetime of the installation. The SLA report filters and orders by
+// (started_at, id); the monitor history keyset query and the public status
+// page filter by monitor_id and order by (started_at DESC, id DESC). The old
+// idx_incidents_monitor becomes a plain prefix of the composite index and is
+// dropped, so inserts do not maintain both.
+func (s *Store) ensureIncidentIndexes(ctx context.Context) error {
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_incidents_started_at ON incidents(started_at, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_incidents_monitor_started ON incidents(monitor_id, started_at DESC, id DESC)`,
+		`DROP INDEX IF EXISTS idx_incidents_monitor`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate incident indexes: %w", err)
+		}
+	}
+	return nil
+}
+
+// ensurePhase2Indexes adds the indexes of the data-quality phase.
 func (s *Store) ensurePhase2Indexes(ctx context.Context) error {
 	for _, stmt := range []string{
 		`CREATE INDEX IF NOT EXISTS idx_notification_events_monitor_created ON notification_events(monitor_id, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_notification_events_created ON notification_events(created_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_incidents_monitor ON incidents(monitor_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_incidents_open ON incidents(monitor_id) WHERE resolved_at IS NULL`,
 	} {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
@@ -154,6 +174,18 @@ ON notification_retries(status, next_attempt_at)
 WHERE status = 'pending'`)
 	if err != nil {
 		return fmt.Errorf("create notification_retries index: %w", err)
+	}
+	// Superseding an older reminder filters by (monitor_id, endpoint_id) while
+	// the due index leads with the constant status column, so that update would
+	// walk every pending retry. This partial index keeps it to one monitor's
+	// rows; it is created here (not in a separate migration) because table
+	// repair recreates the table and both indexes with it.
+	_, err = s.db.ExecContext(ctx, `
+CREATE INDEX IF NOT EXISTS idx_notification_retries_pending_target
+ON notification_retries(monitor_id, endpoint_id)
+WHERE status = 'pending'`)
+	if err != nil {
+		return fmt.Errorf("create notification_retries target index: %w", err)
 	}
 	return nil
 }

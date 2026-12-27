@@ -63,8 +63,10 @@ CREATE TABLE IF NOT EXISTS remote_node_events (
 	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_remote_nodes_tenant ON remote_nodes(tenant_id, enabled, node_id)`); err != nil {
 		return fmt.Errorf("create remote_nodes tenant index: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_remote_nodes_last_seen ON remote_nodes(last_seen_at)`); err != nil {
-		return fmt.Errorf("create remote_nodes last_seen index: %w", err)
+	// last_seen_at is written on every node poll but never filtered on: the
+	// heartbeat watch loads all enabled nodes and compares timestamps in Go.
+	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_remote_nodes_last_seen`); err != nil {
+		return fmt.Errorf("drop unused remote_nodes last_seen index: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_remote_nodes_access_token_fingerprint ON remote_nodes(access_token_fingerprint, enabled, access_token_expires_at)`); err != nil {
 		return fmt.Errorf("create remote_nodes access token fingerprint index: %w", err)
@@ -72,8 +74,10 @@ CREATE TABLE IF NOT EXISTS remote_node_events (
 	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_remote_nodes_previous_access_token_fingerprint ON remote_nodes(previous_access_token_fingerprint, enabled, previous_access_token_expires_at)`); err != nil {
 		return fmt.Errorf("create remote_nodes previous access token fingerprint index: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_remote_node_events_tenant_node_created ON remote_node_events(tenant_id, node_id, created_at DESC)`); err != nil {
-		return fmt.Errorf("create remote_node_events tenant-node-created index: %w", err)
+	// No query filters events by node_id; the tenant list is served fully by
+	// idx_remote_node_events_tenant_created. The index is only written to.
+	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_remote_node_events_tenant_node_created`); err != nil {
+		return fmt.Errorf("drop unused remote_node_events tenant-node index: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_remote_node_events_tenant_created ON remote_node_events(tenant_id, created_at DESC, id DESC)`); err != nil {
 		return fmt.Errorf("create remote_node_events tenant-created index: %w", err)

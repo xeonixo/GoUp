@@ -58,6 +58,8 @@ CREATE INDEX IF NOT EXISTS idx_status_page_subs_confirm
 	ON status_page_subscriptions(confirm_token_hash) WHERE confirm_token_hash <> '';
 CREATE INDEX IF NOT EXISTS idx_status_page_subs_unsub
 	ON status_page_subscriptions(unsubscribe_token_hash) WHERE unsubscribe_token_hash <> '';
+CREATE INDEX IF NOT EXISTS idx_status_page_sub_monitors
+	ON status_page_subscription_monitors(monitor_id, subscription_id);
 `); err != nil {
 		return fmt.Errorf("create status page subscription tables: %w", err)
 	}
@@ -267,7 +269,7 @@ func (s *Store) ConfirmStatusPageSubscription(ctx context.Context, plainConfirm 
 	)
 	err = s.db.QueryRowContext(ctx, `
 SELECT id, confirm_token_hash, confirm_sent_at, confirmed_at
-FROM status_page_subscriptions WHERE confirm_token_hash = ?
+FROM status_page_subscriptions WHERE confirm_token_hash = ? AND confirm_token_hash <> ''
 `, hash).Scan(&id, &confirmHash, &sentAt, &confirmedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -310,7 +312,7 @@ func (s *Store) UnsubscribeStatusPageSubscription(ctx context.Context, plainUnsu
 	var stored string
 	var id int64
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, unsubscribe_token_hash FROM status_page_subscriptions WHERE unsubscribe_token_hash = ?
+SELECT id, unsubscribe_token_hash FROM status_page_subscriptions WHERE unsubscribe_token_hash = ? AND unsubscribe_token_hash <> ''
 `, plainUnsub).Scan(&id, &stored)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
