@@ -198,7 +198,7 @@ func normalizeICMPTarget(raw string) (string, error) {
 		return "", fmt.Errorf("icmp target must be a valid host or IPv4/IPv6 address: %s", target)
 	}
 
-	return target, nil
+	return asciiHost(target), nil
 }
 
 func icmpAddressFamilyFromTLSMode(mode TLSMode) icmpAddressFamily {

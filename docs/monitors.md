@@ -21,6 +21,7 @@
 
 Additional behavior:
 
+- International domain names (IDN) such as `müller.de` can be entered as typed; checks use their punycode form for DNS, TLS and HTTP
 - HTTPS monitors extract TLS certificate metadata automatically
 - SMTP and IMAP support both direct TLS and STARTTLS
 - Existing legacy URL-style HTTPS monitor entries remain supported

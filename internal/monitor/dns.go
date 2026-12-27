@@ -50,6 +50,8 @@ func (c DNSChecker) Check(ctx context.Context, item Monitor) Result {
 		return down(err.Error())
 	}
 
+	target.Host, target.Server = asciiHost(target.Host), asciiHostPort(target.Server)
+
 	timeout := item.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second

@@ -62,7 +62,7 @@ func normalizeMailTarget(target string) (dialTarget, host string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	host = normalizeMailHost(host)
+	host = asciiHost(normalizeMailHost(host))
 	if host == "" {
 		return "", "", errors.New("missing host")
 	}

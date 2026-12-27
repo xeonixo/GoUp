@@ -68,6 +68,7 @@ func (c PrometheusChecker) Check(ctx context.Context, item Monitor) (result Resu
 		result.Message = sanitizeMonitorText(err.Error(), 512)
 		return result
 	}
+	queryURL = asciiURL(queryURL)
 	comparison := NormalizePromComparison(item.PromComparison)
 	if comparison == "" {
 		result.Message = fmt.Sprintf("unsupported prometheus comparison %q", sanitizeMonitorText(strings.TrimSpace(item.PromComparison), 128))

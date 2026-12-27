@@ -71,7 +71,7 @@ func (c UDPChecker) Check(ctx context.Context, item Monitor) (result Result) {
 			Message:   fmt.Sprintf("invalid udp target: %v", err),
 		}
 	}
-	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	host = asciiHost(strings.TrimSpace(strings.Trim(host, "[]")))
 	if host == "" {
 		return Result{
 			MonitorID: item.ID,
