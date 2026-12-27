@@ -164,18 +164,21 @@
     event.preventDefault();
 
     const buttons = Array.from(form.querySelectorAll('button'));
+    // Include the clicked button so multi-action forms (mute 1h/8h/24h) send their action. Read it
+    // before the buttons are disabled: a disabled button is left out.
+    const body = new URLSearchParams(new FormData(form, event.submitter || undefined)).toString();
     buttons.forEach((button) => {
       button.disabled = true;
     });
     try {
-      const response = await fetch(form.action, {
+      // Not form.action: the mute and bulk forms have fields named "action", which hide it.
+      const response = await fetch(form.getAttribute('action'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
           Accept: 'application/json'
         },
-        // Include the clicked button so multi-action forms (mute 1h/8h/24h) send their action.
-        body: new URLSearchParams(new FormData(form, event.submitter || undefined)).toString()
+        body
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload.ok === false) {

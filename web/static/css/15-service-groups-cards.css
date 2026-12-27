@@ -346,6 +346,8 @@
 }
 
 .monitor-card .bulk-select {
+  position: relative;
+  z-index: 1; /* the heading shares the cell and would take the click */
   grid-area: 1 / 1;
   justify-self: start;
   margin: 0 0 0 28px;
