@@ -121,17 +121,36 @@ func (s *Server) handleBulkMonitorAction(w http.ResponseWriter, r *http.Request)
 			createdBy = user.UserID
 		}
 		now := time.Now().UTC()
+		// Snapshots resolve only monitors that still exist and carry the group, so a
+		// window-scoped or group-scoped window already covering a monitor is detected:
+		// repeated clicks must neither stack overlapping windows nor report deleted
+		// monitors as updated.
+		snapshots, snapErr := appStore.ListMonitorSnapshotsByIDs(r.Context(), ids)
+		if snapErr != nil {
+			err = snapErr
+			break
+		}
+		targets := make([]int64, 0, len(snapshots))
+		for _, snap := range snapshots {
+			if appStore.ActiveMaintenance(r.Context(), snap.Monitor.ID, snap.Monitor.Group, now) {
+				continue
+			}
+			targets = append(targets, snap.Monitor.ID)
+		}
+		if len(targets) == 0 {
+			break
+		}
 		_, err = appStore.CreateMaintenanceWindow(r.Context(), monitor.MaintenanceWindow{
 			Title:      s.settingsFlash(r, "settings.maintenance.quick_title", "Quick maintenance (1 h)"),
 			StartsAt:   now.Add(-time.Second),
 			EndsAt:     now.Add(time.Hour),
 			Recurrence: monitor.RecurrenceNone,
 			Scope:      monitor.MaintenanceScopeMonitors,
-			MonitorIDs: ids,
+			MonitorIDs: targets,
 			CreatedBy:  createdBy,
 		})
 		if err == nil {
-			updated = int64(len(ids))
+			updated = int64(len(targets))
 			s.statusCache.invalidate()
 		}
 	default:

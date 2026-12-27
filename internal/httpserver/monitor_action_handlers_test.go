@@ -136,3 +136,80 @@ func TestBulkMonitorAction(t *testing.T) {
 		t.Fatalf("expected one paused monitor left, got %+v", remaining)
 	}
 }
+
+// The quick maintenance action must not stack a second window over a running one and
+// must not report monitors that no longer exist as updated.
+func TestBulkMaintenanceQuickActionSkipsCoveredAndMissing(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cp, err := store.OpenControlPlane(ctx, filepath.Join(dir, "controlplane.db"))
+	if err != nil {
+		t.Fatalf("open control plane: %v", err)
+	}
+	defer cp.Close()
+	appStore, err := store.Open(ctx, filepath.Join(dir, "tenant.db"))
+	if err != nil {
+		t.Fatalf("open tenant store: %v", err)
+	}
+	defer appStore.Close()
+	catalog, err := loadTranslationCatalog(web.FS, "i18n")
+	if err != nil {
+		t.Fatalf("load translations: %v", err)
+	}
+	s := &Server{
+		store:        appStore,
+		controlStore: cp,
+		i18n:         catalog,
+		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessions:     auth.NewSessionManager([]byte(strings.Repeat("k", 32)), false),
+	}
+
+	id, err := appStore.CreateMonitor(ctx, store.CreateMonitorParams{
+		Name: "a", Kind: monitor.KindTCP, Target: "127.0.0.1:1", Interval: time.Minute, Timeout: time.Second, Enabled: true, TLSMode: monitor.TLSModeNone,
+	})
+	if err != nil {
+		t.Fatalf("create monitor: %v", err)
+	}
+	monitorID := strconv.FormatInt(id, 10)
+
+	post := func(ids ...string) map[string]any {
+		form := url.Values{"action": {"maintenance_1h"}, "id": ids}
+		req := httptest.NewRequest(http.MethodPost, "/monitors/bulk", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept-Language", "en")
+		rec := httptest.NewRecorder()
+		s.handleBulkMonitorAction(rec, req)
+		var payload map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &payload)
+		return payload
+	}
+	windows := func() int {
+		items, err := appStore.ListMaintenanceWindows(ctx)
+		if err != nil {
+			t.Fatalf("list windows: %v", err)
+		}
+		return len(items)
+	}
+
+	if payload := post(monitorID); payload["notice"] != "1 monitor(s) updated" {
+		t.Fatalf("first quick maintenance: %v", payload)
+	}
+	if got := windows(); got != 1 {
+		t.Fatalf("windows = %d, want 1", got)
+	}
+	// A repeated click on the same monitor must not stack a second window.
+	if payload := post(monitorID); payload["notice"] != "0 monitor(s) updated" {
+		t.Fatalf("repeated quick maintenance: %v", payload)
+	}
+	if got := windows(); got != 1 {
+		t.Fatalf("windows = %d after repeat, want 1", got)
+	}
+	// A deleted monitor is not reported as updated and creates no window.
+	if payload := post("999"); payload["notice"] != "0 monitor(s) updated" {
+		t.Fatalf("missing monitor: %v", payload)
+	}
+	if got := windows(); got != 1 {
+		t.Fatalf("windows = %d after missing monitor, want 1", got)
+	}
+}
