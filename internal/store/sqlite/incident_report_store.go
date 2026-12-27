@@ -15,14 +15,15 @@ type IncidentReportRow struct {
 	ResolvedAt *time.Time
 }
 
-// ListIncidentsStartedSince returns incidents whose start falls on or after since, oldest first.
-func (s *Store) ListIncidentsStartedSince(ctx context.Context, since time.Time) ([]IncidentReportRow, error) {
+// ListIncidentsOverlapping returns the incidents that overlap [since, now] — those still open, and
+// those resolved after since — oldest first, so the SLA report counts an outage that began earlier.
+func (s *Store) ListIncidentsOverlapping(ctx context.Context, since time.Time) ([]IncidentReportRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT id, monitor_id, started_at, resolved_at
 FROM incidents
-WHERE started_at >= ?
+WHERE started_at >= ? OR resolved_at IS NULL OR resolved_at >= ?
 ORDER BY started_at ASC, id ASC
-`, since.UTC())
+`, since.UTC(), since.UTC())
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return []IncidentReportRow{}, nil
