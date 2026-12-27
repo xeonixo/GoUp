@@ -107,6 +107,8 @@ Changes since 0.8.0:
 | Heartbeat retries | Non-up heartbeat results could be retried by the runner | The runner does not retry heartbeat monitors | Do not rely on automatic runner retries for push monitors |
 | Heartbeat endpoint errors | Some operational failures could return a normal endpoint response | Operational lookup and notifier-construction failures return `503` | Treat `503` as a GoUp operational failure, not a job result |
 | Heartbeat clock skew | Future timestamps could be accepted as normal | Future ping/monitor timestamps produce `unknown` with a clock-skew message | Synchronize the job, server, and monitor clocks |
+| Matrix alerts | Every reminder and recovery was a new message | They edit the first message of the outage; Matrix clients normally do not notify about edits | Use another channel as well if you rely on those notifications |
+| DNS monitors with their own server | If the server failed, the system resolver could answer instead | Only the configured server is asked | Check that GoUp can reach the server on port 53 |
 
 Deprecated, but still accepted:
 

@@ -16,6 +16,8 @@ Each user can configure Matrix settings in their profile at `/{tenantSlug}/setti
 - room ID
 - access token
 
+GoUp keeps one message per outage: reminders and the recovery edit the original alert. Matrix clients normally do not notify about edits, so only the first alert makes a sound. Use another channel as well if you rely on being notified about reminders or recoveries.
+
 ## Webhooks
 
 Tenant admins can configure webhooks at `/{tenantSlug}/settings/webhooks`.
