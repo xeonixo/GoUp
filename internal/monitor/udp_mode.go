@@ -1,6 +1,9 @@
 package monitor
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 type UDPProbeKind string
 
@@ -11,20 +14,39 @@ const (
 )
 
 func NormalizeUDPProbeKind(raw string) UDPProbeKind {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	switch normalized {
 	case string(UDPProbeKindDNS):
 		return UDPProbeKindDNS
 	case string(UDPProbeKindNTP):
 		return UDPProbeKindNTP
+	case string(UDPProbeKindWireGuard):
+		return UDPProbeKindWireGuard
 	default:
-		return UDPProbeKindDNS
+		return UDPProbeKind(normalized)
 	}
 }
 
 func ParseUDPMode(mode TLSMode) (UDPProbeKind, TCPAddressFamily) {
+	kind, family, _ := ParseUDPModeStrict(mode)
+	return kind, family
+}
+
+func ParseUDPModeStrict(mode TLSMode) (UDPProbeKind, TCPAddressFamily, error) {
+	kind, family, err := parseUDPMode(mode)
+	if err != nil {
+		return UDPProbeKind(string(mode)), family, err
+	}
+	if !IsValidUDPMode(mode) {
+		return UDPProbeKind(string(mode)), family, fmt.Errorf("unknown udp mode %q", string(mode))
+	}
+	return kind, family, nil
+}
+
+func parseUDPMode(mode TLSMode) (UDPProbeKind, TCPAddressFamily, error) {
 	raw := strings.ToLower(strings.TrimSpace(string(mode)))
 	if raw == "" || raw == string(TLSModeNone) {
-		return UDPProbeKindWireGuard, TCPAddressFamilyDual
+		return UDPProbeKindWireGuard, TCPAddressFamilyDual, nil
 	}
 
 	family := TCPAddressFamilyDual
@@ -42,18 +64,34 @@ func ParseUDPMode(mode TLSMode) (UDPProbeKind, TCPAddressFamily) {
 		base = strings.TrimSuffix(raw, "_dual")
 	}
 
-	return NormalizeUDPProbeKind(base), family
+	switch base {
+	case string(UDPProbeKindDNS):
+		return UDPProbeKindDNS, family, nil
+	case string(UDPProbeKindNTP):
+		return UDPProbeKindNTP, family, nil
+	case string(UDPProbeKindWireGuard):
+		return UDPProbeKindWireGuard, family, nil
+	default:
+		return UDPProbeKind(base), family, fmt.Errorf("unknown udp probe kind %q", base)
+	}
 }
 
 func ComposeUDPMode(kind UDPProbeKind, family TCPAddressFamily) TLSMode {
 	kind = NormalizeUDPProbeKind(string(kind))
-	family = NormalizeTCPAddressFamily(string(family))
+	family = TCPAddressFamily(strings.ToLower(strings.TrimSpace(string(family))))
 	return TLSMode(string(kind) + "_" + string(family))
 }
 
 func IsValidUDPMode(mode TLSMode) bool {
-	kind, _ := ParseUDPMode(mode)
-	return kind == UDPProbeKindDNS || kind == UDPProbeKindNTP || kind == UDPProbeKindWireGuard
+	switch string(mode) {
+	case "", string(TLSModeNone),
+		"dns", "dns_ipv4", "dns_ipv6", "dns_dual",
+		"ntp", "ntp_ipv4", "ntp_ipv6", "ntp_dual",
+		"wireguard", "wireguard_ipv4", "wireguard_ipv6", "wireguard_dual":
+		return true
+	default:
+		return false
+	}
 }
 
 func IsExplicitUDPFamilyMode(mode TLSMode) bool {
