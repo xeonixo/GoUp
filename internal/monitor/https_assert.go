@@ -135,6 +135,7 @@ func EvalSimpleJSONPath(root any, path string) (any, error) {
 }
 
 type jsonPathSegment struct {
+	// key is also set for numbers: {"200": 7} has the key "200".
 	key     string
 	index   int
 	indexOK bool
@@ -165,7 +166,7 @@ func splitJSONPath(path string) ([]jsonPathSegment, error) {
 				return nil, fmt.Errorf("invalid json path: empty key")
 			}
 			if idx, err := strconv.Atoi(key); err == nil {
-				segments = append(segments, jsonPathSegment{index: idx, indexOK: true})
+				segments = append(segments, jsonPathSegment{key: key, index: idx, indexOK: true})
 			} else {
 				segments = append(segments, jsonPathSegment{key: key})
 			}
@@ -182,7 +183,7 @@ func splitJSONPath(path string) ([]jsonPathSegment, error) {
 				if err != nil {
 					return nil, fmt.Errorf("invalid json path index %q", inner)
 				}
-				segments = append(segments, jsonPathSegment{index: idx, indexOK: true})
+				segments = append(segments, jsonPathSegment{key: inner, index: idx, indexOK: true})
 			}
 			i += end + 1
 		default:
@@ -196,7 +197,7 @@ func splitJSONPath(path string) ([]jsonPathSegment, error) {
 				return nil, fmt.Errorf("invalid json path")
 			}
 			if idx, err := strconv.Atoi(key); err == nil {
-				segments = append(segments, jsonPathSegment{index: idx, indexOK: true})
+				segments = append(segments, jsonPathSegment{key: key, index: idx, indexOK: true})
 			} else {
 				segments = append(segments, jsonPathSegment{key: key})
 			}
