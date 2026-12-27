@@ -164,6 +164,7 @@ func TestAdminLoginLockout(t *testing.T) {
 		t.Error("the lockout applies to other addresses")
 	}
 	e.s.adminAccessMu.Lock()
+	e.s.adminTOTPCounter = 0 // time has passed, so the next code is a new one
 	for key, attempt := range e.s.adminAccessAttempts {
 		attempt.LockedUntil = attempt.LockedUntil.Add(-adminAccessLockout)
 		attempt.WindowStart = attempt.WindowStart.Add(-adminAccessLockout)
@@ -212,8 +213,7 @@ func requestWithCookie(name, value string) *http.Request {
 }
 
 func TestAdminTOTPCodeWorksOnce(t *testing.T) {
-	t.Skip("known gap, low severity: a TOTP code can be used again while it is valid (about 90 s); " +
-		"the password is needed as well. Remembering the last accepted time step would close it.")
+	t.Parallel()
 	e := newSecEnv(t)
 	code := totpAt(t, e.setupAdmin("root"), time.Now())
 	_, stage := e.adminPassword("root", secPassword, "")

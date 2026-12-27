@@ -57,6 +57,7 @@ type Server struct {
 	localLoginAttempts  map[string]localLoginAttempt
 	adminAccessMu       sync.Mutex
 	adminAccessAttempts map[string]localLoginAttempt
+	adminTOTPCounter    int64 // of the last code used, guarded by adminAccessMu
 	bootstrapMu         sync.Mutex
 	bootstrapAttempts   map[string]localLoginAttempt
 	passwordResetMu     sync.Mutex

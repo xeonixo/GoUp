@@ -30,21 +30,28 @@ func TOTPGenerateSecret() (string, error) {
 
 // TOTPValidate returns true if code matches the current TOTP counter ±1 window.
 func TOTPValidate(secret, code string) bool {
+	_, ok := TOTPCounter(secret, code)
+	return ok
+}
+
+// TOTPCounter is TOTPValidate that also returns the counter of the code, so that the caller can
+// refuse a code that was used before.
+func TOTPCounter(secret, code string) (int64, bool) {
 	code = strings.TrimSpace(code)
 	if strings.TrimSpace(secret) == "" {
 		// An empty secret would yield a predictable HMAC key; never validate.
-		return false
+		return 0, false
 	}
 	if len(code) != totpDigits {
-		return false
+		return 0, false
 	}
 	t := time.Now().Unix() / totpPeriod
 	for _, delta := range []int64{-1, 0, 1} {
 		if subtle.ConstantTimeCompare([]byte(totpGenerate(secret, t+delta)), []byte(code)) == 1 {
-			return true
+			return t + delta, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // TOTPOtpAuthURL returns the standard otpauth:// URI for use in authenticator apps.

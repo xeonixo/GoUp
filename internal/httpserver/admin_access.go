@@ -62,7 +62,7 @@ func (s *Server) handleAdminAccess(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, "/admin/access?error="+url.QueryEscape("TOTP-Anmeldung ist abgelaufen. Bitte erneut anmelden."), http.StatusSeeOther)
 				return
 			}
-			if !auth.TOTPValidate(admin.TOTPSecret, code) {
+			if !s.useAdminTOTPCode(admin.TOTPSecret, code) {
 				s.registerAdminAccessFailure(adminKey, now)
 				s.writeAudit(r, "control_plane.login.failure", "system", 1, "invalid totp")
 				http.Redirect(w, r, "/admin/access?totp=1&error="+url.QueryEscape("Ungültiger TOTP-Code"), http.StatusSeeOther)
@@ -225,4 +225,20 @@ func (s *Server) handleAdminSetup(w http.ResponseWriter, r *http.Request) {
 		Error:               strings.TrimSpace(r.URL.Query().Get("error")),
 		Notice:              strings.TrimSpace(r.URL.Query().Get("notice")),
 	})
+}
+
+// useAdminTOTPCode accepts each code once, and none older than the last accepted one. Someone who
+// saw a code being typed cannot use it again while it is still valid.
+func (s *Server) useAdminTOTPCode(secret, code string) bool {
+	counter, ok := auth.TOTPCounter(secret, code)
+	if !ok {
+		return false
+	}
+	s.adminAccessMu.Lock()
+	defer s.adminAccessMu.Unlock()
+	if counter <= s.adminTOTPCounter {
+		return false
+	}
+	s.adminTOTPCounter = counter
+	return true
 }
