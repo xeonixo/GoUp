@@ -102,6 +102,7 @@ const renderIconResults = (results, query) => {
   }
   const normalizedQuery = normalizeIconSlug(query || '');
   const selectedValue = String(groupIconSlugField?.value || '').trim();
+  const hadFocus = groupIconResults.contains(document.activeElement);
   groupIconResults.innerHTML = '';
 
   if (normalizedQuery) {
@@ -139,7 +140,7 @@ const renderIconResults = (results, query) => {
     button.className = `group-icon-result${selectedValue === result.value ? ' is-selected' : ''}`;
     const previewImage = document.createElement('img');
     previewImage.src = result.url;
-    previewImage.alt = result.label;
+    previewImage.alt = '';
     previewImage.loading = 'lazy';
     const body = document.createElement('div');
     body.className = 'group-icon-result-body';
@@ -175,6 +176,13 @@ const renderIconResults = (results, query) => {
     });
     groupIconResults.appendChild(button);
   });
+
+  groupIconResults.querySelectorAll('button').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.classList.contains('is-selected')));
+  });
+  if (hadFocus) {
+    groupIconResults.querySelector('.is-selected')?.focus();
+  }
 
   if (groupIconSearchStatus) {
     if (!normalizedQuery) {

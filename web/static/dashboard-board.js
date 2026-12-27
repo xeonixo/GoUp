@@ -143,15 +143,19 @@
 
   document.addEventListener('goup:board-updated', applyFilter);
 
+  // Screen readers only announce changes inside a live region that is already there.
+  const toasts = document.createElement('div');
+  toasts.setAttribute('role', 'status');
+  document.body.appendChild(toasts);
+
   const showToast = (message, isError) => {
     if (!message) {
       return;
     }
     const toast = document.createElement('div');
     toast.className = `board-toast ${isError ? 'board-toast-error' : ''}`;
-    toast.setAttribute('role', isError ? 'alert' : 'status');
     toast.textContent = message;
-    document.body.appendChild(toast);
+    toasts.appendChild(toast);
     window.setTimeout(() => toast.remove(), isError ? 6000 : 2500);
   };
 
@@ -164,6 +168,7 @@
     event.preventDefault();
 
     const buttons = Array.from(form.querySelectorAll('button'));
+    const focused = document.activeElement;
     // Include the clicked button so multi-action forms (mute 1h/8h/24h) send their action. Read it
     // before the buttons are disabled: a disabled button is left out.
     const body = new URLSearchParams(new FormData(form, event.submitter || undefined)).toString();
@@ -192,6 +197,10 @@
       buttons.forEach((button) => {
         button.disabled = false;
       });
+      // Disabling the button dropped the focus.
+      if (document.activeElement === document.body) {
+        focused?.focus();
+      }
       document.dispatchEvent(new CustomEvent('goup:refresh-board'));
     }
   });

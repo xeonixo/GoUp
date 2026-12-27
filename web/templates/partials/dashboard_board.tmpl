@@ -47,6 +47,8 @@
               data-group="{{.Title}}"
               data-icon-slug="{{.IconSlug}}"
               aria-label="{{printf (index $.Translations "dashboard.group.configure_icon_aria") .Title}}">{{template "icon_settings"}}<span>{{index $.Translations "dashboard.group.settings"}}</span></button>
+            <button class="action-menu-item group-move" type="button" data-direction="up">{{template "icon_up"}}<span>{{index $.Translations "dashboard.monitor.move_up"}}</span></button>
+            <button class="action-menu-item group-move" type="button" data-direction="down">{{template "icon_down"}}<span>{{index $.Translations "dashboard.monitor.move_down"}}</span></button>
             {{if $.HasRemoteNodes}}
             <form method="post" action="{{$.AppBase}}groups/reassign-executor" class="action-menu-form js-async-action group-reassign-form">
               <input type="hidden" name="group" value="{{.Title}}">

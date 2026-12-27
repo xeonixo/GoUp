@@ -12,8 +12,44 @@ export const replaceSectionByID = (id, html) => {
   if (!next) {
     return false;
   }
+  if (current instanceof HTMLDetailsElement) {
+    next.open = current.open;
+  }
+  // The filter fields of the event lists keep what the user entered.
+  current.querySelectorAll('input[id], select[id]').forEach((field) => {
+    const nextField = next.querySelector(`#${field.id}`);
+    if (nextField) {
+      nextField.value = field.value;
+      nextField.checked = field.checked;
+    }
+  });
   current.replaceWith(next);
   return true;
+};
+
+// A live update replaces cards and sections as a whole, which drops the keyboard focus. Call this
+// before the update and the returned function after it to put the focus back on the same control.
+export const keepFocus = () => {
+  const active = document.activeElement;
+  const box = active?.closest('.monitor-card, .service-cluster, [id^="dashboard-live-"]');
+  if (!box) {
+    return () => {};
+  }
+  const cluster = `.service-cluster[data-group="${CSS.escape(box.dataset.group || '')}"]`;
+  const selector = box.dataset.monitorId ? `.monitor-card[data-monitor-id="${CSS.escape(box.dataset.monitorId)}"]` : box.id ? `#${box.id}` : cluster;
+  const name = (element) => element.id || element.getAttribute('aria-label') || element.textContent.trim();
+  const activeName = name(active);
+  const inMenu = Boolean(active.closest('.action-menu'));
+  return () => {
+    if (document.activeElement !== document.body) {
+      return;
+    }
+    const next = document.querySelector(selector);
+    const same = Array.from(next?.querySelectorAll('a[href], button, input, select, summary') || []).find((element) => name(element) === activeName);
+    // "Pause" turned into "Enable", or the monitor is gone: stay as close as possible.
+    const target = same || (inMenu && next?.querySelector('.action-menu-trigger')) || document.querySelector(`${cluster} summary`);
+    target?.focus({ preventScroll: true });
+  };
 };
 
 export const parseFragmentRoot = (html) => {

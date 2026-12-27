@@ -1,4 +1,4 @@
-import { appBase, isAdmin } from './config.js';
+import { appBase, currentTrend, isAdmin } from './config.js';
 import { closeActionMenus } from './dom-utils.js';
 import { bindDragDrop } from './drag-drop.js';
 import {
@@ -30,12 +30,6 @@ export const bindGlobalDashboardListeners = () => {
       closeActionMenus();
     }
   });
-
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      closeActionMenus();
-    }
-  });
 };
 
 export const bindDynamicDashboardListeners = () => {
@@ -61,6 +55,30 @@ export const bindDynamicDashboardListeners = () => {
     }
     button.dataset.boundGroupSettings = '1';
     button.addEventListener('click', () => openGroupDialog(button));
+  });
+
+  // The keyboard and touch way to do what dragging a group does.
+  document.querySelectorAll('.group-move').forEach((button) => {
+    if (button.dataset.boundGroupMove === '1') {
+      return;
+    }
+    button.dataset.boundGroupMove = '1';
+    button.addEventListener('click', async () => {
+      const cluster = button.closest('.service-cluster');
+      // The server puts the dragged group in front of the target, so "down" moves the next one up.
+      const [dragged, target] = button.dataset.direction === 'up'
+        ? [cluster, cluster.previousElementSibling]
+        : [cluster.nextElementSibling, cluster];
+      if (!dragged || !target) {
+        return;
+      }
+      await postForm(`${appBase}groups/reorder`, {
+        dragged_group: dragged.dataset.group,
+        target_group: target.dataset.group,
+        trend: currentTrend
+      });
+      document.dispatchEvent(new CustomEvent('goup:refresh-board'));
+    });
   });
 
   document.querySelectorAll('.action-menu').forEach((menu) => {
@@ -160,6 +178,7 @@ export const bindDynamicDashboardListeners = () => {
 
       manualCheckInFlight.add(monitorID);
       button.classList.add('is-active');
+      const focused = document.activeElement === button;
       button.disabled = true;
       button.title = cycleLabels.checking;
 
@@ -183,6 +202,10 @@ export const bindDynamicDashboardListeners = () => {
         manualCheckInFlight.delete(monitorID);
         button.disabled = false;
         updateMonitorCycleIndicators(document);
+        // Disabling the button dropped the focus.
+        if (focused && document.activeElement === document.body) {
+          button.focus();
+        }
       }
     });
   });

@@ -317,6 +317,34 @@
     window.location.reload();
   });
 
+  // ── Action menus ───────────────────────────────────────────────────
+  // <details class="action-menu"> closes with Escape like the popover menus do. Both kinds also
+  // close when the Tab key leaves them, or they would cover the control that has the focus.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') {
+      return;
+    }
+    document.querySelectorAll('details.action-menu[open]').forEach((menu) => {
+      if (menu.contains(document.activeElement)) {
+        menu.querySelector('summary').focus();
+      }
+      menu.open = false;
+    });
+  });
+  document.addEventListener('focusout', (event) => {
+    const menu = event.target instanceof Element && event.target.closest('details.action-menu[open], .action-menu-list:popover-open');
+    const next = event.relatedTarget;
+    // A dialog opened from the menu gives the focus back to its menu item.
+    if (!menu || !(next instanceof Element) || menu.contains(next) || next.closest('dialog')) {
+      return;
+    }
+    if (menu instanceof HTMLDetailsElement) {
+      menu.open = false;
+    } else {
+      menu.hidePopover();
+    }
+  });
+
   // ── Dialogs ────────────────────────────────────────────────────────
   // <button data-dialog-open="<dialog id>">; closing is native (method="dialog", Escape).
   document.addEventListener('click', (event) => {

@@ -1,7 +1,7 @@
 import { patchBoardGroups, patchBoardSection } from './board-patch.js';
 import { appBase, currentTrend } from './config.js';
 import { bindDynamicDashboardListeners } from './dashboard-listeners.js';
-import { applySafeGroupOptionsHTML, replaceSectionByID } from './dom-patch.js';
+import { applySafeGroupOptionsHTML, keepFocus, replaceSectionByID } from './dom-patch.js';
 import { hasOpenDialog } from './dom-utils.js';
 import { reformatLiveContent } from './formatting.js';
 import { S } from './state.js';
@@ -81,6 +81,7 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
     return false;
   }
 
+  const restoreFocus = keepFocus();
   const updates = [];
   let boardReplaced = false;
   if (typeof payload.stats_hash === 'string' && payload.stats_hash !== liveSnapshotHashes.stats) {
@@ -88,10 +89,11 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
     liveSnapshotHashes.stats = payload.stats_hash;
   }
   if (typeof payload.board_hash === 'string' && payload.board_hash !== liveSnapshotHashes.board) {
-    if (payload.board_groups_html && typeof payload.board_groups_html === 'object' && !Array.isArray(payload.board_groups_html)) {
-      boardReplaced = patchBoardGroups(payload.board_groups_html);
-    } else {
+    // Only the whole board says in which order the groups are and which ones are gone.
+    if (payload.board_html) {
       boardReplaced = patchBoardSection(payload.board_html);
+    } else {
+      boardReplaced = patchBoardGroups(payload.board_groups_html);
     }
     updates.push(boardReplaced);
     liveSnapshotHashes.board = payload.board_hash;
@@ -131,6 +133,7 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
   }
 
   document.dispatchEvent(new CustomEvent('goup:board-updated'));
+  restoreFocus();
   return true;
 }
 

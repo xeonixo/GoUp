@@ -49,6 +49,7 @@ export const renderTablePagination = (container, currentPage, pageCount, totalIt
     return;
   }
 
+  const focused = Array.from(container.querySelectorAll('button')).indexOf(document.activeElement);
   clearChildren(container);
   if (totalItems <= tablePageSize || pageCount <= 1) {
     container.hidden = true;
@@ -94,4 +95,9 @@ export const renderTablePagination = (container, currentPage, pageCount, totalIt
   actions.appendChild(next);
   container.appendChild(summary);
   container.appendChild(actions);
+  if (focused >= 0) {
+    // The buttons are new; on the first and last page one of them is disabled.
+    const buttons = [prev, next];
+    (buttons[focused].disabled ? buttons[1 - focused] : buttons[focused]).focus();
+  }
 };
