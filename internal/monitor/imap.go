@@ -7,255 +7,352 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
 )
 
 type IMAPChecker struct{}
 
-func (c IMAPChecker) Check(ctx context.Context, item Monitor) Result {
+func (c IMAPChecker) Check(ctx context.Context, item Monitor) (result Result) {
+	startedAt := time.Now()
+	defer func() { result.Latency = time.Since(startedAt) }()
+
 	securityMode, verifyCertificate, family := ParseMailTLSMode(item.TLSMode)
-	if family == TCPAddressFamilyDual && mailTargetUsesHostname(item.Target) {
-		return c.checkDualStack(ctx, item, securityMode, verifyCertificate)
+	if !IsValidMailTLSMode(item.TLSMode) || !mailSecurityModeSupported(securityMode) {
+		return Result{
+			MonitorID: item.ID,
+			CheckedAt: startedAt.UTC(),
+			Status:    StatusDown,
+			Message:   fmt.Sprintf("invalid mail tls mode: %q", string(item.TLSMode)),
+		}
 	}
-	return c.checkSingle(ctx, item, securityMode, family, verifyCertificate)
+
+	deadline := mailCheckDeadline(ctx, startedAt, item.Timeout)
+	checkCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+
+	if family == TCPAddressFamilyDual && mailTargetUsesHostname(item.Target) {
+		return c.checkDualStack(checkCtx, item, securityMode, verifyCertificate, deadline)
+	}
+	attempt, _ := c.checkSingle(checkCtx, item, securityMode, family, verifyCertificate, deadline)
+	return attempt
 }
 
-func (c IMAPChecker) checkSingle(ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool) Result {
+func (c IMAPChecker) checkSingle(ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) (Result, error) {
 	switch securityMode {
 	case TLSModeTLS:
-		return c.checkTLS(ctx, item, family, verifyCertificate)
+		return c.checkTLS(ctx, item, family, verifyCertificate, deadline)
 	case TLSModeSTARTTLS:
-		return c.checkSTARTTLS(ctx, item, family, verifyCertificate)
+		return c.checkSTARTTLS(ctx, item, family, verifyCertificate, deadline)
 	case TLSModeNone:
-		return c.checkPlain(ctx, item, family)
+		return c.checkPlain(ctx, item, family, deadline)
 	default:
+		// Defensive: Check rejects unknown modes before they reach this point.
 		return Result{
 			MonitorID: item.ID,
 			CheckedAt: time.Now().UTC(),
 			Status:    StatusDown,
-			Message:   "imap monitors require tls or starttls mode",
-		}
+			Message:   fmt.Sprintf("invalid mail tls mode: %q", string(item.TLSMode)),
+		}, nil
 	}
 }
 
-func (c IMAPChecker) checkDualStack(ctx context.Context, item Monitor, securityMode TLSMode, verifyCertificate bool) Result {
+// checkDualStack checks both families concurrently under the shared context and
+// the one absolute deadline of the check.
+func (c IMAPChecker) checkDualStack(ctx context.Context, item Monitor, securityMode TLSMode, verifyCertificate bool, deadline time.Time) Result {
 	startedAt := time.Now()
 	checkedAt := startedAt.UTC()
 
-	v4Attempt := c.checkSingle(ctx, item, securityMode, TCPAddressFamilyIPv4, verifyCertificate)
-	v6Attempt := c.checkSingle(ctx, item, securityMode, TCPAddressFamilyIPv6, verifyCertificate)
+	var v4Attempt, v6Attempt mailAttempt
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		v4Attempt = c.checkFamily(ctx, item, securityMode, TCPAddressFamilyIPv4, verifyCertificate, deadline)
+	}()
+	go func() {
+		defer wg.Done()
+		v6Attempt = c.checkFamily(ctx, item, securityMode, TCPAddressFamilyIPv6, verifyCertificate, deadline)
+	}()
+	wg.Wait()
+
 	return aggregateMailDualStackResult(item.ID, checkedAt, startedAt, "IMAP", v4Attempt, v6Attempt)
 }
 
-func (c IMAPChecker) checkPlain(ctx context.Context, item Monitor, family TCPAddressFamily) Result {
-	startedAt := time.Now()
-	result := Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+func (c IMAPChecker) checkFamily(ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) mailAttempt {
+	result, dialErr := c.checkSingle(ctx, item, securityMode, family, verifyCertificate, deadline)
+	return newMailAttempt(ctx, family, result, dialErr)
+}
 
-	network, networkErr := tcpDialNetwork(item.Target, family)
+func (c IMAPChecker) checkPlain(ctx context.Context, item Monitor, family TCPAddressFamily, deadline time.Time) (result Result, retErr error) {
+	startedAt := time.Now()
+	result = Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	defer func() { result.Latency = time.Since(startedAt) }()
+
+	dialTarget, host, err := normalizeMailTarget(item.Target)
+	if err != nil {
+		result.Message = fmt.Sprintf("invalid imap target: %v", err)
+		return result, nil
+	}
+	network, networkErr := mailDialNetwork(host, family)
 	if networkErr != nil {
 		result.Message = fmt.Sprintf("invalid imap target: %v", networkErr)
-		return result
+		return result, nil
 	}
 
-	conn, err := newMonitorDialer(item.Timeout).DialContext(ctx, network, item.Target)
-	result.Latency = time.Since(startedAt)
+	conn, stop, err := mailDialConn(ctx, deadline, network, dialTarget)
 	if err != nil {
 		result.Message = fmt.Sprintf("imap connect failed: %v", err)
-		return result
+		return result, err
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(item.Timeout)); err != nil {
-		result.Message = fmt.Sprintf("imap deadline failed: %v", err)
-		return result
-	}
+	defer stop()
 
 	reader := bufio.NewReader(conn)
-	line, err := readIMAPLine(reader)
-	if err != nil {
-		result.Message = fmt.Sprintf("imap greeting failed: %v", err)
-		return result
-	}
-	if !strings.HasPrefix(strings.ToUpper(line), "* OK") {
-		result.Message = fmt.Sprintf("unexpected imap greeting %q", line)
-		return result
+	if _, err := imapGreeting(reader, &result); err != nil {
+		return result, nil
 	}
 
+	result.Latency = time.Since(startedAt)
 	result.Status = StatusUp
 	result.Message = fmt.Sprintf("IMAP plaintext ok in %s", formatLatency(result.Latency))
-	return result
+	return result, nil
 }
 
-func (c IMAPChecker) checkTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool) Result {
+func (c IMAPChecker) checkTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) (result Result, retErr error) {
 	startedAt := time.Now()
-	result := Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	result = Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	defer func() { result.Latency = time.Since(startedAt) }()
 
-	host, _, err := net.SplitHostPort(item.Target)
+	dialTarget, host, err := normalizeMailTarget(item.Target)
 	if err != nil {
 		result.Message = fmt.Sprintf("invalid imap target: %v", err)
-		return result
+		return result, nil
 	}
-
-	dialer := &tls.Dialer{
-		NetDialer: newMonitorDialer(item.Timeout),
-		Config: &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			ServerName:         host,
-			InsecureSkipVerify: !verifyCertificate,
-		},
-	}
-	network, networkErr := tcpDialNetwork(item.Target, family)
+	network, networkErr := mailDialNetwork(host, family)
 	if networkErr != nil {
 		result.Message = fmt.Sprintf("invalid imap target: %v", networkErr)
-		return result
+		return result, nil
 	}
 
-	conn, err := dialer.DialContext(ctx, network, item.Target)
-	result.Latency = time.Since(startedAt)
+	conn, stop, err := mailDialConn(ctx, deadline, network, dialTarget)
 	if err != nil {
 		result.Message = fmt.Sprintf("imap tls connect failed: %v", err)
-		return result
+		return result, err
 	}
 	defer conn.Close()
+	defer stop()
 
-	tlsConn, ok := conn.(*tls.Conn)
-	if !ok {
-		result.Message = "imap tls connection did not return tls.Conn"
-		return result
+	tlsConn := tls.Client(conn, &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		ServerName:         host,
+		InsecureSkipVerify: !verifyCertificate,
+	})
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		result.Message = fmt.Sprintf("imap tls handshake failed: %v", err)
+		return result, err
 	}
-	if err := tlsConn.SetDeadline(time.Now().Add(item.Timeout)); err != nil {
-		result.Message = fmt.Sprintf("imap tls deadline failed: %v", err)
-		return result
-	}
+	// Capture the certificate right after the handshake: a failed greeting
+	// still reports its expiry, so a failed family cannot hide the earliest
+	// certificate of the check.
+	applyTLSMetadata(&result, tlsConn.ConnectionState())
+	markMailCertificateVerification(&result, verifyCertificate)
 
 	reader := bufio.NewReader(tlsConn)
-	line, err := readIMAPLine(reader)
-	if err != nil {
-		result.Message = fmt.Sprintf("imap greeting failed: %v", err)
-		return result
-	}
-	if !strings.HasPrefix(strings.ToUpper(line), "* OK") {
-		result.Message = fmt.Sprintf("unexpected imap greeting %q", line)
-		return result
+	if _, err := imapGreeting(reader, &result); err != nil {
+		return result, nil
 	}
 
-	applyTLSMetadata(&result, tlsConn.ConnectionState())
-	result.Status, result.Message = finalizeTLSResult(&result, fmt.Sprintf("IMAP TLS ok in %s", formatLatency(result.Latency)), item.EffectiveCertWarningDays())
-	return result
+	result.Latency = time.Since(startedAt)
+	okMessage := fmt.Sprintf("IMAP TLS ok in %s", formatLatency(result.Latency))
+	finalizeMailTLSResult(&result, okMessage, item.EffectiveCertWarningDays(), verifyCertificate)
+	return result, nil
 }
 
-func (c IMAPChecker) checkSTARTTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool) Result {
+func (c IMAPChecker) checkSTARTTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) (result Result, retErr error) {
 	startedAt := time.Now()
-	result := Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	result = Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	defer func() { result.Latency = time.Since(startedAt) }()
 
-	host, _, err := net.SplitHostPort(item.Target)
+	dialTarget, host, err := normalizeMailTarget(item.Target)
 	if err != nil {
 		result.Message = fmt.Sprintf("invalid imap target: %v", err)
-		return result
+		return result, nil
 	}
-
-	network, networkErr := tcpDialNetwork(item.Target, family)
+	network, networkErr := mailDialNetwork(host, family)
 	if networkErr != nil {
 		result.Message = fmt.Sprintf("invalid imap target: %v", networkErr)
-		return result
+		return result, nil
 	}
 
-	conn, err := newMonitorDialer(item.Timeout).DialContext(ctx, network, item.Target)
-	result.Latency = time.Since(startedAt)
+	conn, stop, err := mailDialConn(ctx, deadline, network, dialTarget)
 	if err != nil {
 		result.Message = fmt.Sprintf("imap connect failed: %v", err)
-		return result
+		return result, err
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(item.Timeout)); err != nil {
-		result.Message = fmt.Sprintf("imap deadline failed: %v", err)
-		return result
-	}
+	defer stop()
 
 	reader := bufio.NewReader(conn)
-	line, err := readIMAPLine(reader)
+	greeting, err := imapGreeting(reader, &result)
 	if err != nil {
-		result.Message = fmt.Sprintf("imap greeting failed: %v", err)
-		return result
+		return result, nil
 	}
-	if !strings.HasPrefix(strings.ToUpper(line), "* OK") {
-		result.Message = fmt.Sprintf("unexpected imap greeting %q", line)
-		return result
+	if greeting == "PREAUTH" {
+		// RFC 3501 allows a pre-authenticated greeting; such a session cannot
+		// be upgraded, and an unencrypted one does not meet the monitor's
+		// STARTTLS requirement.
+		result.Message = "imap server greeted with PREAUTH; STARTTLS cannot be negotiated with a pre-authenticated session"
+		return result, nil
 	}
 
-	if err := writeCRLF(conn, "A001 CAPABILITY"); err != nil {
-		result.Message = fmt.Sprintf("imap capability failed: %v", err)
-		return result
-	}
-	lines, ok, err := readIMAPTaggedResponse(reader, "A001")
+	capabilities, ok, err := imapCommand(conn, reader, "A001 CAPABILITY")
 	if err != nil {
 		result.Message = fmt.Sprintf("imap capability response failed: %v", err)
-		return result
+		return result, nil
 	}
 	if !ok {
-		result.Message = fmt.Sprintf("imap capability command failed: %s", strings.Join(lines, " | "))
-		return result
+		result.Message = fmt.Sprintf("imap capability command failed: %s", capabilities.Text())
+		return result, nil
 	}
-	if !containsToken(lines, "STARTTLS") {
+	if !capabilities.advertises("STARTTLS") {
 		result.Message = "imap server does not advertise STARTTLS"
-		return result
+		return result, nil
 	}
 
-	if err := writeCRLF(conn, "A002 STARTTLS"); err != nil {
-		result.Message = fmt.Sprintf("imap starttls failed: %v", err)
-		return result
-	}
-	lines, ok, err = readIMAPTaggedResponse(reader, "A002")
+	starttlsReply, ok, err := imapCommand(conn, reader, "A002 STARTTLS")
 	if err != nil {
 		result.Message = fmt.Sprintf("imap starttls response failed: %v", err)
-		return result
+		return result, nil
 	}
 	if !ok {
-		result.Message = fmt.Sprintf("imap starttls rejected: %s", strings.Join(lines, " | "))
-		return result
+		result.Message = fmt.Sprintf("imap starttls rejected: %s", starttlsReply.Text())
+		return result, nil
 	}
 
-	tlsConn := tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, InsecureSkipVerify: !verifyCertificate})
+	tlsConn := tls.Client(conn, &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		ServerName:         host,
+		InsecureSkipVerify: !verifyCertificate,
+	})
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		result.Message = fmt.Sprintf("imap starttls handshake failed: %v", err)
-		return result
+		return result, err
 	}
-	result.Latency = time.Since(startedAt)
-
+	// The certificate is captured right after the handshake, so a failed
+	// CAPABILITY over the upgraded session still carries its expiry.
 	applyTLSMetadata(&result, tlsConn.ConnectionState())
-	result.Status, result.Message = finalizeTLSResult(&result, fmt.Sprintf("IMAP STARTTLS ok in %s", formatLatency(result.Latency)), item.EffectiveCertWarningDays())
-	return result
+	markMailCertificateVerification(&result, verifyCertificate)
+
+	// Prove the encrypted session actually works before reporting health.
+	tlsReader := bufio.NewReader(tlsConn)
+	if _, ok, err := imapCommand(tlsConn, tlsReader, "A003 CAPABILITY"); err != nil || !ok {
+		result.Message = "imap capability after starttls failed"
+		if err != nil {
+			result.Message = fmt.Sprintf("imap capability after starttls failed: %v", err)
+		}
+		return result, nil
+	}
+
+	result.Latency = time.Since(startedAt)
+	okMessage := fmt.Sprintf("IMAP STARTTLS ok in %s", formatLatency(result.Latency))
+	finalizeMailTLSResult(&result, okMessage, item.EffectiveCertWarningDays(), verifyCertificate)
+	return result, nil
 }
 
-func readIMAPLine(reader *bufio.Reader) (string, error) {
-	line, err := reader.ReadString('\n')
+// imapGreeting reads the server greeting and returns its status keyword. It
+// accepts the legal "* OK" and "* PREAUTH" greetings and rejects look-alikes
+// such as "* OKAY".
+func imapGreeting(reader *bufio.Reader, result *Result) (string, error) {
+	line, err := newMailLineReader(reader).ReadLine()
 	if err != nil {
+		result.Message = fmt.Sprintf("imap greeting failed: %v", err)
 		return "", err
 	}
-	return strings.TrimRight(line, "\r\n"), nil
-}
 
-func readIMAPTaggedResponse(reader *bufio.Reader, tag string) ([]string, bool, error) {
-	var lines []string
-	prefix := strings.ToUpper(tag) + " "
-	for {
-		line, err := readIMAPLine(reader)
-		if err != nil {
-			return lines, false, err
-		}
-		lines = append(lines, line)
-		upperLine := strings.ToUpper(line)
-		if strings.HasPrefix(upperLine, prefix) {
-			return lines, strings.Contains(upperLine, " OK"), nil
-		}
+	status, untagged := imapUntaggedStatus(line)
+	if untagged && (status == "OK" || status == "PREAUTH") {
+		return status, nil
 	}
+
+	result.Message = fmt.Sprintf("unexpected imap greeting %q", line)
+	return "", fmt.Errorf("unexpected imap greeting")
 }
 
-func containsToken(lines []string, token string) bool {
-	needle := strings.ToUpper(token)
-	for _, line := range lines {
-		if strings.Contains(strings.ToUpper(line), needle) {
-			return true
+// imapTaggedResponse is the reply to one IMAP command: the untagged lines that
+// came with it and the final tagged status.
+type imapTaggedResponse struct {
+	Lines  []string
+	Status string
+}
+
+func (r imapTaggedResponse) Text() string {
+	return strings.Join(r.Lines, " | ")
+}
+
+// advertises reports whether the reply contains a "* CAPABILITY" line listing
+// capability as a whole token (so "X-STARTTLS-Y" does not match).
+func (r imapTaggedResponse) advertises(capability string) bool {
+	for _, line := range r.Lines {
+		status, untagged := imapUntaggedStatus(line)
+		if !untagged || status != "CAPABILITY" {
+			continue
+		}
+		fields := strings.Fields(line)
+		for _, token := range fields[2:] {
+			token = strings.Trim(token, "()")
+			if strings.EqualFold(token, capability) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// imapCommand writes one tagged command and reads its reply.
+func imapCommand(conn net.Conn, reader *bufio.Reader, command string) (imapTaggedResponse, bool, error) {
+	tag, _, _ := strings.Cut(command, " ")
+
+	if err := writeCRLF(conn, command); err != nil {
+		return imapTaggedResponse{}, false, err
+	}
+	reply, err := readIMAPTaggedResponse(reader, tag)
+	if err != nil {
+		return reply, false, err
+	}
+	return reply, reply.Status == "OK", nil
+}
+
+// imapUntaggedStatus returns the status keyword of an untagged response
+// ("* OK", "* PREAUTH", "* CAPABILITY", ...) and whether the line is one.
+func imapUntaggedStatus(line string) (string, bool) {
+	if len(line) < 2 || line[0] != '*' || line[1] != ' ' {
+		return "", false
+	}
+	fields := strings.Fields(line[2:])
+	if len(fields) == 0 {
+		return "", true
+	}
+	return strings.ToUpper(fields[0]), true
+}
+
+// readIMAPTaggedResponse reads lines until the tagged status line of tag.
+func readIMAPTaggedResponse(reader *bufio.Reader, tag string) (imapTaggedResponse, error) {
+	lines := newMailLineReader(reader)
+	response := imapTaggedResponse{}
+
+	for {
+		line, err := lines.ReadLine()
+		if err != nil {
+			return response, err
+		}
+		response.Lines = append(response.Lines, line)
+
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.EqualFold(fields[0], tag) {
+			continue
+		}
+		response.Status = strings.ToUpper(fields[1])
+		return response, nil
+	}
 }

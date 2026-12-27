@@ -10,258 +10,368 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
+// smtpEHLOIdentity is the EHLO argument sent by the checker; servers only need
+// a syntactically valid domain.
+const smtpEHLOIdentity = "goup.local"
+
 type SMTPChecker struct{}
 
-func (c SMTPChecker) Check(ctx context.Context, item Monitor) Result {
+func (c SMTPChecker) Check(ctx context.Context, item Monitor) (result Result) {
+	startedAt := time.Now()
+	defer func() { result.Latency = time.Since(startedAt) }()
+
 	securityMode, verifyCertificate, family := ParseMailTLSMode(item.TLSMode)
-	if family == TCPAddressFamilyDual && mailTargetUsesHostname(item.Target) {
-		return c.checkDualStack(ctx, item, securityMode, verifyCertificate)
+	if !IsValidMailTLSMode(item.TLSMode) || !mailSecurityModeSupported(securityMode) {
+		return Result{
+			MonitorID: item.ID,
+			CheckedAt: startedAt.UTC(),
+			Status:    StatusDown,
+			Message:   fmt.Sprintf("invalid mail tls mode: %q", string(item.TLSMode)),
+		}
 	}
-	return c.checkSingle(ctx, item, securityMode, family, verifyCertificate)
+
+	deadline := mailCheckDeadline(ctx, startedAt, item.Timeout)
+	checkCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+
+	if family == TCPAddressFamilyDual && mailTargetUsesHostname(item.Target) {
+		return c.checkDualStack(checkCtx, item, securityMode, verifyCertificate, deadline)
+	}
+	attempt, _ := c.checkSingle(checkCtx, item, securityMode, family, verifyCertificate, deadline)
+	return attempt
 }
 
-func (c SMTPChecker) checkSingle(ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool) Result {
+func (c SMTPChecker) checkSingle(ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) (Result, error) {
 	switch securityMode {
 	case TLSModeTLS:
-		return c.checkTLS(ctx, item, family, verifyCertificate)
+		return c.checkTLS(ctx, item, family, verifyCertificate, deadline)
 	case TLSModeSTARTTLS:
-		return c.checkSTARTTLS(ctx, item, family, verifyCertificate)
+		return c.checkSTARTTLS(ctx, item, family, verifyCertificate, deadline)
 	case TLSModeNone:
-		return c.checkPlain(ctx, item, family)
+		return c.checkPlain(ctx, item, family, deadline)
 	default:
+		// Defensive: Check rejects unknown modes before they reach this point.
 		return Result{
 			MonitorID: item.ID,
 			CheckedAt: time.Now().UTC(),
 			Status:    StatusDown,
-			Message:   "smtp monitors require tls or starttls mode",
-		}
+			Message:   fmt.Sprintf("invalid mail tls mode: %q", string(item.TLSMode)),
+		}, nil
 	}
 }
 
-func (c SMTPChecker) checkDualStack(ctx context.Context, item Monitor, securityMode TLSMode, verifyCertificate bool) Result {
+// checkDualStack checks both families concurrently under the shared context and
+// the one absolute deadline of the check.
+func (c SMTPChecker) checkDualStack(ctx context.Context, item Monitor, securityMode TLSMode, verifyCertificate bool, deadline time.Time) Result {
 	startedAt := time.Now()
 	checkedAt := startedAt.UTC()
 
-	v4Attempt := c.checkSingle(ctx, item, securityMode, TCPAddressFamilyIPv4, verifyCertificate)
-	v6Attempt := c.checkSingle(ctx, item, securityMode, TCPAddressFamilyIPv6, verifyCertificate)
+	var v4Attempt, v6Attempt mailAttempt
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		v4Attempt = c.checkFamily(ctx, item, securityMode, TCPAddressFamilyIPv4, verifyCertificate, deadline)
+	}()
+	go func() {
+		defer wg.Done()
+		v6Attempt = c.checkFamily(ctx, item, securityMode, TCPAddressFamilyIPv6, verifyCertificate, deadline)
+	}()
+	wg.Wait()
+
 	return aggregateMailDualStackResult(item.ID, checkedAt, startedAt, "SMTP", v4Attempt, v6Attempt)
 }
 
-func (c SMTPChecker) checkPlain(ctx context.Context, item Monitor, family TCPAddressFamily) Result {
-	startedAt := time.Now()
-	result := Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+func (c SMTPChecker) checkFamily(ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) mailAttempt {
+	result, dialErr := c.checkSingle(ctx, item, securityMode, family, verifyCertificate, deadline)
+	return newMailAttempt(ctx, family, result, dialErr)
+}
 
-	network, networkErr := tcpDialNetwork(item.Target, family)
+func (c SMTPChecker) checkPlain(ctx context.Context, item Monitor, family TCPAddressFamily, deadline time.Time) (result Result, retErr error) {
+	startedAt := time.Now()
+	result = Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	defer func() { result.Latency = time.Since(startedAt) }()
+
+	dialTarget, host, err := normalizeMailTarget(item.Target)
+	if err != nil {
+		result.Message = fmt.Sprintf("invalid smtp target: %v", err)
+		return result, nil
+	}
+	network, networkErr := mailDialNetwork(host, family)
 	if networkErr != nil {
 		result.Message = fmt.Sprintf("invalid smtp target: %v", networkErr)
-		return result
+		return result, nil
 	}
 
-	conn, err := newMonitorDialer(item.Timeout).DialContext(ctx, network, item.Target)
-	result.Latency = time.Since(startedAt)
+	conn, stop, err := mailDialConn(ctx, deadline, network, dialTarget)
 	if err != nil {
 		result.Message = fmt.Sprintf("smtp connect failed: %v", err)
-		return result
+		return result, err
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(item.Timeout)); err != nil {
-		result.Message = fmt.Sprintf("smtp deadline failed: %v", err)
-		return result
-	}
+	defer stop()
 
 	reader := bufio.NewReader(conn)
-	code, _, err := readSMTPResponse(reader)
-	if err != nil {
-		result.Message = fmt.Sprintf("smtp banner failed: %v", err)
-		return result
+	if err := smtpBanner(reader, &result); err != nil {
+		return result, nil
 	}
-	if code != 220 {
-		result.Message = fmt.Sprintf("unexpected smtp banner code %d", code)
-		return result
+	if _, err := smtpEHLO(conn, reader, &result); err != nil {
+		return result, nil
 	}
 
+	result.Latency = time.Since(startedAt)
 	result.Status = StatusUp
 	result.Message = fmt.Sprintf("SMTP plaintext ok in %s", formatLatency(result.Latency))
-	return result
+	return result, nil
 }
 
-func (c SMTPChecker) checkTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool) Result {
+func (c SMTPChecker) checkTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) (result Result, retErr error) {
 	startedAt := time.Now()
-	result := Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	result = Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	defer func() { result.Latency = time.Since(startedAt) }()
 
-	host, _, err := net.SplitHostPort(item.Target)
+	dialTarget, host, err := normalizeMailTarget(item.Target)
 	if err != nil {
 		result.Message = fmt.Sprintf("invalid smtp target: %v", err)
-		return result
+		return result, nil
 	}
-
-	dialer := &tls.Dialer{
-		NetDialer: newMonitorDialer(item.Timeout),
-		Config: &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			ServerName:         host,
-			InsecureSkipVerify: !verifyCertificate,
-		},
-	}
-	network, networkErr := tcpDialNetwork(item.Target, family)
+	network, networkErr := mailDialNetwork(host, family)
 	if networkErr != nil {
 		result.Message = fmt.Sprintf("invalid smtp target: %v", networkErr)
-		return result
+		return result, nil
 	}
 
-	conn, err := dialer.DialContext(ctx, network, item.Target)
-	result.Latency = time.Since(startedAt)
+	conn, stop, err := mailDialConn(ctx, deadline, network, dialTarget)
 	if err != nil {
 		result.Message = fmt.Sprintf("smtp tls connect failed: %v", err)
-		return result
+		return result, err
 	}
 	defer conn.Close()
+	defer stop()
 
-	tlsConn, ok := conn.(*tls.Conn)
-	if !ok {
-		result.Message = "smtp tls connection did not return tls.Conn"
-		return result
+	tlsConn := tls.Client(conn, &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		ServerName:         host,
+		InsecureSkipVerify: !verifyCertificate,
+	})
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		result.Message = fmt.Sprintf("smtp tls handshake failed: %v", err)
+		return result, err
 	}
-	if err := tlsConn.SetDeadline(time.Now().Add(item.Timeout)); err != nil {
-		result.Message = fmt.Sprintf("smtp tls deadline failed: %v", err)
-		return result
-	}
+	// Capture the certificate before the protocol assertions: a server that
+	// completes the handshake but fails its banner or EHLO still reports its
+	// certificate expiry, and a failed family must not hide the earliest one.
+	applyTLSMetadata(&result, tlsConn.ConnectionState())
+	markMailCertificateVerification(&result, verifyCertificate)
 
 	reader := bufio.NewReader(tlsConn)
-	code, _, err := readSMTPResponse(reader)
-	if err != nil {
-		result.Message = fmt.Sprintf("smtp banner failed: %v", err)
-		return result
+	if err := smtpBanner(reader, &result); err != nil {
+		return result, nil
 	}
-	if code != 220 {
-		result.Message = fmt.Sprintf("unexpected smtp banner code %d", code)
-		return result
+	if _, err := smtpEHLO(tlsConn, reader, &result); err != nil {
+		return result, nil
 	}
 
-	applyTLSMetadata(&result, tlsConn.ConnectionState())
-	result.Status, result.Message = finalizeTLSResult(&result, fmt.Sprintf("SMTP TLS ok in %s", formatLatency(result.Latency)), item.EffectiveCertWarningDays())
-	return result
+	result.Latency = time.Since(startedAt)
+	okMessage := fmt.Sprintf("SMTP TLS ok in %s", formatLatency(result.Latency))
+	finalizeMailTLSResult(&result, okMessage, item.EffectiveCertWarningDays(), verifyCertificate)
+	return result, nil
 }
 
-func (c SMTPChecker) checkSTARTTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool) Result {
+func (c SMTPChecker) checkSTARTTLS(ctx context.Context, item Monitor, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) (result Result, retErr error) {
 	startedAt := time.Now()
-	result := Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	result = Result{MonitorID: item.ID, CheckedAt: startedAt.UTC(), Status: StatusDown}
+	defer func() { result.Latency = time.Since(startedAt) }()
 
-	host, _, err := net.SplitHostPort(item.Target)
+	dialTarget, host, err := normalizeMailTarget(item.Target)
 	if err != nil {
 		result.Message = fmt.Sprintf("invalid smtp target: %v", err)
-		return result
+		return result, nil
 	}
-
-	network, networkErr := tcpDialNetwork(item.Target, family)
+	network, networkErr := mailDialNetwork(host, family)
 	if networkErr != nil {
 		result.Message = fmt.Sprintf("invalid smtp target: %v", networkErr)
-		return result
+		return result, nil
 	}
 
-	conn, err := newMonitorDialer(item.Timeout).DialContext(ctx, network, item.Target)
-	result.Latency = time.Since(startedAt)
+	conn, stop, err := mailDialConn(ctx, deadline, network, dialTarget)
 	if err != nil {
 		result.Message = fmt.Sprintf("smtp connect failed: %v", err)
-		return result
+		return result, err
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(item.Timeout)); err != nil {
-		result.Message = fmt.Sprintf("smtp deadline failed: %v", err)
-		return result
-	}
+	defer stop()
 
 	reader := bufio.NewReader(conn)
-	code, _, err := readSMTPResponse(reader)
+	if err := smtpBanner(reader, &result); err != nil {
+		return result, nil
+	}
+	ehloReply, err := smtpEHLO(conn, reader, &result)
 	if err != nil {
-		result.Message = fmt.Sprintf("smtp banner failed: %v", err)
-		return result
+		return result, nil
 	}
-	if code != 220 {
-		result.Message = fmt.Sprintf("unexpected smtp banner code %d", code)
-		return result
-	}
-
-	if err := writeCRLF(conn, "EHLO goup.local"); err != nil {
-		result.Message = fmt.Sprintf("smtp ehlo failed: %v", err)
-		return result
-	}
-	code, response, err := readSMTPResponse(reader)
-	if err != nil {
-		result.Message = fmt.Sprintf("smtp ehlo response failed: %v", err)
-		return result
-	}
-	if code != 250 {
-		result.Message = fmt.Sprintf("unexpected smtp ehlo code %d", code)
-		return result
-	}
-	if !strings.Contains(strings.ToUpper(response), "STARTTLS") {
+	if !ehloReply.Capability("STARTTLS") {
 		result.Message = "smtp server does not advertise STARTTLS"
-		return result
+		return result, nil
 	}
 
 	if err := writeCRLF(conn, "STARTTLS"); err != nil {
 		result.Message = fmt.Sprintf("smtp starttls command failed: %v", err)
-		return result
+		return result, nil
 	}
-	code, _, err = readSMTPResponse(reader)
+	reply, err := readSMTPResponse(reader)
 	if err != nil {
 		result.Message = fmt.Sprintf("smtp starttls response failed: %v", err)
-		return result
+		return result, nil
 	}
-	if code != 220 {
-		result.Message = fmt.Sprintf("unexpected smtp starttls code %d", code)
-		return result
+	if reply.Code != 220 {
+		result.Message = fmt.Sprintf("unexpected smtp starttls code %d: %s", reply.Code, reply.Text())
+		return result, nil
 	}
 
-	tlsConn := tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, InsecureSkipVerify: !verifyCertificate})
+	tlsConn := tls.Client(conn, &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		ServerName:         host,
+		InsecureSkipVerify: !verifyCertificate,
+	})
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		result.Message = fmt.Sprintf("smtp starttls handshake failed: %v", err)
-		return result
+		return result, err
 	}
-	result.Latency = time.Since(startedAt)
-
+	// The certificate is captured right after the handshake, so a failed EHLO
+	// over the upgraded session still carries its expiry into the aggregation.
 	applyTLSMetadata(&result, tlsConn.ConnectionState())
-	result.Status, result.Message = finalizeTLSResult(&result, fmt.Sprintf("SMTP STARTTLS ok in %s", formatLatency(result.Latency)), item.EffectiveCertWarningDays())
-	return result
+	markMailCertificateVerification(&result, verifyCertificate)
+
+	// A server that completed the handshake but cannot serve EHLO over TLS is
+	// not healthy, so the application check is repeated on the TLS session.
+	tlsReader := bufio.NewReader(tlsConn)
+	if _, err := smtpEHLO(tlsConn, tlsReader, &result); err != nil {
+		result.Message = fmt.Sprintf("smtp ehlo after starttls failed: %s", result.Message)
+		return result, nil
+	}
+
+	result.Latency = time.Since(startedAt)
+	okMessage := fmt.Sprintf("SMTP STARTTLS ok in %s", formatLatency(result.Latency))
+	finalizeMailTLSResult(&result, okMessage, item.EffectiveCertWarningDays(), verifyCertificate)
+	return result, nil
 }
 
-func readSMTPResponse(reader *bufio.Reader) (int, string, error) {
-	var lines []string
-	code := 0
+// smtpBanner reads and validates the server greeting.
+func smtpBanner(reader *bufio.Reader, result *Result) error {
+	reply, err := readSMTPResponse(reader)
+	if err != nil {
+		result.Message = fmt.Sprintf("smtp banner failed: %v", err)
+		return err
+	}
+	if reply.Code != 220 {
+		result.Message = fmt.Sprintf("unexpected smtp banner code %d: %s", reply.Code, reply.Text())
+		return fmt.Errorf("unexpected smtp banner code %d", reply.Code)
+	}
+	return nil
+}
+
+// smtpEHLO sends EHLO and requires a 250 reply. Every SMTP mode proves
+// application-level health this way, including after a STARTTLS upgrade.
+func smtpEHLO(conn net.Conn, reader *bufio.Reader, result *Result) (smtpReply, error) {
+	if err := writeCRLF(conn, "EHLO "+smtpEHLOIdentity); err != nil {
+		result.Message = fmt.Sprintf("smtp ehlo failed: %v", err)
+		return smtpReply{}, err
+	}
+	reply, err := readSMTPResponse(reader)
+	if err != nil {
+		result.Message = fmt.Sprintf("smtp ehlo response failed: %v", err)
+		return smtpReply{}, err
+	}
+	if reply.Code != 250 {
+		result.Message = fmt.Sprintf("unexpected smtp ehlo code %d: %s", reply.Code, reply.Text())
+		return reply, fmt.Errorf("unexpected smtp ehlo code %d", reply.Code)
+	}
+	return reply, nil
+}
+
+// smtpReply is one complete (possibly multiline) SMTP reply.
+type smtpReply struct {
+	Code  int
+	Lines []string
+}
+
+func (r smtpReply) Text() string {
+	return strings.Join(r.Lines, " | ")
+}
+
+// Capability reports whether the EHLO reply advertises keyword as an
+// extension. Only the keyword position of each line is compared, so free text
+// such as "X-STARTTLS-NOT-SUPPORTED" does not count.
+func (r smtpReply) Capability(keyword string) bool {
+	for _, line := range r.Lines {
+		content, ok := smtpReplyContent(line)
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(content)
+		if len(fields) > 0 && strings.EqualFold(fields[0], keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+// smtpReplyContent returns the text of a reply line without its code and
+// separator.
+func smtpReplyContent(line string) (string, bool) {
+	if len(line) < 4 {
+		return "", false
+	}
+	return strings.TrimSpace(line[4:]), true
+}
+
+// readSMTPResponse reads one complete reply. All lines of a multiline reply
+// must carry the same code, and the reply is bounded in line length, line
+// count and total size.
+func readSMTPResponse(reader *bufio.Reader) (smtpReply, error) {
+	lines := newMailLineReader(reader)
+	reply := smtpReply{}
 
 	for {
-		line, err := reader.ReadString('\n')
+		line, err := lines.ReadLine()
 		if err != nil {
-			return 0, strings.Join(lines, " | "), err
+			return reply, err
 		}
-		line = strings.TrimRight(line, "\r\n")
-		lines = append(lines, line)
 		if len(line) < 4 {
 			if hint := detectNonSMTPBanner(line); hint != "" {
-				return 0, strings.Join(lines, " | "), errors.New(hint)
+				return reply, errors.New(hint)
 			}
-			return 0, strings.Join(lines, " | "), fmt.Errorf("invalid smtp response %q", line)
+			return reply, fmt.Errorf("invalid smtp response %q", line)
 		}
 
-		parsedCode, err := strconv.Atoi(line[:3])
-		if err != nil {
+		code, convErr := strconv.Atoi(line[:3])
+		if convErr != nil {
 			if hint := detectNonSMTPBanner(line); hint != "" {
-				return 0, strings.Join(lines, " | "), errors.New(hint)
+				return reply, errors.New(hint)
 			}
-			return 0, strings.Join(lines, " | "), fmt.Errorf("invalid smtp response code %q", line)
+			return reply, fmt.Errorf("invalid smtp response code %q", line)
 		}
-		if code == 0 {
-			code = parsedCode
+		if len(reply.Lines) == 0 {
+			reply.Code = code
 		}
-		if line[3] == ' ' {
-			return code, strings.Join(lines, " | "), nil
+		mismatched := len(reply.Lines) > 0 && code != reply.Code
+		reply.Lines = append(reply.Lines, line)
+		if mismatched {
+			return reply, fmt.Errorf("inconsistent smtp reply codes %d and %d", reply.Code, code)
 		}
-		if line[3] != '-' {
-			return 0, strings.Join(lines, " | "), fmt.Errorf("invalid smtp continuation %q", line)
+
+		switch line[3] {
+		case ' ':
+			return reply, nil
+		case '-':
+			continue
+		default:
+			return reply, fmt.Errorf("invalid smtp continuation %q", line)
 		}
 	}
 }
