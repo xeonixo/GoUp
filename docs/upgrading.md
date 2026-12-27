@@ -56,6 +56,30 @@ GoUp also copies each database by itself before it upgrades it, see [Automatic b
 
 **6. Update remote nodes.** Agents from 0.8 keep working with the new server, so they can follow one at a time. Always update the server first, see [Updating remote nodes](operations.md#updating-remote-nodes).
 
+### Restore history that 0.8.0 to 0.9.4 deleted
+
+These versions delete hourly values older than 90 days. If your data is older than version 0.7.2, that was the only copy of the older history, and the 12-month view and the 365-day uptime start only about 30 days before you installed 0.7.2. Version 0.9.5 keeps the history, but cannot bring back what is already gone.
+
+A backup from before the deletion still has it. If you came from 0.7 or older straight to 0.9, GoUp made one itself: `backups/<tenant>.db.pre-upgrade-v0-….db` in the data directory. For each tenant, stop GoUp, copy the current database, and add the missing days with the `sqlite3` tool (as root or the owner of the files). Days that exist are not changed, so you can repeat it:
+
+```bash
+docker compose stop goup
+cp -p data/TENANT.db data/TENANT.db.before-restore
+sqlite3 -bail data/TENANT.db <<'SQL'
+ATTACH 'data/backups/BACKUP.db' AS b;
+INSERT INTO monitor_daily_rollups (monitor_id, day_bucket, total_checks, up_checks, down_checks, degraded_checks, unknown_checks, maintenance_checks, latency_sum_ms, latency_min_ms, latency_max_ms, first_checked_at, last_checked_at)
+SELECT h.monitor_id, substr(h.hour_bucket, 1, 10) || ' 00:00:00 +0000 UTC', sum(h.total_checks), sum(h.up_checks), sum(h.down_checks), sum(h.degraded_checks), sum(h.unknown_checks), sum(h.maintenance_checks), sum(h.latency_sum_ms),
+  coalesce(min(CASE WHEN h.up_checks + h.degraded_checks > 0 THEN h.latency_min_ms END), 0), max(h.latency_max_ms), min(h.first_checked_at), max(h.last_checked_at)
+FROM b.monitor_hourly_rollups h
+JOIN main.monitors m ON m.id = h.monitor_id
+JOIN b.monitors old ON old.id = m.id AND old.created_at = m.created_at
+WHERE NOT EXISTS (SELECT 1 FROM main.monitor_daily_rollups d WHERE d.monitor_id = h.monitor_id AND d.day_bucket >= substr(h.hour_bucket, 1, 10) AND d.day_bucket < substr(h.hour_bucket, 1, 10) || '~')
+GROUP BY h.monitor_id, substr(h.hour_bucket, 1, 10);
+SELECT changes() || ' days restored';
+SQL
+docker compose start goup
+```
+
 ### Going back
 
 An older version is not supported on a database that a newer version has opened. Set the old image tag in `docker-compose.yml` and [restore the backup](operations.md#restore) you made before the update. Everything recorded since then is lost.
