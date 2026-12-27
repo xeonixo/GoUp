@@ -17,34 +17,15 @@ func OpenControlPlane(ctx context.Context, path string) (*ControlPlaneStore, err
 		return nil, err
 	}
 	defer SecureDBFiles(path)
-	dsn := sqliteDSN(path)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openDB(path)
 	if err != nil {
-		return nil, fmt.Errorf("open control-plane sqlite database: %w", err)
+		return nil, describeDamage(path, fmt.Errorf("open control plane: %w", err))
 	}
-
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	db.SetConnMaxLifetime(0)
-	if err := db.PingContext(ctx); err != nil {
-		if isMalformedSQLiteError(err) {
-			store := &ControlPlaneStore{db: db}
-			if initErr := store.initSchema(ctx); initErr != nil {
-				db.Close()
-				return nil, fmt.Errorf("repair malformed control-plane sqlite database after ping failure: %w", initErr)
-			}
-			return store, nil
-		}
-		db.Close()
-		return nil, fmt.Errorf("ping control-plane sqlite database: %w", err)
-	}
-
 	store := &ControlPlaneStore{db: db}
 	if err := store.initSchema(ctx); err != nil {
 		db.Close()
-		return nil, err
+		return nil, describeDamage(path, err)
 	}
-
 	return store, nil
 }
 

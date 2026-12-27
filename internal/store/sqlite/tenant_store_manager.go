@@ -2,9 +2,7 @@ package sqlite
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"sync"
 )
@@ -99,6 +97,11 @@ func (m *TenantStoreManager) Close() error {
 		}
 		delete(m.stores, tenantID)
 	}
+	if m.defaultStore != nil {
+		if err := m.defaultStore.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	return firstErr
 }
 
@@ -115,7 +118,7 @@ func (s *ControlPlaneStore) OpenTenantDB(ctx context.Context, tenant Tenant) (*S
 		return nil, err
 	}
 	if missing {
-		return nil, fmt.Errorf("database %s of tenant %q is missing: restore it from a backup", tenant.DBPath, tenant.Slug)
+		return nil, fmt.Errorf("database %s of tenant %q is missing or empty: restore it from a backup (docs/operations.md, \"Missing or damaged database\")", tenant.DBPath, tenant.Slug)
 	}
 	store, err := Open(ctx, tenant.DBPath)
 	if err != nil {
@@ -132,9 +135,9 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value
 }
 
 // TenantDBMissing reports whether a tenant has used its database file before
-// and the file is gone.
+// and the file is gone or empty.
 func (s *ControlPlaneStore) TenantDBMissing(ctx context.Context, tenant Tenant) (bool, error) {
-	if _, err := os.Stat(tenant.DBPath); !errors.Is(err, fs.ErrNotExist) {
+	if info, err := os.Stat(tenant.DBPath); !os.IsNotExist(err) && (err != nil || info.Size() > 0) {
 		return false, nil
 	}
 	var used int

@@ -45,7 +45,7 @@ func loadFixture(t *testing.T, path, fixture string) {
 
 func execRaw(t *testing.T, path, statements string) {
 	t.Helper()
-	db, err := openBackupSourceDB(path)
+	db, err := openDB(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestNewerDatabaseIsRefusedUnchanged(t *testing.T) {
 				switch journal {
 				case "uncheckpointed WAL":
 					// As left behind by a killed process: the version is only in the WAL.
-					db, err := openBackupSourceDB(path)
+					db, err := openDB(path)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -302,7 +302,7 @@ func TestFailingMigrationDoesNotPileUpBackups(t *testing.T) {
 func TestCanceledBackupLeavesNothingBehind(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.db")
 	loadFixture(t, path, "testdata/v0.8.0-tenant.sql")
-	db, err := openBackupSourceDB(path)
+	db, err := openDB(path)
 	if err != nil {
 		t.Fatal(err)
 	}

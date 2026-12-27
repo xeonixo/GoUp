@@ -136,7 +136,7 @@ func BackupAll(ctx context.Context, dataDir, controlDBPath string, controlDB *sq
 		name := backupTenantFileName(tenant, usedNames)
 		usedNames[name] = struct{}{}
 
-		tenantDB, err := openBackupSourceDB(dbPath)
+		tenantDB, err := openDB(dbPath)
 		if err != nil {
 			return "", fmt.Errorf("open tenant db %s: %w", tenant.Slug, err)
 		}
@@ -172,7 +172,8 @@ func backupTenantFileName(tenant Tenant, used map[string]struct{}) string {
 	return fmt.Sprintf("tenant-%d-%d.db", tenant.ID, time.Now().UnixNano())
 }
 
-func openBackupSourceDB(path string) (*sql.DB, error) {
+// openDB opens a database with the settings all GoUp connections use.
+func openDB(path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", sqliteDSN(path))
 	if err != nil {
 		return nil, err
@@ -182,7 +183,7 @@ func openBackupSourceDB(path string) (*sql.DB, error) {
 	db.SetConnMaxLifetime(0)
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, fmt.Errorf("open sqlite database %s: %w", path, err)
 	}
 	return db, nil
 }
