@@ -117,7 +117,9 @@ func (d *Dispatcher) ProcessHeartbeatResult(ctx context.Context, snapshot Snapsh
 
 func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, result Result, handling resultHandling) bool {
 	now := d.now()
-	inMaintenance := d.inMaintenance(ctx, snapshot.Monitor, now)
+	// Maintenance belongs to the check time, not to the arrival time: a buffered result from a
+	// remote node that arrives after the window ended still belongs to the window.
+	inMaintenance := d.inMaintenance(ctx, snapshot.Monitor, result.CheckedAt)
 	result.InMaintenance = inMaintenance
 
 	// The first gate runs before saving: the saved result becomes the latest one itself.
@@ -185,26 +187,16 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 		}
 	}
 
-	// The outage ended (or changed character): the next down alert starts a new reminder series.
-	if result.Status != StatusDown && snapshot.Monitor.LastAlertAt != nil {
-		if err := d.store.SetMonitorLastAlert(ctx, snapshot.Monitor.ID, nil); err != nil {
-			d.logger.Error("clear last alert failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-		}
-	}
+	announced := snapshot.announcedStatus()
+	transition, hasTransition, settled := d.evaluateTransition(ctx, snapshot, result, announced)
 
-	transition, hasTransition, settled := d.evaluateTransition(ctx, snapshot, result)
-
-	// Inside a maintenance window nothing is announced. The status from before the window is
-	// kept as the catch-up marker (shared with mute), so one summary follows afterwards if the
-	// status differs.
+	// Inside a maintenance window nothing is announced. The announced status from before the
+	// window is kept as the catch-up marker (shared with mute), so one summary follows afterwards
+	// if the status differs.
 	if inMaintenance {
 		if hasTransition {
 			d.recordSuppressed(ctx, transition, "maintenance")
-		}
-		if snapshot.Monitor.MuteStartStatus == "" && snapshot.LastResult != nil {
-			if err := d.store.SetMonitorMuteStartStatus(ctx, snapshot.Monitor.ID, snapshot.LastResult.Status); err != nil {
-				d.logger.Error("set maintenance catch-up marker failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-			}
+			d.markSuppressed(ctx, snapshot, announced)
 		}
 		return true
 	}
@@ -214,15 +206,17 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 	if snapshot.Monitor.IsMuted(now) {
 		if hasTransition {
 			d.recordSuppressed(ctx, transition, "muted")
+			d.markSuppressed(ctx, snapshot, announced)
 		}
 		return true
 	}
 
+	if !settled {
+		// An unconfirmed failure: decide on the catch-up with a later result.
+		return true
+	}
+
 	if start := snapshot.Monitor.MuteStartStatus; start != "" {
-		if !settled {
-			// An unconfirmed failure: decide on the catch-up with a later result.
-			return true
-		}
 		if err := d.store.ClearMonitorMuteStartStatus(ctx, snapshot.Monitor.ID); err != nil {
 			d.logger.Error("clear mute catch-up marker failed", "monitor_id", snapshot.Monitor.ID, "error", err)
 		}
@@ -243,16 +237,74 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 
 	if hasTransition {
 		d.dispatchTransition(ctx, transition)
-		if transition.Current == StatusDown {
-			d.markAlerted(ctx, transition.Monitor.ID, now)
-		}
+		d.markAnnounced(ctx, snapshot, transition, now)
 		return true
 	}
 
-	if settled {
-		d.maybeRemind(ctx, snapshot, result, now)
+	// No news for the routes. Adopt a differing status silently (a recovery with recovery
+	// notices off, or a change no route wants) so the next change is measured from it, but leave
+	// the reminder series alone: nothing was announced, so nothing may be reminded.
+	if result.Status != announced {
+		d.adoptStatus(ctx, snapshot, result.Status)
 	}
+	d.maybeRemind(ctx, snapshot, result, now)
 	return true
+}
+
+// announcedStatus is the status the notification routes last learned about. Snapshots from stores
+// or fixtures without the column fall back to the latest result status.
+func (s Snapshot) announcedStatus() Status {
+	if s.Monitor.AnnouncedStatus != "" {
+		return s.Monitor.AnnouncedStatus
+	}
+	if s.LastResult != nil {
+		return s.LastResult.Status
+	}
+	return ""
+}
+
+// markAnnounced records that the notification routes now know about this status change and keeps
+// the reminder series in step: an announced down starts it, any other announced status ends it.
+func (d *Dispatcher) markAnnounced(ctx context.Context, snapshot Snapshot, transition Transition, at time.Time) {
+	if err := d.store.SetMonitorAnnouncedStatus(ctx, snapshot.Monitor.ID, transition.Current); err != nil {
+		d.logger.Error("record announced status failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+	}
+	if transition.Current == StatusDown {
+		d.markAlerted(ctx, snapshot.Monitor.ID, at)
+		return
+	}
+	d.clearLastAlert(ctx, snapshot)
+}
+
+// adoptStatus records a status change no route wanted. It starts no reminder series, because
+// nothing was announced that could be reminded of.
+func (d *Dispatcher) adoptStatus(ctx context.Context, snapshot Snapshot, status Status) {
+	if err := d.store.SetMonitorAnnouncedStatus(ctx, snapshot.Monitor.ID, status); err != nil {
+		d.logger.Error("record announced status failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+	}
+	if status != StatusDown {
+		d.clearLastAlert(ctx, snapshot)
+	}
+}
+
+func (d *Dispatcher) clearLastAlert(ctx context.Context, snapshot Snapshot) {
+	if snapshot.Monitor.LastAlertAt == nil {
+		return
+	}
+	if err := d.store.SetMonitorLastAlert(ctx, snapshot.Monitor.ID, nil); err != nil {
+		d.logger.Error("clear last alert failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+	}
+}
+
+// markSuppressed arms the catch-up marker with the status that was announced before a mute or a
+// maintenance window hid changes.
+func (d *Dispatcher) markSuppressed(ctx context.Context, snapshot Snapshot, announced Status) {
+	if snapshot.Monitor.MuteStartStatus != "" || announced == "" {
+		return
+	}
+	if err := d.store.SetMonitorMuteStartStatus(ctx, snapshot.Monitor.ID, announced); err != nil {
+		d.logger.Error("set catch-up marker failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+	}
 }
 
 // resultIsStale reports whether the result would not advance the monitor's latest status. It
@@ -286,7 +338,8 @@ func (d *Dispatcher) maybeRemind(ctx context.Context, snapshot Snapshot, result 
 	if interval <= 0 || last == nil || result.Status != StatusDown {
 		return
 	}
-	if snapshot.LastResult == nil || snapshot.LastResult.Status != StatusDown {
+	// Only an announced outage is reminded; a failure that never reached the routes stays quiet.
+	if snapshot.announcedStatus() != StatusDown {
 		return
 	}
 	if now.Before(last.Add(interval)) {

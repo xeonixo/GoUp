@@ -119,6 +119,7 @@ SELECT
 	cert_warning_days,
 	confirm_after,
 	mute_start_status,
+	announced_status,
 	remind_every_minutes,
 	last_alert_at,
 	created_at,
@@ -171,6 +172,7 @@ SELECT
     m.cert_warning_days,
     m.confirm_after,
     m.mute_start_status,
+    m.announced_status,
     m.remind_every_minutes,
     m.last_alert_at,
     m.created_at,
@@ -238,6 +240,7 @@ func scanMonitorSnapshotFallbackRows(rows *sql.Rows) ([]monitor.Snapshot, error)
 			expectedStatusCode   sql.NullInt64
 			mutedUntil           sql.NullTime
 			muteStartStatus      string
+			announcedStatus      string
 			lastAlertAt          sql.NullTime
 			heartbeatAt          sql.NullTime
 			heartbeatOK          int
@@ -266,6 +269,7 @@ func scanMonitorSnapshotFallbackRows(rows *sql.Rows) ([]monitor.Snapshot, error)
 			&item.Monitor.CertWarningDays,
 			&item.Monitor.ConfirmAfter,
 			&muteStartStatus,
+			&announcedStatus,
 			&item.Monitor.RemindEveryMinutes,
 			&lastAlertAt,
 			&item.Monitor.CreatedAt,
@@ -279,6 +283,7 @@ func scanMonitorSnapshotFallbackRows(rows *sql.Rows) ([]monitor.Snapshot, error)
 		}
 		item.Monitor.MutedUntil = nullableTime(mutedUntil)
 		item.Monitor.MuteStartStatus = monitor.Status(strings.TrimSpace(muteStartStatus))
+		item.Monitor.AnnouncedStatus = monitor.Status(strings.TrimSpace(announcedStatus))
 		item.Monitor.ConfirmAfter = normalizeConfirmAfter(item.Monitor.ConfirmAfter)
 		item.Monitor.LastAlertAt = nullableTime(lastAlertAt)
 		item.Monitor.LastHeartbeatAt = nullableTime(heartbeatAt)

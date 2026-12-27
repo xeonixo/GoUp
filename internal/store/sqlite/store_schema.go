@@ -55,6 +55,10 @@ func (s *Store) initSchema(ctx context.Context) error {
 	if err := s.ensureMonitorLatestResultColumns(ctx); err != nil {
 		return err
 	}
+	// After the latest-result columns exist: the upgrade seed reads last_status.
+	if err := s.ensureAnnouncedStatusColumn(ctx); err != nil {
+		return err
+	}
 	if err := s.ensureMonitorDailyRollupsTable(ctx); err != nil {
 		return err
 	}
@@ -149,6 +153,7 @@ CREATE TABLE IF NOT EXISTS monitors (
     cert_warning_days INTEGER NOT NULL DEFAULT 7,
     confirm_after INTEGER NOT NULL DEFAULT 1,
     mute_start_status TEXT NOT NULL DEFAULT '',
+    announced_status TEXT NOT NULL DEFAULT '',
     remind_every_minutes INTEGER NOT NULL DEFAULT 0,
     last_alert_at DATETIME,
     config_json TEXT NOT NULL DEFAULT '{}',

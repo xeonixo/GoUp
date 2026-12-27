@@ -191,13 +191,14 @@ func TestBuildConfirmedTransition(t *testing.T) {
 	now := time.Now()
 	monitor := Monitor{ID: 1, ConfirmAfter: 3, NotifyOnRecovery: true}
 	result := func(status Status) Result { return Result{Status: status, CheckedAt: now} }
-	snap := func(last Status) Snapshot {
-		return Snapshot{Monitor: monitor, LastResult: &Result{Status: last}}
+	snap := func(announced Status) Snapshot {
+		return Snapshot{Monitor: monitor, LastResult: &Result{Status: announced}}
 	}
 
+	// announced is the status the routes last learned about, not the latest raw result.
 	for _, tc := range []struct {
 		name         string
-		last         Status
+		announced    Status
 		current      Status
 		statuses     []Status // newest first, including current
 		wantOK       bool
@@ -205,19 +206,20 @@ func TestBuildConfirmedTransition(t *testing.T) {
 		wantPrevious Status
 	}{
 		{"first failure waits", StatusUp, StatusDown, []Status{StatusDown, StatusUp, StatusUp, StatusUp}, false, false, ""},
-		{"second failure waits", StatusDown, StatusDown, []Status{StatusDown, StatusDown, StatusUp, StatusUp}, false, false, ""},
-		{"third failure announces", StatusDown, StatusDown, []Status{StatusDown, StatusDown, StatusDown, StatusUp}, true, true, StatusUp},
+		{"second failure waits", StatusUp, StatusDown, []Status{StatusDown, StatusDown, StatusUp, StatusUp}, false, false, ""},
+		{"third failure announces", StatusUp, StatusDown, []Status{StatusDown, StatusDown, StatusDown, StatusUp}, true, true, StatusUp},
 		{"fourth failure is old news", StatusDown, StatusDown, []Status{StatusDown, StatusDown, StatusDown, StatusDown}, false, true, ""},
-		{"mixed failure states count", StatusDown, StatusDegraded, []Status{StatusDegraded, StatusDown, StatusDown, StatusUp}, true, true, StatusUp},
+		{"mixed failure states count", StatusUp, StatusDegraded, []Status{StatusDegraded, StatusDown, StatusDown, StatusUp}, true, true, StatusUp},
 		{"down becomes degraded after announcement", StatusDown, StatusDegraded, []Status{StatusDegraded, StatusDown, StatusDown, StatusDown}, true, true, StatusDown},
 		{"recovery after announced failure", StatusDown, StatusUp, []Status{StatusUp, StatusDown, StatusDown, StatusDown}, true, true, StatusDown},
-		{"recovery from unannounced failure is silent", StatusDown, StatusUp, []Status{StatusUp, StatusDown, StatusDown, StatusUp}, false, true, ""},
+		{"recovery from unannounced failure is silent", StatusUp, StatusUp, []Status{StatusUp, StatusDown, StatusDown, StatusUp}, false, true, ""},
 		{"blip never announced", StatusUp, StatusUp, []Status{StatusUp, StatusUp, StatusUp, StatusUp}, false, true, ""},
 		{"leaving unknown is announced", StatusUnknown, StatusUp, []Status{StatusUp, StatusUnknown}, true, true, StatusUnknown},
-		{"no baseline before streak", StatusDown, StatusDown, []Status{StatusDown, StatusDown, StatusDown}, false, true, ""},
+		{"new monitor: unconfirmed first failure waits", "", StatusDown, []Status{StatusDown}, false, false, ""},
+		{"new monitor: confirmed first failure announces", "", StatusDown, []Status{StatusDown, StatusDown, StatusDown}, true, true, StatusUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			transition, ok, settled := buildConfirmedTransition(snap(tc.last), result(tc.current), tc.statuses, 3)
+			transition, ok, settled := buildConfirmedTransition(snap(tc.announced), tc.announced, result(tc.current), tc.statuses, 3)
 			if ok != tc.wantOK || settled != tc.wantSettled {
 				t.Fatalf("ok=%v settled=%v, want ok=%v settled=%v", ok, settled, tc.wantOK, tc.wantSettled)
 			}
@@ -243,7 +245,7 @@ func TestConfirmAfterDelaysAlertUntilStreakReached(t *testing.T) {
 	store := &runnerTestStore{}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
-	monitor := Monitor{ID: 2, ConfirmAfter: 2, NotifyOnRecovery: true}
+	monitor := Monitor{ID: 2, ConfirmAfter: 2, NotifyOnRecovery: true, AnnouncedStatus: StatusUp}
 
 	// First failure: statuses[0] is the freshly saved result.
 	store.recentStatuses = []Status{StatusDown, StatusUp, StatusUp}

@@ -69,7 +69,7 @@ func TestBuildTransition(t *testing.T) {
 		},
 	}
 	current := Result{Status: StatusUp, CheckedAt: now, Message: "ok"}
-	transition, ok := buildTransition(snapshot, current)
+	transition, ok := buildTransition(snapshot, StatusDown, current)
 	if !ok {
 		t.Fatalf("expected transition")
 	}
@@ -88,7 +88,7 @@ func TestBuildTransitionRecoveryDisabled(t *testing.T) {
 		},
 	}
 	current := Result{Status: StatusUp, CheckedAt: now, Message: "ok"}
-	if _, ok := buildTransition(snapshot, current); ok {
+	if _, ok := buildTransition(snapshot, StatusDown, current); ok {
 		t.Fatalf("expected no transition when recovery notifications are disabled")
 	}
 }

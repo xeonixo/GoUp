@@ -4,23 +4,23 @@ import (
 	"context"
 )
 
-// evaluateTransition decides whether the result changes the announced state. settled is false
-// while a failure is still waiting for its confirmation (confirm_after).
-func (d *Dispatcher) evaluateTransition(ctx context.Context, snapshot Snapshot, result Result) (transition Transition, ok bool, settled bool) {
-	confirm := snapshot.Monitor.ConfirmAfter
-	if confirm <= 1 || snapshot.LastResult == nil {
-		transition, ok = buildTransition(snapshot, result)
+// evaluateTransition decides whether the result changes the announced state. announced is the
+// status the notification routes last learned about ("" when none was ever announced). settled is
+// false while a failure is still waiting for its confirmation (confirm_after).
+func (d *Dispatcher) evaluateTransition(ctx context.Context, snapshot Snapshot, result Result, announced Status) (transition Transition, ok bool, settled bool) {
+	if snapshot.Monitor.ConfirmAfter <= 1 {
+		transition, ok = buildTransition(snapshot, announced, result)
 		return transition, ok, true
 	}
-	statuses, err := d.store.RecentMonitorStatuses(ctx, snapshot.Monitor.ID, confirm+1)
+	statuses, err := d.store.RecentMonitorStatuses(ctx, snapshot.Monitor.ID, snapshot.Monitor.ConfirmAfter+1)
 	if err != nil || len(statuses) == 0 {
 		if err != nil {
 			d.logger.Warn("load recent monitor statuses failed", "monitor_id", snapshot.Monitor.ID, "error", err)
 		}
-		transition, ok = buildTransition(snapshot, result)
+		transition, ok = buildTransition(snapshot, announced, result)
 		return transition, ok, true
 	}
-	return buildConfirmedTransition(snapshot, result, statuses, confirm)
+	return buildConfirmedTransition(snapshot, announced, result, statuses, snapshot.Monitor.ConfirmAfter)
 }
 
 func isFailureStatus(status Status) bool {
@@ -38,73 +38,71 @@ func consecutiveFailures(statuses []Status) int {
 	return count
 }
 
-// buildConfirmedTransition implements flapping protection. statuses are the latest result
-// statuses, newest first, with statuses[0] being the current result (already saved). A failure is
-// announced once confirm consecutive failed results were seen; recovery is immediate but only
-// announced if the failure itself was announced.
-func buildConfirmedTransition(snapshot Snapshot, result Result, statuses []Status, confirm int) (Transition, bool, bool) {
-	newTransition := func(previous Status) Transition {
-		return Transition{
-			Monitor:      snapshot.Monitor,
-			Previous:     previous,
-			Current:      result.Status,
-			CheckedAt:    result.CheckedAt,
-			ResultDetail: result.Message,
-		}
-	}
-
-	switch {
-	case result.Status == StatusUp:
-		if len(statuses) < 2 || !snapshot.Monitor.NotifyOnRecovery {
-			return Transition{}, false, true
-		}
-		// Unknown is announced immediately, so leaving it is always news; a failure only
-		// counts once it was confirmed.
-		if statuses[1] != StatusUnknown && consecutiveFailures(statuses[1:]) < confirm {
-			return Transition{}, false, true
-		}
-		return newTransition(statuses[1]), true, true
-	case !isFailureStatus(result.Status):
-		transition, ok := buildTransition(snapshot, result)
-		return transition, ok, true
-	}
-
-	streak := consecutiveFailures(statuses)
-	switch {
-	case streak < confirm:
-		return Transition{}, false, false
-	case streak == confirm:
-		if len(statuses) <= confirm {
-			// No result before the streak: nothing to compare against.
-			return Transition{}, false, true
-		}
-		return newTransition(statuses[confirm]), true, true
-	default:
-		// Already announced; only a change between failure states is news.
-		if snapshot.LastResult != nil && snapshot.LastResult.Status != result.Status {
-			return newTransition(snapshot.LastResult.Status), true, true
-		}
-		return Transition{}, false, true
-	}
-}
-
-func buildTransition(snapshot Snapshot, result Result) (Transition, bool) {
-	if snapshot.LastResult == nil {
-		return Transition{}, false
-	}
-	previous := snapshot.LastResult.Status
-	if previous == result.Status {
-		return Transition{}, false
-	}
-	if result.Status == StatusUp && !snapshot.Monitor.NotifyOnRecovery {
-		return Transition{}, false
-	}
-
+func newStatusTransition(snapshot Snapshot, previous Status, result Result) Transition {
 	return Transition{
 		Monitor:      snapshot.Monitor,
 		Previous:     previous,
 		Current:      result.Status,
 		CheckedAt:    result.CheckedAt,
 		ResultDetail: result.Message,
-	}, true
+	}
+}
+
+// buildConfirmedTransition implements flapping protection. statuses are the latest result
+// statuses, newest first, with statuses[0] being the current result (already saved). A failure is
+// announced once confirm consecutive failed results were seen. Recovery is immediate, but only
+// from an announced state: a failure that never made it past the confirmation stays silent.
+func buildConfirmedTransition(snapshot Snapshot, announced Status, result Result, statuses []Status, confirm int) (Transition, bool, bool) {
+	switch {
+	case result.Status == StatusUp:
+		// The announced status is the truth: whatever the routes were told, leaving it is
+		// news. A failure that never reached them keeps announced at "up", so its recovery
+		// stays silent.
+		if announced == "" || announced == StatusUp || !snapshot.Monitor.NotifyOnRecovery {
+			return Transition{}, false, true
+		}
+		return newStatusTransition(snapshot, announced, result), true, true
+	case !isFailureStatus(result.Status):
+		transition, ok := buildTransition(snapshot, announced, result)
+		return transition, ok, true
+	}
+
+	streak := consecutiveFailures(statuses)
+	if announced == "" {
+		// A new monitor: nothing to compare against until the failure is confirmed.
+		if streak < confirm {
+			return Transition{}, false, false
+		}
+		return newStatusTransition(snapshot, StatusUnknown, result), true, true
+	}
+	if isFailureStatus(announced) {
+		// The outage is known; only a change between failure states is news.
+		if announced == result.Status {
+			return Transition{}, false, true
+		}
+		return newStatusTransition(snapshot, announced, result), true, true
+	}
+	// Up or unknown before the streak: measure the streak against the confirmation threshold.
+	if streak < confirm {
+		return Transition{}, false, false
+	}
+	return newStatusTransition(snapshot, announced, result), true, true
+}
+
+func buildTransition(snapshot Snapshot, announced Status, result Result) (Transition, bool) {
+	if announced == "" {
+		// Nothing was announced yet: a first failure is news, a first healthy result is only
+		// the baseline.
+		if !isFailureStatus(result.Status) {
+			return Transition{}, false
+		}
+		return newStatusTransition(snapshot, StatusUnknown, result), true
+	}
+	if announced == result.Status {
+		return Transition{}, false
+	}
+	if result.Status == StatusUp && !snapshot.Monitor.NotifyOnRecovery {
+		return Transition{}, false
+	}
+	return newStatusTransition(snapshot, announced, result), true
 }

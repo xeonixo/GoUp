@@ -50,6 +50,27 @@ WHERE total_checks > up_checks + down_checks + degraded_checks
 	return nil
 }
 
+// ensureAnnouncedStatusColumn records the status the notification routes last learned about. A
+// database upgraded from an older version is seeded with the current status, so the first result
+// after the upgrade does not re-announce every ongoing outage.
+func (s *Store) ensureAnnouncedStatusColumn(ctx context.Context) error {
+	added, err := s.ensureColumn(ctx, "monitors", "announced_status", "TEXT NOT NULL DEFAULT ''")
+	if err != nil {
+		return err
+	}
+	if !added {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, `
+UPDATE monitors
+SET announced_status = last_status
+WHERE announced_status = '' AND COALESCE(last_status, '') != ''
+`); err != nil {
+		return fmt.Errorf("seed monitor announced_status: %w", err)
+	}
+	return nil
+}
+
 // ensureMonitorResultHistoryIndex keeps latest-result lookups on a single index
 // seek. The hot queries are `WHERE monitor_id = ? ORDER BY checked_at DESC, id DESC LIMIT n`
 // (every check, and every monitor on each scheduler pass and dashboard refresh).

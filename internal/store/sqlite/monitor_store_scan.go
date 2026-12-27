@@ -75,6 +75,9 @@ SELECT
 	cert_warning_days,
 	confirm_after,
 	mute_start_status,
+	announced_status,
+	remind_every_minutes,
+	last_alert_at,
 	created_at,
 	updated_at,
 	COALESCE(config_json, '{}')
@@ -103,6 +106,8 @@ ORDER BY sort_order ASC, id ASC
 		var expectedStatusCode sql.NullInt64
 		var mutedUntil sql.NullTime
 		var muteStartStatus string
+		var announcedStatus string
+		var lastAlertAt sql.NullTime
 		var configJSON string
 		if err := rows.Scan(
 			&item.ID,
@@ -126,6 +131,9 @@ ORDER BY sort_order ASC, id ASC
 			&item.CertWarningDays,
 			&item.ConfirmAfter,
 			&muteStartStatus,
+			&announcedStatus,
+			&item.RemindEveryMinutes,
+			&lastAlertAt,
 			&item.CreatedAt,
 			&item.UpdatedAt,
 			&configJSON,
@@ -134,6 +142,8 @@ ORDER BY sort_order ASC, id ASC
 		}
 		item.MutedUntil = nullableTime(mutedUntil)
 		item.MuteStartStatus = monitor.Status(strings.TrimSpace(muteStartStatus))
+		item.AnnouncedStatus = monitor.Status(strings.TrimSpace(announcedStatus))
+		item.LastAlertAt = nullableTime(lastAlertAt)
 		item.ConfirmAfter = normalizeConfirmAfter(item.ConfirmAfter)
 		item.Kind = monitor.Kind(strings.TrimSpace(kindRaw))
 		item.TLSMode = monitor.TLSMode(strings.TrimSpace(tlsModeRaw))
@@ -177,6 +187,7 @@ func scanMonitorSnapshot(scanner interface{ Scan(dest ...any) error }) (monitor.
 	var expectedText string
 	var mutedUntil sql.NullTime
 	var muteStartStatus string
+	var announcedStatus string
 	var lastAlertAt sql.NullTime
 	var configJSON string
 	var resultID sql.NullInt64
@@ -213,6 +224,7 @@ func scanMonitorSnapshot(scanner interface{ Scan(dest ...any) error }) (monitor.
 		&item.Monitor.CertWarningDays,
 		&item.Monitor.ConfirmAfter,
 		&muteStartStatus,
+		&announcedStatus,
 		&item.Monitor.RemindEveryMinutes,
 		&lastAlertAt,
 		&item.Monitor.CreatedAt,
@@ -251,6 +263,7 @@ func scanMonitorSnapshot(scanner interface{ Scan(dest ...any) error }) (monitor.
 	item.Monitor.RetryInterval = time.Duration(retryIntervalSeconds) * time.Second
 	item.Monitor.MutedUntil = nullableTime(mutedUntil)
 	item.Monitor.MuteStartStatus = monitor.Status(strings.TrimSpace(muteStartStatus))
+	item.Monitor.AnnouncedStatus = monitor.Status(strings.TrimSpace(announcedStatus))
 	item.Monitor.ConfirmAfter = normalizeConfirmAfter(item.Monitor.ConfirmAfter)
 	item.Monitor.LastAlertAt = nullableTime(lastAlertAt)
 	item.Monitor.LastHeartbeatAt = nullableTime(heartbeatAt)

@@ -164,6 +164,25 @@ WHERE id = ?
 	return nil
 }
 
+// RescheduleNotificationRetry postpones a pending retry without counting an attempt. Channel rate
+// limits and quiet hours say "not now", not "failed", so they must not use up the attempt budget.
+func (s *Store) RescheduleNotificationRetry(ctx context.Context, id int64, errorMessage string, nextAttemptAt time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+UPDATE notification_retries
+SET error_message   = ?,
+    next_attempt_at = ?,
+    updated_at      = ?
+WHERE id = ?
+`, strings.TrimSpace(errorMessage), nextAttemptAt.UTC(), time.Now().UTC(), id)
+	if err != nil {
+		if isMalformedSQLiteError(err) {
+			return nil
+		}
+		return fmt.Errorf("reschedule notification retry: %w", err)
+	}
+	return nil
+}
+
 // SupersedeNotificationRetry closes a pending retry whose transition is no longer current.
 func (s *Store) SupersedeNotificationRetry(ctx context.Context, id int64, reason string) error {
 	_, err := s.db.ExecContext(ctx, `

@@ -22,11 +22,13 @@ type runnerTestStore struct {
 	enqueued           []NotificationRetryParams
 	retryUpdates       []int64
 	superseded         []int64
+	rescheduled        []int64
 	cleared            []int64
 	snapshots          map[int64]Snapshot
 	recentStatuses     []Status // newest first
 
 	markers       map[int64]Status // SetMonitorMuteStartStatus
+	announced     map[int64]Status // SetMonitorAnnouncedStatus
 	lastAlerts    []*time.Time     // SetMonitorLastAlert calls, in order
 	outageStart   time.Time
 	inMaintenance bool
@@ -124,6 +126,23 @@ func (s *runnerTestStore) RecentMonitorStatuses(_ context.Context, _ int64, limi
 		limit = len(s.recentStatuses)
 	}
 	return append([]Status(nil), s.recentStatuses[:limit]...), nil
+}
+
+func (s *runnerTestStore) SetMonitorAnnouncedStatus(_ context.Context, monitorID int64, status Status) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.announced == nil {
+		s.announced = map[int64]Status{}
+	}
+	s.announced[monitorID] = status
+	return nil
+}
+
+func (s *runnerTestStore) RescheduleNotificationRetry(_ context.Context, id int64, _ string, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rescheduled = append(s.rescheduled, id)
+	return nil
 }
 
 func (s *runnerTestStore) ClearMonitorMuteStartStatus(_ context.Context, monitorID int64) error {

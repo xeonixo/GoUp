@@ -54,6 +54,14 @@ func (s *Store) SetMonitorLastAlert(ctx context.Context, monitorID int64, at *ti
 	return nil
 }
 
+// SetMonitorAnnouncedStatus stores the status the notification routes last learned about.
+func (s *Store) SetMonitorAnnouncedStatus(ctx context.Context, monitorID int64, status monitor.Status) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE monitors SET announced_status = ? WHERE id = ?`, string(status), monitorID); err != nil {
+		return fmt.Errorf("set monitor announced_status: %w", err)
+	}
+	return nil
+}
+
 // CurrentOutageStart returns the time of the first result of the ongoing run of down results.
 func (s *Store) CurrentOutageStart(ctx context.Context, monitorID int64) (time.Time, bool, error) {
 	var raw any

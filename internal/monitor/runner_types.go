@@ -33,6 +33,10 @@ type Store interface {
 	SetMonitorMuteStartStatus(ctx context.Context, monitorID int64, status Status) error
 	// SetMonitorLastAlert records when the current outage was last announced; nil clears it.
 	SetMonitorLastAlert(ctx context.Context, monitorID int64, at *time.Time) error
+	// SetMonitorAnnouncedStatus records the status the notification routes learned about.
+	SetMonitorAnnouncedStatus(ctx context.Context, monitorID int64, status Status) error
+	// RescheduleNotificationRetry postpones a queued notification without using up an attempt.
+	RescheduleNotificationRetry(ctx context.Context, id int64, errorMessage string, nextAttemptAt time.Time) error
 	// CurrentOutageStart returns when the ongoing run of down results began.
 	CurrentOutageStart(ctx context.Context, monitorID int64) (time.Time, bool, error)
 }
@@ -62,7 +66,8 @@ type Transition struct {
 	Current      Status
 	CheckedAt    time.Time
 	ResultDetail string
-	// CatchUp marks the single summary sent after a mute ended; Previous is the status at mute start.
+	// CatchUp marks the single summary sent after a mute, a maintenance window or quiet hours
+	// hid changes; Previous is the status that was announced before.
 	CatchUp bool
 	// Reminder marks a repeated alert for an ongoing outage (Previous == Current == down);
 	// OutageDuration is how long the monitor has been down.

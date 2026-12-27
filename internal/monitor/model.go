@@ -99,6 +99,12 @@ type Monitor struct {
 	// pending catch-up marker: once the mute is over the runner compares it with the current
 	// status, sends at most one summary notification and clears it.
 	MuteStartStatus Status
+	// AnnouncedStatus is the status the notification routes last learned about, whether it was
+	// delivered, queued behind quiet hours or skipped by a route. Transitions are measured
+	// against it (not against the raw latest result), so a status that was never announced - a
+	// first failure, a failure hidden by a mute or window, a change before "alert after N" was
+	// lowered - is still announced once it becomes settled. Empty means nothing was announced yet.
+	AnnouncedStatus Status
 	// HeartbeatToken is the secret in the ping URL of a heartbeat monitor (empty for other kinds).
 	HeartbeatToken string
 	// LastHeartbeatAt is when the latest ping arrived; nil until the first one.

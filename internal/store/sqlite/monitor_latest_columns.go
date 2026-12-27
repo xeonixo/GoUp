@@ -12,6 +12,11 @@ import (
 
 const lastResultBackfillSettingKey = "monitor_last_result_backfill_v1_completed_at"
 
+// latestResultFutureTolerance is how far a stored last_checked_at may lie in the future before it
+// is treated as bogus. A host that boots with a wrong clock stores results ahead of real time;
+// without this, every later result looks stale and the monitor freezes until real time catches up.
+const latestResultFutureTolerance = 10 * time.Minute
+
 // ensureMonitorLatestResultColumns adds denormalized last-check fields used by dashboard
 // snapshots so reads do not need a correlated join into monitor_results.
 func (s *Store) ensureMonitorLatestResultColumns(ctx context.Context) error {
@@ -125,6 +130,9 @@ func (s *Store) MonitorResultAdvancesLatest(ctx context.Context, monitorID int64
 	if !last.Valid {
 		return true, nil
 	}
+	if last.Time.After(time.Now().Add(latestResultFutureTolerance)) {
+		return true, nil
+	}
 	return !last.Time.After(checkedAt.UTC()), nil
 }
 
@@ -142,7 +150,7 @@ SET
     last_tls_not_after = ?,
     last_tls_days_remaining = ?
 WHERE id = ?
-  AND (last_checked_at IS NULL OR last_checked_at <= ? OR (last_checked_at = ? AND COALESCE(last_result_id, 0) <= ?))
+  AND (last_checked_at IS NULL OR last_checked_at <= ? OR last_checked_at > ? OR (last_checked_at = ? AND COALESCE(last_result_id, 0) <= ?))
 `,
 		resultID,
 		checkedAt,
@@ -155,6 +163,7 @@ WHERE id = ?
 		result.TLSDaysRemaining,
 		result.MonitorID,
 		checkedAt,
+		time.Now().Add(latestResultFutureTolerance).UTC(),
 		checkedAt,
 		resultID,
 	)
