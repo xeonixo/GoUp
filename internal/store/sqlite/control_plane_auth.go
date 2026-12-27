@@ -230,8 +230,7 @@ func (s *ControlPlaneStore) resolveUserByIDForTenant(ctx context.Context, userID
 }
 
 func (s *ControlPlaneStore) ResetLocalUserPassword(ctx context.Context, tenantID, userID int64, newPassword string) error {
-	newPassword = strings.TrimSpace(newPassword)
-	if newPassword == "" {
+	if strings.TrimSpace(newPassword) == "" {
 		return fmt.Errorf("password is required")
 	}
 	if err := validateNewPassword(newPassword); err != nil {
@@ -329,9 +328,7 @@ LIMIT 1
 }
 
 func (s *ControlPlaneStore) ChangeOwnLocalPassword(ctx context.Context, tenantID, userID int64, currentPassword, newPassword string) error {
-	currentPassword = strings.TrimSpace(currentPassword)
-	newPassword = strings.TrimSpace(newPassword)
-	if currentPassword == "" || newPassword == "" {
+	if currentPassword == "" || strings.TrimSpace(newPassword) == "" {
 		return fmt.Errorf("current password and new password are required")
 	}
 	if err := validateNewPassword(newPassword); err != nil {
@@ -353,8 +350,12 @@ LIMIT 1
 		return fmt.Errorf("load current local password hash: %w", err)
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)); err != nil {
-		return ErrWrongPassword
+	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)) != nil {
+		// Up to 0.9.8 passwords were stored without surrounding spaces.
+		trimmed := strings.TrimSpace(currentPassword)
+		if trimmed == currentPassword || bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(trimmed)) != nil {
+			return ErrWrongPassword
+		}
 	}
 
 	newPasswordHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
