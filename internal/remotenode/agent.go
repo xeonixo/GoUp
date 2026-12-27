@@ -123,6 +123,7 @@ type Agent struct {
 	// The fields below are only touched from the Run goroutine (poll, bootstrap
 	// and flush all run inside it).
 	pollFailures      int
+	pollNow           bool // a report was refused with 401/403: get a new token without waiting
 	retryAfter        time.Duration
 	allRejectedCycles int
 	rejectedLog       map[string]time.Time
@@ -165,7 +166,8 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.drainAndFlush(ctx)
 			return nil
 		case now := <-ticker.C:
-			if !now.Before(nextPoll) {
+			if a.pollNow || !now.Before(nextPoll) {
+				a.pollNow = false
 				assigned, err := a.poll(ctx)
 				if err != nil {
 					if errors.Is(err, errTerminalAuth) {
@@ -286,6 +288,11 @@ func (a *Agent) bootstrapOnce(ctx context.Context) error {
 }
 
 func (a *Agent) poll(ctx context.Context) ([]assignedMonitorSpec, error) {
+	if a.token() == "" {
+		if err := a.bootstrapWithRetry(ctx, bootstrapMaxAttempts); err != nil {
+			return nil, err
+		}
+	}
 	response, err := a.pollOnce(ctx)
 	if err != nil {
 		if isAuthStatusError(err) {
@@ -438,6 +445,9 @@ func (a *Agent) logRejected(rejected []reportRejection) {
 // reportBatchMaxResults. On failure the batch is put back at the front of the
 // queue and retried on the next tick.
 func (a *Agent) flushReports(ctx context.Context) {
+	if a.token() == "" {
+		return // the next poll gets a new token
+	}
 	for {
 		batch := a.results.take(reportBatchMaxResults)
 		if len(batch) == 0 {
@@ -445,6 +455,12 @@ func (a *Agent) flushReports(ctx context.Context) {
 		}
 		if err := a.report(ctx, batch); err != nil {
 			a.results.pushFront(batch...)
+			if isAuthStatusError(err) {
+				// The token expired while the control plane was away. Sending it
+				// again would get this node locked out there for 15 minutes.
+				a.setToken("")
+				a.pollNow = true
+			}
 			if time.Since(a.lastReportFail) >= reportFailureLogInterval {
 				a.lastReportFail = time.Now()
 				a.logger.Error("report flush failed; results kept in pending buffer",

@@ -87,7 +87,7 @@ Monitors, history, local tenant logins and API tokens do not depend on these key
 GoUp upgrades its databases at startup. Before it changes an existing one, it writes a complete copy to the `backups` directory next to that database, for example `/data/backups/controlplane.db.pre-upgrade-v0-20261226-214801.689.db`.
 
 - Without that copy the database is not upgraded. It needs free space of about the database size plus 64 MiB.
-- **This can take several minutes for large databases, and no checks run in the meantime.** GoUp shows a maintenance page, `/healthz` stays `ok` and `/readyz` reports `database upgrade in progress`. Heartbeat pings and remote-node reports get `503`; remote nodes keep their results and send them later. The log names each database, its size and when its backup is done. Do not stop GoUp during this time.
+- **This can take several minutes for large databases, and no checks run in the meantime.** GoUp shows a maintenance page, `/healthz` stays `ok` and `/readyz` reports `database upgrade in progress`. Heartbeat pings and remote-node reports get `503`; each remote node keeps its last 100 results and sends them later. Agents older than 0.9.2 can need up to 15 more minutes to reconnect after an interruption of more than five minutes; restarting the agent helps. The log names each database, its size and when its backup is done. Do not stop GoUp during this time.
 - If an upgrade fails and is tried again after a restart, the first copy is kept and a single file ending in `-retry.db` is overwritten.
 - These copies are never deleted automatically, not even when a tenant is purged. They hold the same sensitive data as the databases, so remove them once you no longer need them.
 
