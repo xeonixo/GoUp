@@ -4,6 +4,7 @@
     <!-- First submit button: Enter in a field must save, not regenerate the heartbeat token. -->
     <button type="submit" class="mf-default-submit" tabindex="-1" aria-hidden="true"></button>
     <input type="hidden" name="id" id="monitor-id">
+    <input type="hidden" name="updated_at" id="monitor-updated-at">
     <div class="modal-header">
       <h2 id="monitor-modal-title" data-create-title="{{index $.Translations "dashboard.modal.create_title"}}" data-edit-title="{{index $.Translations "dashboard.modal.edit_title"}}">{{index $.Translations "dashboard.modal.create_title"}}</h2>
       <button class="modal-close-button" type="button" id="monitor-close" aria-label="{{index $.Translations "dashboard.modal.close_aria"}}">{{template "icon_close"}}</button>
@@ -526,6 +527,7 @@
     </div>
 
     <div class="modal-actions dialog-foot">
+      <p class="notice error mf-save-error" id="monitor-form-error" role="alert" hidden></p>
       <button class="button button-secondary" type="button" id="monitor-test" aria-keyshortcuts="Meta+Enter Control+Enter">{{index $.Translations "dashboard.modal.test_button"}}</button>
       <label class="mf-switch"><input type="checkbox" role="switch" name="enabled" id="monitor-enabled" checked><span>{{index $.Translations "dashboard.modal.enabled_switch"}}</span></label>
       <button class="button button-secondary" type="button" id="monitor-cancel">{{index $.Translations "dashboard.modal.cancel_button"}}</button>

@@ -7,6 +7,7 @@ import {
   httpHostField, httpPortField, httpPathField, httpSchemeField, tcpHostField, tcpPortField, mailHostField,
   mailPortField, udpHostField, udpPortField, dnsHostField, sdnsHostField, targetField
 } from './dom.js';
+import { appBase } from './config.js';
 import { tr } from './i18n.js';
 import { composeHTTPSMonitorTarget, formatHostPort, sdnsEndpointHost } from './monitor-target.js';
 
@@ -28,6 +29,7 @@ const progress = byId('monitor-test-progress');
 const elapsed = byId('monitor-test-elapsed');
 const historyStrip = byId('monitor-test-history');
 const discardBar = byId('monitor-discard');
+const saveError = byId('monitor-form-error');
 
 let mode = 'create';
 let baseline = '';
@@ -423,6 +425,26 @@ const runTest = async () => {
 
 // ── Open, close, submit ──────────────────────────────────────────────
 
+const showSaveError = (message) => {
+  if (!saveError) return;
+  saveError.textContent = message || '';
+  saveError.hidden = !message;
+};
+
+// The session may end while the dialog is open: the input stays, and the login opens in a new tab
+// so nothing typed is lost.
+const showSessionExpired = () => {
+  if (!saveError) return;
+  saveError.replaceChildren(document.createTextNode(`${t('session_expired')} `));
+  const link = document.createElement('a');
+  link.href = `${appBase}login`;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = tr('liveLogin', 'Log in again');
+  saveError.appendChild(link);
+  saveError.hidden = false;
+};
+
 const refresh = () => {
   hostRules();
   const timeout = Number(timeoutField.value);
@@ -452,12 +474,47 @@ const resetPending = () => {
   pending = false;
   submitButton.disabled = false;
   submitButton.removeAttribute('aria-busy');
+  if (submitButton.dataset[mode]) submitButton.textContent = submitButton.dataset[mode];
+};
+
+const saveViaFetch = async () => {
+  pending = true;
+  submitButton.disabled = true;
+  submitButton.setAttribute('aria-busy', 'true');
+  submitButton.textContent = submitButton.dataset.busy;
+  showSaveError('');
+  try {
+    // urlencoded, not FormData: the server reads the save form with ParseForm.
+    const response = await fetch(form.action, {
+      method: 'POST',
+      body: serialize(),
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }
+    });
+    if (response.redirected && response.url.includes('/login')) {
+      resetPending();
+      showSessionExpired();
+      return;
+    }
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload || payload.ok === false) {
+      // Keep the dialog and everything typed; the server says what is wrong.
+      resetPending();
+      showSaveError(payload?.error || t('save_failed'));
+      return;
+    }
+    window.location.assign(payload.redirect || form.action);
+  } catch (_) {
+    resetPending();
+    showSaveError(t('save_failed'));
+  }
 };
 
 export const onDialogOpen = (next) => {
   stopTest();
   resetPending();
   clearErrors();
+  showSaveError('');
   showDiscard(false);
   result = null;
   history = [];
@@ -541,10 +598,14 @@ export const initFormUX = () => {
       event.preventDefault();
       return;
     }
-    pending = true;
-    submitButton.disabled = true;
-    submitButton.setAttribute('aria-busy', 'true');
-    submitButton.textContent = submitButton.dataset.busy;
+    if (typeof window.fetch !== 'function') {
+      return; // Without fetch the browser posts the form and the page reloads with the outcome.
+    }
+    event.preventDefault();
+    saveViaFetch();
+  });
+  document.addEventListener('goup:session-expired', () => {
+    if (dialog.open) showSessionExpired();
   });
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) {

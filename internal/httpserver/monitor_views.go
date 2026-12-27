@@ -94,6 +94,9 @@ type monitorView struct {
 	CertWarningDays      int
 	ConfirmAfter         int
 	RemindEveryMinutes   int
+	// UpdatedAtRaw is the version of the stored config; the edit dialog sends it back so a save
+	// that raced another admin is refused instead of overwriting it.
+	UpdatedAtRaw string
 	// HeartbeatToken and HeartbeatURL are only set for heartbeat monitors; the URL is filled in
 	// by applyHeartbeatURLs for admin views.
 	HeartbeatToken    string
@@ -157,6 +160,7 @@ func buildMonitorViews(items []monitor.Snapshot, rollups []store.MonitorHourlyRo
 			ConfirmAfter:         max(item.Monitor.ConfirmAfter, 1),
 			RemindEveryMinutes:   item.Monitor.RemindEveryMinutes,
 			HeartbeatToken:       item.Monitor.HeartbeatToken,
+			UpdatedAtRaw:         item.Monitor.UpdatedAt.UTC().Format(time.RFC3339Nano),
 		}
 		if view.Muted {
 			view.MutedUntilRaw = item.Monitor.MutedUntil.UTC().Format(time.RFC3339)

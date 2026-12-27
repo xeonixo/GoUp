@@ -8,8 +8,8 @@ import {
   requestHeadersField, retryCountField, retryIntervalField, sdnsEndpointField, sdnsFamilyField,
   sdnsHostField, sdnsMethodField, sdnsRecordTypeField, sdnsSNIField, sdnsSkipCertField,
   sdnsTransportField, targetField, tcpFamilyField, tcpHostField, tcpPortField, timeoutField, title,
-  tlsModeField, udpCheckField, udpFamilyField, udpHostField, udpPortField, useHTTPSField,
-  verifyCertField
+  tlsModeField, udpCheckField, udpFamilyField, udpHostField, udpPortField, updatedAtField,
+  useHTTPSField, verifyCertField
 } from './dom.js';
 import { monitorCreateTitleFallback, monitorEditTitleFallback, tr } from './i18n.js';
 import { fillHeartbeat, resetHeartbeat } from './monitor-heartbeat.js';
@@ -41,6 +41,9 @@ export const openCreate = () => {
   }
   title.textContent = tr('monitorCreateTitle', monitorCreateTitleFallback);
   idField.value = '';
+  if (updatedAtField) {
+    updatedAtField.value = '';
+  }
   nameField.value = '';
   groupField.value = '';
   kindField.value = 'https';
@@ -171,6 +174,10 @@ export const openEdit = (button) => {
   }
   title.textContent = tr('monitorEditTitle', monitorEditTitleFallback);
   idField.value = button.dataset.id || '';
+  if (updatedAtField) {
+    // The server refuses the save when the monitor changed after this dialog was opened.
+    updatedAtField.value = button.dataset.updatedAt || '';
+  }
   nameField.value = button.dataset.name || '';
   groupField.value = button.dataset.group || '';
   kindField.value = button.dataset.kind || 'https';

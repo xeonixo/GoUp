@@ -17,18 +17,32 @@ const clockFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', min
 let liveDataAt = Date.now();
 // A reconnect gets no change messages for the gap, so the next open reloads everything.
 let resyncOnOpen = false;
+// Once the session ended the page is stale for good; the banner then offers the login.
+let sessionExpired = false;
 
 const showStalenessBanner = (visible) => {
   const banner = document.getElementById('live-staleness');
   if (!(banner instanceof HTMLElement)) {
     return;
   }
-  if (!visible) {
+  if (!visible && !sessionExpired) {
     banner.hidden = true;
     banner.textContent = '';
     return;
   }
-  banner.textContent = tr('liveStale', 'No connection · data from {time}', { time: clockFormatter.format(new Date(liveDataAt)) });
+  const time = clockFormatter.format(new Date(liveDataAt));
+  if (sessionExpired) {
+    banner.replaceChildren(document.createTextNode(`${tr('liveSessionExpired', 'Session expired · data from {time}', { time })} `));
+    const link = document.createElement('a');
+    link.href = `${appBase}login`;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = tr('liveLogin', 'Log in again');
+    banner.appendChild(link);
+    banner.hidden = false;
+    return;
+  }
+  banner.textContent = tr('liveStale', 'No connection · data from {time}', { time });
   banner.hidden = false;
 };
 
@@ -156,7 +170,13 @@ export const connectLiveUpdates = () => {
       const payload = JSON.parse(event.data);
       if (payload?.type === 'session_expired') {
         S.liveUpdatesEnabled = false;
-        window.location.href = `${appBase}login`;
+        sessionExpired = true;
+        document.dispatchEvent(new CustomEvent('goup:session-expired'));
+        // An open dialog keeps its input; the banner and the dialog offer the login instead.
+        if (!hasOpenDialog()) {
+          window.location.href = `${appBase}login`;
+        }
+        showStalenessBanner(true);
         return;
       }
       if (payload?.type === 'refresh') {

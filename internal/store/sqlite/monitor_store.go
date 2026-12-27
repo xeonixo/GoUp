@@ -49,7 +49,13 @@ type CreateMonitorParams struct {
 type UpdateMonitorParams struct {
 	ID int64
 	CreateMonitorParams
+	// ExpectedUpdatedAt turns the update into a compare-and-set: when the stored monitor changed
+	// after it was loaded, the save is refused with ErrMonitorChanged. Zero skips the check.
+	ExpectedUpdatedAt time.Time
 }
+
+// ErrMonitorChanged means another edit was saved between loading and saving the monitor.
+var ErrMonitorChanged = errors.New("monitor was changed since it was loaded")
 
 func (s *Store) CreateMonitor(ctx context.Context, params CreateMonitorParams) (int64, error) {
 	params.Kind = monitor.NormalizeKind(string(params.Kind))
@@ -117,7 +123,7 @@ func (s *Store) UpdateMonitor(ctx context.Context, params UpdateMonitorParams) e
 	if err := s.ensureMonitorGroupExists(ctx, strings.TrimSpace(params.Group)); err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `
+	query := `
 UPDATE monitors
 SET
     name = ?,
@@ -151,8 +157,8 @@ SET
         WHEN ? = 1 AND enabled = 0 AND (last_heartbeat_at IS NULL OR last_heartbeat_at <= ?) THEN 1
         ELSE last_heartbeat_ok END,
     updated_at = ?
-WHERE id = ?
-`,
+WHERE id = ?`
+	args := []any{
 		params.Name,
 		strings.TrimSpace(params.Group),
 		executorKind,
@@ -182,7 +188,12 @@ WHERE id = ?
 		now.Add(-monitor.HeartbeatDeadline(monitor.Monitor{Interval: params.Interval, Timeout: params.Timeout})),
 		now,
 		params.ID,
-	)
+	}
+	if !params.ExpectedUpdatedAt.IsZero() {
+		query += " AND updated_at = ?"
+		args = append(args, params.ExpectedUpdatedAt)
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("update monitor: %w", err)
 	}
@@ -192,11 +203,20 @@ WHERE id = ?
 		return fmt.Errorf("update monitor rows affected: %w", err)
 	}
 	if affected == 0 {
+		if !params.ExpectedUpdatedAt.IsZero() && s.monitorExists(ctx, params.ID) {
+			return ErrMonitorChanged
+		}
 		return sql.ErrNoRows
 	}
 
 	s.bumpDashboardRevision()
 	return nil
+}
+
+// monitorExists tells a version conflict from a monitor that was deleted meanwhile.
+func (s *Store) monitorExists(ctx context.Context, id int64) bool {
+	var one int
+	return s.db.QueryRowContext(ctx, `SELECT 1 FROM monitors WHERE id = ?`, id).Scan(&one) == nil
 }
 
 // DeleteMonitor removes a monitor with its history. That can be hundreds of

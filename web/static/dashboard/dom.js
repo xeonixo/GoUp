@@ -11,6 +11,7 @@ export const groupCancelButton = document.getElementById('group-cancel');
 export const groupResetButton = document.getElementById('group-reset-icon');
 export const title = document.getElementById('monitor-modal-title');
 export const idField = document.getElementById('monitor-id');
+export const updatedAtField = document.getElementById('monitor-updated-at');
 export const groupModalTitle = document.getElementById('group-modal-title');
 export const groupNameField = document.getElementById('group-name-field');
 export const groupIconSlugField = document.getElementById('group-icon-slug');

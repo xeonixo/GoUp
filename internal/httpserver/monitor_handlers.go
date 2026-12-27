@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"database/sql"
+	"errors"
 	"goup/internal/monitor"
 	store "goup/internal/store/sqlite"
 	"net"
@@ -419,18 +420,18 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 
 	appStore, err := s.appStore(r)
 	if err != nil {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Tenant konnte nicht aufgelöst werden"), http.StatusSeeOther)
+		s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Tenant konnte nicht aufgelöst werden"))
 		return
 	}
 
 	if err := r.ParseForm(); err != nil {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Formular konnte nicht gelesen werden"), http.StatusSeeOther)
+		s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Formular konnte nicht gelesen werden"))
 		return
 	}
 
 	form, errMsg := s.parseMonitorForm(r)
 	if errMsg != "" {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape(errMsg), http.StatusSeeOther)
+		s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape(errMsg))
 		return
 	}
 	monitorID, params, kind, executorOffline := form.id, form.params, form.params.Kind, form.executorOffline
@@ -439,13 +440,18 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 		err = appStore.UpdateMonitor(r.Context(), store.UpdateMonitorParams{
 			ID:                  monitorID,
 			CreateMonitorParams: params,
+			ExpectedUpdatedAt:   monitorUpdatedAtFromForm(r),
 		})
 		if err != nil {
-			if err == sql.ErrNoRows {
-				http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Monitor wurde nicht gefunden"), http.StatusSeeOther)
+			if errors.Is(err, store.ErrMonitorChanged) {
+				s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Der Monitor wurde inzwischen von jemand anderem geändert. Lade die Seite neu und speichere deine Änderungen erneut."))
 				return
 			}
-			http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+			if err == sql.ErrNoRows {
+				s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Monitor wurde nicht gefunden"))
+				return
+			}
+			s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape(err.Error()))
 			return
 		}
 
@@ -453,13 +459,13 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 		if executorOffline {
 			notice = "Monitor aktualisiert. Die gewählte Remote-Node ist derzeit offline."
 		}
-		http.Redirect(w, r, s.tenantAppBase(r)+"?notice="+url.QueryEscape(notice), http.StatusSeeOther)
+		s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?notice="+url.QueryEscape(notice))
 		return
 	}
 
 	createdID, err := appStore.CreateMonitor(r.Context(), params)
 	if err != nil {
-		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape(err.Error()))
 		return
 	}
 	notice := monitorCreatedNotice(kind)
@@ -468,9 +474,22 @@ func (s *Server) handleSaveMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	if kind == monitor.KindHeartbeat {
 		// The ping URL only exists now: show it on the detail page right away.
-		http.Redirect(w, r, s.tenantAppBase(r)+"monitors/"+strconv.FormatInt(createdID, 10)+"?notice="+url.QueryEscape(notice), http.StatusSeeOther)
+		s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"monitors/"+strconv.FormatInt(createdID, 10)+"?notice="+url.QueryEscape(notice))
 		return
 	}
 
-	http.Redirect(w, r, s.tenantAppBase(r)+"?notice="+url.QueryEscape(notice), http.StatusSeeOther)
+	s.dashboardActionRedirect(w, r, s.tenantAppBase(r)+"?notice="+url.QueryEscape(notice))
+}
+
+// monitorUpdatedAtFromForm returns the version the dialog was opened with; zero skips the check.
+func monitorUpdatedAtFromForm(r *http.Request) time.Time {
+	raw := strings.TrimSpace(r.FormValue("updated_at"))
+	if raw == "" {
+		return time.Time{}
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed
 }
