@@ -252,7 +252,15 @@ func (s *Server) handleAdminTenantPurge(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := s.controlStore.PurgeTenant(r.Context(), tenantID); err != nil {
+	// Inactive first, so that no other request opens the database again.
+	err = s.controlStore.DeactivateTenant(r.Context(), tenantID)
+	if err == nil {
+		if closeErr := s.tenantStores.CloseTenant(tenantID); closeErr != nil {
+			s.logger.Warn("close store of purged tenant failed", "tenant_id", tenantID, "error", closeErr)
+		}
+		err = s.controlStore.PurgeTenant(r.Context(), tenantID)
+	}
+	if err != nil {
 		s.logger.Error("purge tenant failed", "tenant_id", tenantID, "error", err)
 		http.Redirect(w, r, "/admin/tenants?error="+url.QueryEscape("Tenant konnte nicht restlos gelöscht werden"), http.StatusSeeOther)
 		return

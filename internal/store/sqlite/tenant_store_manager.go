@@ -105,6 +105,25 @@ func (m *TenantStoreManager) Close() error {
 	return firstErr
 }
 
+// CloseTenant closes the store of a tenant that is about to be purged. SQLite
+// deletes the WAL by name when it closes, so a store closed after the purge
+// could take the WAL of a new tenant with the same slug.
+func (m *TenantStoreManager) CloseTenant(tenantID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if tenantID == m.defaultTenantID && m.defaultStore != nil {
+		store := m.defaultStore
+		m.defaultStore = nil
+		return store.Close()
+	}
+	store, ok := m.stores[tenantID]
+	if !ok {
+		return nil
+	}
+	delete(m.stores, tenantID)
+	return store.Close()
+}
+
 // The control plane remembers which database file each tenant has used, so that
 // a lost file is not mistaken for a tenant that has never been opened.
 func tenantDBSettingKey(tenantID int64) string { return fmt.Sprintf("tenant_db:%d", tenantID) }
