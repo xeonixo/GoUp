@@ -270,7 +270,7 @@ func (s *Server) handleCheckMonitorNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.runMonitorCheckNow(r.Context(), appStore, id)
+	result, err := s.runMonitorCheckNow(r.Context(), appStore, s.monitorCheckTenantID(r), id)
 	if err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):

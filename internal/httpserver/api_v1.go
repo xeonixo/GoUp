@@ -493,7 +493,7 @@ func (s *Server) handleAPIV1CheckMonitorNow(w http.ResponseWriter, r *http.Reque
 		writeAPIError(w, http.StatusInternalServerError, "unable to resolve tenant")
 		return
 	}
-	result, err := s.runMonitorCheckNow(r.Context(), appStore, id)
+	result, err := s.runMonitorCheckNow(r.Context(), appStore, s.monitorCheckTenantID(r), id)
 	if err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -516,12 +516,23 @@ func (s *Server) handleAPIV1CheckMonitorNow(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// monitorCheckTenantID resolves the tenant whose notifier set a manual check uses.
+func (s *Server) monitorCheckTenantID(r *http.Request) int64 {
+	if tenantID := tenantIDFromRequest(r); tenantID > 0 {
+		return tenantID
+	}
+	if currentUser := s.currentUser(r); currentUser != nil && currentUser.TenantID > 0 {
+		return currentUser.TenantID
+	}
+	return s.defaultTenant.ID
+}
+
 var (
 	errRemoteCheckDisabled    = errors.New("manual checks are disabled for remote-node monitors")
 	errUnsupportedMonitorKind = errors.New("monitor kind is not supported")
 )
 
-func (s *Server) runMonitorCheckNow(ctx context.Context, appStore *store.Store, id int64) (monitor.Result, error) {
+func (s *Server) runMonitorCheckNow(ctx context.Context, appStore *store.Store, tenantID, id int64) (monitor.Result, error) {
 	snap, err := appStore.GetMonitorSnapshot(ctx, id)
 	if err != nil {
 		return monitor.Result{}, err
@@ -536,6 +547,21 @@ func (s *Server) runMonitorCheckNow(ctx context.Context, appStore *store.Store, 
 	runCtx, cancel := context.WithTimeout(ctx, effectiveMonitorCheckTimeout(snap.Monitor.Timeout)+monitorCheckTimeoutGrace)
 	result := checker.Check(runCtx, snap.Monitor)
 	cancel()
+	// The manual result goes through the same dispatcher as the runner: a "check now" that sees
+	// the outage must announce it (and open the incident, honour mute, maintenance and
+	// reminders). Saving the state directly left the next scheduled check with down == down, so
+	// the alert was lost for good.
+	if tenantID > 0 {
+		if dispatcher, err := s.heartbeatDispatcher(ctx, appStore, tenantID); err != nil {
+			s.logger.Warn("build notifiers for manual monitor check failed", "monitor_id", id, "tenant_id", tenantID, "error", err)
+		} else if !dispatcher.ProcessResult(ctx, snap, result) {
+			return monitor.Result{}, fmt.Errorf("unable to store check result")
+		} else {
+			return result, nil
+		}
+	}
+	// Without a tenant notifier set the result is still recorded, as before.
+	//
 	// The manual check shares the per-monitor dispatch lock with the runner and the
 	// heartbeat path, and applies the same freshness gate before writing state, so a
 	// manual result cannot overwrite the state of a newer scheduled result or reopen
