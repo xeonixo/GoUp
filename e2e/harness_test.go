@@ -494,7 +494,8 @@ func (u *ui) checkPage() {
 	}
 }
 
-// checkWidths loads a page on a phone and on a desktop and checks that it does not scroll sideways.
+// checkWidths loads a page on a phone and on a desktop and checks that it does not scroll sideways
+// and that the contrast is sufficient in both themes.
 func (u *ui) checkWidths(paths ...string) {
 	u.t.Helper()
 	for _, width := range []int64{390, 1280} {
@@ -511,6 +512,7 @@ func (u *ui) checkWidths(paths ...string) {
 			if overflow != "" {
 				u.t.Errorf("%s overflows at %dpx: %s", path, width, overflow)
 			}
+			u.checkContrast()
 		}
 	}
 }

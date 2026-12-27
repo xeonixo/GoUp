@@ -65,6 +65,7 @@ func TestSmoke(t *testing.T) {
 		if match == nil {
 			u.t.Fatal("no setup token in the server log")
 		}
+		u.checkContrast()
 		u.fill("#setup_token", match[1])
 		u.fill("#username", "root")
 		u.fill("#password", adminPassword)
@@ -121,6 +122,7 @@ func TestSmoke(t *testing.T) {
 		if u.path() != "/smoke/login" || !u.has(".notice.error") {
 			u.t.Fatal("a wrong password must stay on the login page and show an error")
 		}
+		u.checkContrast() // of the error, too
 		u.fill("#username", "alice")
 		u.fill("#password", userPassword)
 		u.clickNav(submit)
@@ -133,6 +135,7 @@ func TestSmoke(t *testing.T) {
 		eval[string](u, `document.getElementById("open-create-monitor").focus(), ""`)
 		u.key(kb.Enter)
 		u.waitFor(`document.getElementById("monitor-modal").open && document.getElementById("monitor-modal").contains(document.activeElement)`)
+		u.checkContrast()
 		controls := eval[int](u, `document.querySelectorAll("#monitor-modal :is(input, select, button, summary)").length`)
 		for range controls { // enough to go around at least once
 			u.key(kb.Tab)
@@ -235,6 +238,17 @@ func TestSmoke(t *testing.T) {
 		u.waitStatus("Smoke Job", "UP") // arrives over the live connection, without a reload
 	})
 
+	u.step(t, "keyboard on the dashboard", func() {
+		u.open("/smoke/")
+		u.click(`document.getElementById("open-create-monitor")`)
+		u.click(`document.querySelector("#monitor-kind-rail input[value=heartbeat]").closest("label")`)
+		u.fill("#monitor-name", "Other Job")
+		u.fill("#monitor-group", "Other")
+		u.clickNav(`document.getElementById("monitor-submit")`)
+		u.noError()
+		u.checkDashboardKeys("Smoke Edited", "Smoke Job")
+	})
+
 	u.step(t, "language and theme", func() {
 		headings := map[string]string{}
 		for _, lang := range []string{"de", "en"} {
@@ -289,9 +303,16 @@ func TestSmoke(t *testing.T) {
 	u.step(t, "all pages at 390 and 1280 px", func() {
 		u.open("/smoke/settings/profile")
 		pages := append(u.links(".settings-nav"),
-			"/smoke/", detail, "/smoke/status", "/smoke/state-events", "/smoke/notification-events", "/smoke/monitors/import")
+			"/smoke/", detail, "/smoke/status", "/offline", "/smoke/state-events", "/smoke/notification-events", "/smoke/monitors/import")
 		slices.Sort(pages)
 		u.checkWidths(slices.Compact(pages)...)
+		u.open("/smoke/settings/profile") // still 1280 px wide; Tab reaches every kind of field here
+		u.checkFocus(80, false)
+		u.checkFocus(80, true)
+		u.open("/smoke/monitors/import")
+		u.fill("#import-paste", `{"version":1,"monitors":[{"name":"Imported","kind":"https","target":"https://example.com","interval_seconds":60,"timeout_seconds":10}]}`)
+		u.clickNav(submit) // the preview is a table of fields; opening it checks their names
+		u.checkContrast()
 		u.wait("service worker", `navigator.serviceWorker.controller ? "" : "no active service worker"`)
 	})
 
