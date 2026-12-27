@@ -47,11 +47,19 @@ func (s *Store) DeleteMonitorGroup(ctx context.Context, groupName string) error 
 	if affected == 0 {
 		return sql.ErrNoRows
 	}
+	// A later group with the same name must not inherit these. A window without targets covers nothing.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM maintenance_window_targets WHERE target_type = 'group' AND TRIM(group_name) = ?`, groupName); err != nil {
+		return fmt.Errorf("delete maintenance targets of group: %w", err)
+	}
+	if err := replaceRouteGroup(ctx, tx, groupName, ""); err != nil {
+		return err
+	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit delete monitor group transaction: %w", err)
 	}
 
+	s.invalidateMaintenanceCache()
 	s.bumpDashboardRevision()
 	return nil
 }
@@ -218,9 +226,18 @@ FROM monitor_groups WHERE name = ?
 	); err != nil {
 		return fmt.Errorf("delete old group: %w", err)
 	}
+	if _, err = tx.ExecContext(ctx,
+		`UPDATE maintenance_window_targets SET group_name = ? WHERE target_type = 'group' AND TRIM(group_name) = ?`, newName, oldName,
+	); err != nil {
+		return fmt.Errorf("rename group in maintenance targets: %w", err)
+	}
+	if err := replaceRouteGroup(ctx, tx, oldName, newName); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.invalidateMaintenanceCache()
 	s.bumpDashboardRevision()
 	return nil
 }

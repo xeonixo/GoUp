@@ -1398,6 +1398,7 @@
   "settings.maintenance.field_timezone": "Timezone",
   "settings.maintenance.export_ics": "Download .ics",
   "settings.maintenance.error_timezone": "Enter a valid IANA timezone (e.g. Europe/Berlin)",
+  "settings.maintenance.no_targets": "No target left. This window covers nothing.",
   "settings.status_page.announce_hours": "Maintenance announce lead time (hours)",
   "settings.status_page.announce_hours_hint": "Upcoming maintenance windows are listed on the public page this many hours ahead (default 24).",
   "settings.status_page.custom_css": "Custom CSS (optional)",

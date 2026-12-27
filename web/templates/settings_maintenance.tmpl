@@ -41,7 +41,7 @@
               {{if ne .Recurrence "none"}}<br><span class="muted compact">{{index $.Translations (printf "settings.maintenance.recurrence_%s" .Recurrence)}}</span>{{end}}
             </div></td>
             <td data-label="{{index $.Translations "settings.maintenance.col_scope"}}">
-              {{if eq .Scope "all"}}{{index $.Translations "settings.maintenance.scope_all"}}{{else}}{{.Targets}}{{end}}
+              {{if eq .Scope "all"}}{{index $.Translations "settings.maintenance.scope_all"}}{{else if .Targets}}{{.Targets}}{{else}}<span class="muted">{{index $.Translations "settings.maintenance.no_targets"}}</span>{{end}}
             </td>
             <td class="table-actions">
               <div class="admin-actions-inline admin-desktop-only">

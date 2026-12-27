@@ -26,6 +26,9 @@ type Route struct {
 	MonitorIDs []int64     `json:"monitor_ids,omitempty"`
 	Severities []string    `json:"severities,omitempty"`
 	QuietHours *QuietHours `json:"quiet_hours,omitempty"`
+	// MatchNone is set when the last target of the filter was deleted. Without it the empty
+	// filter would match all monitors.
+	MatchNone bool `json:"match_none,omitempty"`
 }
 
 // QuietHours suppresses deliveries while local time in TZ is inside [Start, End).
@@ -92,7 +95,7 @@ func (r Route) matchesTarget(monitorGroup string, monitorID int64) bool {
 	groups := normalizeStrings(r.Groups, false)
 	ids := uniqueIDs(r.MonitorIDs)
 	if len(groups) == 0 && len(ids) == 0 {
-		return true
+		return !r.MatchNone
 	}
 	groupHit := false
 	if len(groups) > 0 {
@@ -234,11 +237,11 @@ func normalizeStrings(values []string, lower bool) []string {
 		if lower {
 			v = strings.ToLower(v)
 		}
-		key := strings.ToLower(v)
-		if _, ok := seen[key]; ok {
+		// Group names are case-sensitive: "Web" and "web" are two groups.
+		if _, ok := seen[v]; ok {
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[v] = struct{}{}
 		out = append(out, v)
 	}
 	if len(out) == 0 {

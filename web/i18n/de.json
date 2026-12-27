@@ -1398,6 +1398,7 @@
   "settings.maintenance.field_timezone": "Zeitzone",
   "settings.maintenance.export_ics": ".ics herunterladen",
   "settings.maintenance.error_timezone": "Eine gültige IANA-Zeitzone angeben (z. B. Europe/Berlin)",
+  "settings.maintenance.no_targets": "Kein Ziel mehr vorhanden. Dieses Fenster gilt für keinen Monitor.",
   "settings.status_page.announce_hours": "Vorlauf für Wartungsankündigung (Stunden)",
   "settings.status_page.announce_hours_hint": "Geplante Wartungsfenster erscheinen auf der öffentlichen Seite so viele Stunden im Voraus (Standard 24).",
   "settings.status_page.custom_css": "Eigenes CSS (optional)",

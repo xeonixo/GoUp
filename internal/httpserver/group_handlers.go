@@ -38,6 +38,7 @@ func (s *Server) handleSaveGroup(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, s.redirectDashboardPath(r, strings.TrimSpace(r.FormValue("trend")), "", "Gruppe konnte nicht umbenannt werden: "+err.Error()), http.StatusSeeOther)
 			return
 		}
+		s.statusCache.invalidate()
 		groupName = newGroupName
 	}
 	iconRef := normalizeGroupIconReference(strings.TrimSpace(r.FormValue("icon_slug")))
@@ -90,6 +91,7 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.redirectDashboardPath(r, strings.TrimSpace(r.FormValue("trend")), "", "Gruppe konnte nicht gelöscht werden"), http.StatusSeeOther)
 		return
 	}
+	s.statusCache.invalidate()
 	http.Redirect(w, r, s.redirectDashboardPath(r, strings.TrimSpace(r.FormValue("trend")), "Gruppe inkl. Monitore gelöscht", ""), http.StatusSeeOther)
 }
 
