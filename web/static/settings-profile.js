@@ -49,6 +49,51 @@
     });
 
     syncNotifierState();
+
+    // "Save and test" keeps the card and everything typed: the result appears in the card
+    // instead of a redirect that would reload the stored (older) state.
+    const testButton = matrixCard?.querySelector('button[formaction*="/notifiers/matrix/test"]');
+    const testResult = document.getElementById('matrix-test-result');
+    const showResult = (message, isError) => {
+      if (!testResult) {
+        return;
+      }
+      testResult.textContent = message;
+      testResult.classList.toggle('error', isError);
+      testResult.classList.toggle('success', !isError);
+      testResult.hidden = !message;
+    };
+    if (testButton instanceof HTMLButtonElement && testResult && typeof window.fetch === 'function') {
+      testButton.addEventListener('click', async (event) => {
+        const form = testButton.form;
+        if (!(form instanceof HTMLFormElement)) {
+          return;
+        }
+        event.preventDefault();
+        testButton.disabled = true;
+        showResult('', true);
+        try {
+          const response = await fetch(testButton.getAttribute('formaction'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              Accept: 'application/json'
+            },
+            body: new URLSearchParams(new FormData(form)).toString()
+          });
+          const payload = await response.json().catch(() => null);
+          if (!response.ok || !payload || payload.ok === false) {
+            showResult(payload?.error || testButton.dataset.testError || 'Failed', true);
+          } else {
+            showResult(payload.notice || '', false);
+          }
+        } catch (_) {
+          showResult(testButton.dataset.testError || 'Failed', true);
+        } finally {
+          testButton.disabled = false;
+        }
+      });
+    }
   });
 })();
 

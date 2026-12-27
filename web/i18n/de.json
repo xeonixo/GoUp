@@ -512,7 +512,7 @@
   "admin.dashboard.total_tenants": "Tenants gesamt",
   "admin.dashboard.total_monitors": "Monitore",
   "admin.dashboard.total_remote_nodes": "Remote Nodes",
-  "admin.dashboard.smtp.test_button": "Verbindung testen",
+  "admin.dashboard.smtp.test_button": "Speichern und testen",
   "admin.system.nav": "System",
   "admin.system.title": "System",
   "admin.system.refresh": "Aktualisieren",
@@ -1486,5 +1486,10 @@
   "channel_alert.broken.text": "Seit {since} ist über {channel} keine Benachrichtigung mehr angekommen. Bisher fehlgeschlagen: {count}. Dir können Alarme entgehen.\nLetzter Fehler: {error}\nSende nach der Behebung in GoUp eine Testnachricht. Diese Warnung kommt täglich, bis der Kanal funktioniert.",
   "channel_alert.recovered.title": "{channel} stellt wieder Benachrichtigungen zu",
   "channel_alert.recovered.text": "Der Kanal war seit {since} gestört. Benachrichtigungen aus dieser Zeit werden nicht nachgeholt.",
-  "channel_alert.link": "Benachrichtigungen anzeigen"
+  "channel_alert.link": "Benachrichtigungen anzeigen",
+  "flash.smtp_saved_and_test_sent": "SMTP-Einstellungen gespeichert. SMTP-Test erfolgreich versendet",
+  "flash.smtp_saved_test_failed": "SMTP-Einstellungen gespeichert, aber SMTP-Test fehlgeschlagen: {details}",
+  "flash.notification_saved_test_failed": "Gespeichert, aber Testversand fehlgeschlagen. Details stehen im Server-Log.",
+  "flash.notification_saved_test_sent": "Gespeichert. Testversand erfolgreich.",
+  "settings.notifications.matrix.test_button": "Speichern und testen"
 }

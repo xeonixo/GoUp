@@ -512,7 +512,7 @@
   "admin.dashboard.total_tenants": "Total Tenants",
   "admin.dashboard.total_monitors": "Monitors",
   "admin.dashboard.total_remote_nodes": "Remote Nodes",
-  "admin.dashboard.smtp.test_button": "Test connection",
+  "admin.dashboard.smtp.test_button": "Save and test",
   "admin.system.nav": "System",
   "admin.system.title": "System",
   "admin.system.refresh": "Refresh",
@@ -1486,5 +1486,10 @@
   "channel_alert.broken.text": "No notification has arrived through {channel} since {since}. Failed so far: {count}. You may be missing alerts.\nLast error: {error}\nAfter fixing it, send a test message in GoUp. This warning repeats every day until the channel works.",
   "channel_alert.recovered.title": "{channel} delivers notifications again",
   "channel_alert.recovered.text": "The channel had been broken since {since}. Notifications from that time are not sent again.",
-  "channel_alert.link": "Show notifications"
+  "channel_alert.link": "Show notifications",
+  "flash.smtp_saved_and_test_sent": "SMTP settings saved. Test message sent successfully",
+  "flash.smtp_saved_test_failed": "SMTP settings saved, but the test message failed: {details}",
+  "flash.notification_saved_test_failed": "Saved, but the test message failed. Details are in the server log.",
+  "flash.notification_saved_test_sent": "Saved. Test message sent successfully.",
+  "settings.notifications.matrix.test_button": "Save and test"
 }

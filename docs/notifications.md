@@ -8,6 +8,8 @@ Email delivery is configured in the admin UI by the control-plane admin.
 
 GoUp sends notifications to tenant users who have email notifications enabled.
 
+**Save and test** stores the SMTP settings shown in the form and then sends a test message with that saved configuration. If the message fails, the settings are still stored and the page says so.
+
 ## Matrix
 
 Each user can configure Matrix settings in their profile at `/{tenantSlug}/settings/profile`, including:
@@ -15,6 +17,8 @@ Each user can configure Matrix settings in their profile at `/{tenantSlug}/setti
 - homeserver URL
 - room ID
 - access token
+
+**Save and test** in the profile stores the Matrix fields shown in the form and then sends a test message with that saved configuration, so the page keeps your input when the test fails.
 
 GoUp keeps one message per outage: reminders and the recovery edit the original alert. Matrix clients normally do not notify about edits, so only the first alert makes a sound. Use another channel as well if you rely on being notified about reminders or recoveries.
 

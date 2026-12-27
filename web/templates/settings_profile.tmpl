@@ -111,7 +111,8 @@
             <span>{{index $.Translations "settings.notifications.matrix.enabled"}}</span>
           </label>
           <div class="form-actions">
-            <button type="submit" class="button button-secondary button-small" formaction="{{$.AppBase}}settings/profile/notifiers/matrix/test" formmethod="POST">{{index $.Translations "settings.notifications.test_button"}}</button>
+            <button type="submit" class="button button-secondary button-small" formaction="{{$.AppBase}}settings/profile/notifiers/matrix/test" formmethod="POST" data-test-error="{{index $.Translations "flash.notification_test_failed_see_log"}}">{{index $.Translations "settings.notifications.matrix.test_button"}}</button>
+            <p class="notice compact" id="matrix-test-result" role="status" aria-live="polite" hidden></p>
           </div>
         </section>
 

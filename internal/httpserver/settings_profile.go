@@ -2,8 +2,10 @@ package httpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"goup/internal/auth"
 	matrixnotify "goup/internal/notify/matrix"
 	store "goup/internal/store/sqlite"
 	"net/http"
@@ -175,32 +177,97 @@ func (s *Server) handleSettingsProfileNotifierTest(w http.ResponseWriter, r *htt
 
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
 	if !s.allowNotifierTest(user.TenantID, user.UserID, time.Now()) {
-		http.Redirect(w, r, s.tenantAppBase(r)+"settings/profile?error="+url.QueryEscape("Bitte kurz warten, bevor ein weiterer Test gesendet wird"), http.StatusSeeOther)
+		s.profileTestOutcome(w, r, "", "Bitte kurz warten, bevor ein weiterer Test gesendet wird")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
 	var err error
+	savedFirst := false
 	switch kind {
 	case "email":
 		err = s.sendProfileEmailTest(ctx, r, user.TenantID, user.UserID)
 	case "matrix":
+		// Save first and test the stored values: the redirect afterwards shows what was saved,
+		// and a channel warning must not be cleared by a configuration that is not in use.
+		if saveErr := s.saveProfileMatrixFromForm(r, user); saveErr != nil {
+			s.logger.Warn("settings profile save matrix for test failed", "tenant_id", user.TenantID, "user_id", user.UserID, "error", saveErr)
+			s.profileTestOutcome(w, r, "", saveErr.Error())
+			return
+		}
+		savedFirst = true
 		err = s.sendProfileMatrixTest(ctx, r, user.TenantID, user.UserID)
 	default:
-		http.Redirect(w, r, s.tenantAppBase(r)+"settings/profile?error="+url.QueryEscape("Unbekannter Benachrichtigungskanal"), http.StatusSeeOther)
+		s.profileTestOutcome(w, r, "", "Unbekannter Benachrichtigungskanal")
 		return
 	}
 	if err != nil {
 		s.logger.Warn("settings profile notification test failed", "tenant_id", user.TenantID, "user_id", user.UserID, "kind", kind, "error", err)
 		// Details are only logged; upstream errors may reveal internal hosts.
-		http.Redirect(w, r, s.tenantAppBase(r)+"settings/profile?error="+url.QueryEscape("Testversand fehlgeschlagen. Details stehen im Server-Log."), http.StatusSeeOther)
+		message := "Testversand fehlgeschlagen. Details stehen im Server-Log."
+		if savedFirst {
+			message = "Gespeichert, aber Testversand fehlgeschlagen. Details stehen im Server-Log."
+		}
+		s.profileTestOutcome(w, r, "", message)
 		return
 	}
 
 	s.markChannelWorking(r, kind, 0)
 	s.writeAudit(r, "tenant.notification.test", "tenant", user.TenantID, fmt.Sprintf("user_id=%d kind=%s", user.UserID, kind))
-	http.Redirect(w, r, s.tenantAppBase(r)+"settings/profile?notice="+url.QueryEscape("Testversand erfolgreich"), http.StatusSeeOther)
+	notice := "Testversand erfolgreich"
+	if savedFirst {
+		notice = "Gespeichert. Testversand erfolgreich."
+	}
+	s.profileTestOutcome(w, r, notice, "")
+}
+
+// profileTestOutcome finishes a notification test. Plain form posts go back to the profile page
+// with a flash message; fetch requests (Accept: application/json) get the same outcome as JSON so
+// the card keeps the typed values.
+func (s *Server) profileTestOutcome(w http.ResponseWriter, r *http.Request, notice, errText string) {
+	target := s.tenantAppBase(r) + "settings/profile"
+	if errText != "" {
+		target += "?error=" + url.QueryEscape(errText)
+	} else if notice != "" {
+		target += "?notice=" + url.QueryEscape(notice)
+	}
+	if !strings.Contains(r.Header.Get("Accept"), "application/json") {
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	translations := s.translationsForLanguage(s.requestLanguage(r))
+	errMessage := localizeFlashMessage(translations, errText)
+	status := http.StatusOK
+	if errMessage != "" {
+		status = http.StatusUnprocessableEntity
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":     errMessage == "",
+		"notice": localizeFlashMessage(translations, notice),
+		"error":  errMessage,
+	})
+}
+
+// saveProfileMatrixFromForm stores the Matrix card of the profile exactly like the save button,
+// so a following test message uses the configuration that is in use.
+func (s *Server) saveProfileMatrixFromForm(r *http.Request, user *auth.UserSession) error {
+	homeserverURL := strings.TrimSpace(r.FormValue("matrix_homeserver_url"))
+	if homeserverURL != "" {
+		if err := s.validateIntegrationURL(homeserverURL); err != nil {
+			return fmt.Errorf("Ungültige Matrix-Homeserver-URL: %w", err)
+		}
+	}
+	err := s.controlStore.SaveUserNotificationSettings(r.Context(), user.TenantID, user.UserID,
+		r.FormValue("email_enabled") == "on", r.FormValue("matrix_enabled") == "on",
+		homeserverURL, strings.TrimSpace(r.FormValue("matrix_room_id")), strings.TrimSpace(r.FormValue("matrix_access_token")))
+	if err != nil {
+		s.logger.Warn("settings profile save matrix failed", "tenant_id", user.TenantID, "user_id", user.UserID, "error", err)
+		return fmt.Errorf("Benachrichtigungen konnten nicht gespeichert werden")
+	}
+	return nil
 }
 
 // markChannelWorking ends a "channel is broken" warning after a successful test message.
@@ -241,22 +308,13 @@ func (s *Server) sendProfileEmailTest(ctx context.Context, r *http.Request, tena
 }
 
 func (s *Server) sendProfileMatrixTest(ctx context.Context, r *http.Request, tenantID, userID int64) error {
-	homeserverURL := strings.TrimSpace(strings.TrimRight(r.FormValue("matrix_homeserver_url"), "/"))
-	roomID := strings.TrimSpace(r.FormValue("matrix_room_id"))
-	accessToken := strings.TrimSpace(r.FormValue("matrix_access_token"))
-	if accessToken == "" {
-		settings, err := s.controlStore.GetUserNotificationSettings(ctx, tenantID, userID)
-		if err != nil {
-			return fmt.Errorf("Matrix-Konfiguration konnte nicht geladen werden")
-		}
-		if homeserverURL == "" {
-			homeserverURL = strings.TrimSpace(settings.MatrixHomeserver)
-		}
-		if roomID == "" {
-			roomID = strings.TrimSpace(settings.MatrixRoomID)
-		}
-		accessToken = strings.TrimSpace(settings.MatrixAccessToken)
+	settings, err := s.controlStore.GetUserNotificationSettings(ctx, tenantID, userID)
+	if err != nil {
+		return fmt.Errorf("Matrix-Konfiguration konnte nicht geladen werden")
 	}
+	homeserverURL := strings.TrimSpace(strings.TrimRight(settings.MatrixHomeserver, "/"))
+	roomID := strings.TrimSpace(settings.MatrixRoomID)
+	accessToken := strings.TrimSpace(settings.MatrixAccessToken)
 	if homeserverURL == "" || roomID == "" || accessToken == "" {
 		return fmt.Errorf("Matrix Homeserver, Room ID und Access Token sind erforderlich")
 	}
