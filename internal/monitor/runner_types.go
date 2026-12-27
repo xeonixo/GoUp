@@ -43,6 +43,15 @@ type MaintenanceChecker interface {
 	ActiveMaintenance(ctx context.Context, monitorID int64, group string, now time.Time) bool
 }
 
+// DeliveredNotificationChecker is optionally implemented by stores that can tell whether a
+// notification for a monitor and endpoint was already delivered after a given time. The
+// dispatcher uses it to keep the retry queue in order: a stale transition is never delivered
+// after a newer message has already reached the channel (e.g. a recovery that went out while
+// the original DOWN alert was still queued for retry).
+type DeliveredNotificationChecker interface {
+	HasDeliveredNotificationSince(ctx context.Context, monitorID, endpointID int64, eventType string, after time.Time) (bool, error)
+}
+
 type Checker interface {
 	Check(ctx context.Context, item Monitor) Result
 }

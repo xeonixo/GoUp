@@ -57,11 +57,11 @@ func Build(ctx context.Context, controlStore *store.ControlPlaneStore, appStore 
 	var matrix, email, push monitor.Notifier
 	if opts.AdminOnly {
 		push = webpushnotify.NewTenantAdminNotifier(sender, controlStore, appStore, pushID, opts.TenantID, opts.TenantSlug)
-		matrix = matrixnotify.NewTenantAdminNotifier(controlStore, matrixID, opts.TenantID)
+		matrix = matrixnotify.NewTenantAdminNotifier(controlStore, appStore, matrixID, opts.TenantID)
 		email = emailnotify.NewTenantAdminNotifier(controlStore, emailID, opts.TenantID, opts.BaseURL, opts.TenantSlug)
 	} else {
 		push = webpushnotify.NewTenantNotifier(sender, controlStore, appStore, pushID, opts.TenantID, opts.TenantSlug)
-		matrix = matrixnotify.NewTenantNotifier(controlStore, matrixID, opts.TenantID)
+		matrix = matrixnotify.NewTenantNotifier(controlStore, appStore, matrixID, opts.TenantID)
 		email = emailnotify.NewNotifier(controlStore, emailID, opts.TenantID, opts.BaseURL, opts.TenantSlug)
 	}
 	statusPage := statuspagenotify.NewNotifier(controlStore, appStore, statusPageID, opts.BaseURL, opts.TenantSlug)

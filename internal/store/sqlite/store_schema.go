@@ -37,6 +37,9 @@ func (s *Store) initSchema(ctx context.Context) error {
 	if err := s.ensureNotificationRetriesTable(ctx); err != nil {
 		return err
 	}
+	if err := s.ensureMatrixMessageRefsTable(ctx); err != nil {
+		return err
+	}
 	if err := s.repairCorruptedHistoryTables(ctx); err != nil {
 		return err
 	}

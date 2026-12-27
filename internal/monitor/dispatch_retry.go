@@ -96,6 +96,14 @@ func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetr
 	if snapshot.LastResult != nil && snapshot.LastResult.Status != retry.Transition.Current {
 		return true, "superseded: monitor is now " + string(snapshot.LastResult.Status)
 	}
+	if checker, ok := d.store.(DeliveredNotificationChecker); ok {
+		newer, err := checker.HasDeliveredNotificationSince(ctx, retry.Transition.Monitor.ID, retry.EndpointID, retry.EventType, retry.Transition.CheckedAt)
+		if err != nil {
+			d.logger.Warn("check delivered notifications for retry failed", "retry_id", retry.ID, "error", err)
+		} else if newer {
+			return true, "superseded: a newer notification was already delivered"
+		}
+	}
 	if retry.Transition.Reminder {
 		now := d.now()
 		if snapshot.Monitor.IsMuted(now) {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"strings"
 	"sync"
-	"time"
 
 	"goup/internal/monitor"
 	store "goup/internal/store/sqlite"
@@ -65,20 +65,30 @@ func matrixText(translations map[string]string, key, fallback string) string {
 	return fallback
 }
 
+// MessageRefStore remembers which Matrix event announced a monitor's current
+// outage per notification target, so reminders and recovery can edit that
+// message instead of posting new ones. The tenant sqlite store implements it.
+type MessageRefStore interface {
+	MatrixMessageRef(ctx context.Context, monitorID, targetID int64) (string, error)
+	SetMatrixMessageRef(ctx context.Context, monitorID, targetID int64, eventID string) error
+	DeleteMatrixMessageRef(ctx context.Context, monitorID, targetID int64) error
+}
+
 type Notifier struct {
 	client       *Client
 	controlStore *store.ControlPlaneStore
+	refStore     MessageRefStore
 	tenantID     int64
 	endpointID   int64
 	adminOnly    bool
 }
 
-func NewTenantNotifier(controlStore *store.ControlPlaneStore, endpointID int64, tenantID int64) *Notifier {
-	return &Notifier{controlStore: controlStore, endpointID: endpointID, tenantID: tenantID}
+func NewTenantNotifier(controlStore *store.ControlPlaneStore, refStore MessageRefStore, endpointID int64, tenantID int64) *Notifier {
+	return &Notifier{controlStore: controlStore, refStore: refStore, endpointID: endpointID, tenantID: tenantID}
 }
 
-func NewTenantAdminNotifier(controlStore *store.ControlPlaneStore, endpointID int64, tenantID int64) *Notifier {
-	return &Notifier{controlStore: controlStore, endpointID: endpointID, tenantID: tenantID, adminOnly: true}
+func NewTenantAdminNotifier(controlStore *store.ControlPlaneStore, refStore MessageRefStore, endpointID int64, tenantID int64) *Notifier {
+	return &Notifier{controlStore: controlStore, refStore: refStore, endpointID: endpointID, tenantID: tenantID, adminOnly: true}
 }
 
 func (n *Notifier) Enabled() bool {
@@ -135,8 +145,8 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 			if !client.Enabled() {
 				continue
 			}
-			message := formatTransitionMessage(transition, target.PreferredLanguage)
-			if err := client.SendMessage(ctx, message); err != nil {
+			plain, formatted := formatTransitionMessage(transition, target.PreferredLanguage)
+			if err := n.deliver(ctx, client, transition, target.UserID, plain, formatted); err != nil {
 				sendErrors = append(sendErrors, fmt.Sprintf("user_id=%d: %v", target.UserID, err))
 			}
 		}
@@ -149,37 +159,158 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 	if n.client == nil {
 		return fmt.Errorf("matrix client is not initialized")
 	}
-	return n.client.SendMessage(ctx, formatTransitionMessage(transition, defaultMatrixLanguage))
+	plain, formatted := formatTransitionMessage(transition, defaultMatrixLanguage)
+	_, err := n.client.SendFormatted(ctx, plain, formatted)
+	return err
 }
 
-func formatTransitionMessage(transition monitor.Transition, language string) string {
+// deliver keeps one Matrix message per outage: a DOWN alert opens a new message
+// and is remembered per target; reminders and recoveries edit that message
+// instead of adding new ones. Without a usable ref (fresh start, failed initial
+// send, edit error) it falls back to a new message so nothing is lost.
+func (n *Notifier) deliver(ctx context.Context, client *Client, transition monitor.Transition, targetID int64, plain, formatted string) error {
+	monitorID := transition.Monitor.ID
+	isDownAlert := transition.Current == monitor.StatusDown && !transition.Reminder
+	leavingDown := transition.Previous == monitor.StatusDown && transition.Current != monitor.StatusDown
+	openRef := isDownAlert || transition.Reminder
+
+	if n.refStore != nil && monitorID > 0 && targetID > 0 && (transition.Reminder || leavingDown) {
+		eventID, refErr := n.refStore.MatrixMessageRef(ctx, monitorID, targetID)
+		if refErr != nil {
+			// Cannot tell whether an outage message exists: prefer a new message
+			// (visibility) over a possibly missed edit.
+			eventID = ""
+		}
+		if eventID != "" {
+			if err := client.EditFormatted(ctx, eventID, plain, formatted); err == nil {
+				if leavingDown {
+					if delErr := n.refStore.DeleteMatrixMessageRef(ctx, monitorID, targetID); delErr != nil {
+						return fmt.Errorf("delete matrix message ref: %w", delErr)
+					}
+				}
+				return nil
+			}
+			// Stale ref or rejected edit (e.g. after a restart or a room change):
+			// fall through and send a new message.
+		}
+	}
+
+	eventID, err := client.SendFormatted(ctx, plain, formatted)
+	if err != nil {
+		return err
+	}
+	if n.refStore != nil && eventID != "" && openRef && monitorID > 0 && targetID > 0 {
+		if err := n.refStore.SetMatrixMessageRef(ctx, monitorID, targetID, eventID); err != nil {
+			return fmt.Errorf("save matrix message ref: %w", err)
+		}
+	}
+	return nil
+}
+
+// matrixDetailLimit caps the result detail so long error blobs stay readable in
+// a chat room.
+const matrixDetailLimit = 300
+
+// formatTransitionMessage renders a transition for Matrix. It returns the
+// plain-text fallback and the HTML formatted body; user-controlled values are
+// HTML-escaped in the formatted body.
+func formatTransitionMessage(transition monitor.Transition, language string) (plain string, formatted string) {
 	tr := matrixTranslationsForLanguage(language)
-	headline := fmt.Sprintf("%s %s: %s → %s",
-		statusEmoji(transition.Current),
-		transition.Monitor.Name,
-		strings.ToUpper(string(transition.Previous)),
-		strings.ToUpper(string(transition.Current)),
-	)
+
+	name := transition.Monitor.Name
+	kind := strings.TrimSpace(string(transition.Monitor.Kind))
+	target := strings.TrimSpace(transition.Monitor.Target)
+	group := strings.TrimSpace(transition.Monitor.Group)
+	detail := truncateMatrixDetail(transition.ResultDetail)
+	checkedAt := transition.CheckedAt.Local().Format("2006-01-02 15:04")
+
+	headlineKey := "matrix.title.transition"
+	switch transition.Current {
+	case monitor.StatusDown:
+		headlineKey = "matrix.title.down"
+	case monitor.StatusUp:
+		headlineKey = "matrix.title.up"
+	case monitor.StatusDegraded:
+		headlineKey = "matrix.title.degraded"
+	case monitor.StatusUnknown:
+		headlineKey = "matrix.title.unknown"
+	}
+
+	headline := "status transition"
 	if transition.Reminder {
-		headline = strings.NewReplacer(
-			"{emoji}", "🔁",
-			"{name}", transition.Monitor.Name,
+		headline = matrixText(tr, "matrix.reminder.headline", "{emoji} {name}: still DOWN for {duration}")
+	} else {
+		headline = matrixText(tr, headlineKey, "{emoji} {name}: {previous} → {current}")
+	}
+
+	metaParts := make([]string, 0, 4)
+	if kind != "" {
+		metaParts = append(metaParts, kind)
+	}
+	if target != "" {
+		metaParts = append(metaParts, target)
+	}
+	if group != "" {
+		metaParts = append(metaParts, matrixText(tr, "matrix.group", "Group")+" "+group)
+	}
+	metaParts = append(metaParts, checkedAt)
+
+	expand := func(template, nameValue string) string {
+		emoji := statusEmoji(transition.Current)
+		if transition.Reminder {
+			emoji = "🔁"
+		}
+		return strings.NewReplacer(
+			"{emoji}", emoji,
+			"{name}", nameValue,
+			"{previous}", string(transition.Previous),
+			"{current}", string(transition.Current),
 			"{duration}", monitor.FormatOutageDuration(transition.OutageDuration),
-		).Replace(matrixText(tr, "matrix.reminder.headline", "{emoji} {name}: still DOWN for {duration}"))
-	} else if transition.CatchUp {
-		headline += "\n" + matrixText(tr, "matrix.catchup", "Summary after mute or maintenance")
+		).Replace(template)
 	}
-	var lines []string
-	if grp := strings.TrimSpace(transition.Monitor.Group); grp != "" {
-		lines = append(lines, matrixText(tr, "matrix.group", "Group")+": "+grp)
+
+	plainLines := []string{
+		expand(headline, name),
+		strings.Join(metaParts, " · "),
 	}
-	lines = append(lines,
-		matrixText(tr, "matrix.kind", "Kind")+": "+strings.ToUpper(string(transition.Monitor.Kind)),
-		matrixText(tr, "matrix.target", "Target")+": "+transition.Monitor.Target,
-		matrixText(tr, "matrix.timestamp", "Time")+": "+transition.CheckedAt.Local().Format(time.RFC3339),
-		matrixText(tr, "matrix.details", "Details")+": "+transition.ResultDetail,
-	)
-	return headline + "\n" + strings.Join(lines, "\n")
+	if transition.CatchUp {
+		plainLines = append(plainLines, matrixText(tr, "matrix.catchup", "Summary after mute or maintenance"))
+	}
+	if detail != "" {
+		plainLines = append(plainLines, matrixText(tr, "matrix.details", "Details")+": "+detail)
+	}
+
+	htmlLines := []string{
+		expand(headline, "<b>"+html.EscapeString(name)+"</b>"),
+	}
+	htmlMeta := make([]string, 0, len(metaParts))
+	if kind != "" {
+		htmlMeta = append(htmlMeta, html.EscapeString(kind))
+	}
+	if target != "" {
+		htmlMeta = append(htmlMeta, "<code>"+html.EscapeString(target)+"</code>")
+	}
+	if group != "" {
+		htmlMeta = append(htmlMeta, html.EscapeString(matrixText(tr, "matrix.group", "Group")+" "+group))
+	}
+	htmlMeta = append(htmlMeta, checkedAt)
+	htmlLines = append(htmlLines, strings.Join(htmlMeta, " · "))
+	if transition.CatchUp {
+		htmlLines = append(htmlLines, html.EscapeString(matrixText(tr, "matrix.catchup", "Summary after mute or maintenance")))
+	}
+	if detail != "" {
+		htmlLines = append(htmlLines, html.EscapeString(matrixText(tr, "matrix.details", "Details")+": "+detail))
+	}
+
+	return strings.Join(plainLines, "\n"), strings.Join(htmlLines, "<br>")
+}
+
+func truncateMatrixDetail(detail string) string {
+	detail = strings.TrimSpace(detail)
+	if len([]rune(detail)) <= matrixDetailLimit {
+		return detail
+	}
+	return strings.TrimSpace(string([]rune(detail)[:matrixDetailLimit])) + " …"
 }
 
 func statusEmoji(status monitor.Status) string {

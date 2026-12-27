@@ -190,6 +190,22 @@ WHERE status = 'pending'`)
 	return nil
 }
 
+func (s *Store) ensureMatrixMessageRefsTable(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS matrix_message_refs (
+    monitor_id INTEGER NOT NULL,
+    target_id  INTEGER NOT NULL,
+    event_id   TEXT NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (monitor_id, target_id),
+    FOREIGN KEY(monitor_id) REFERENCES monitors(id) ON DELETE CASCADE
+)`)
+	if err != nil {
+		return fmt.Errorf("create matrix_message_refs table: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) ensureMonitorGroupsTable(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS monitor_groups (

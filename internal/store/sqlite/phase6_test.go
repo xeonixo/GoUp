@@ -241,6 +241,73 @@ func TestRemindEveryValidationAndOutageStart(t *testing.T) {
 	}
 }
 
+func TestHasDeliveredNotificationSince(t *testing.T) {
+	ctx := context.Background()
+	st, monitorID := openDataQualityStore(t)
+	endpointID := insertMaintenanceNotificationEndpoint(t, ctx, st)
+
+	older := time.Now().UTC().Add(-2 * time.Hour)
+	delivered := time.Now().UTC().Add(-time.Hour)
+
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, endpointID, "status_transition", older); err != nil || ok {
+		t.Fatalf("no event recorded yet: ok=%v err=%v", ok, err)
+	}
+	if err := st.RecordNotificationEvent(ctx, monitorID, endpointID, "status_transition", &delivered, ""); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, endpointID, "status_transition", older); err != nil || !ok {
+		t.Fatalf("delivered event must be found: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, endpointID, "status_transition", delivered); err != nil || ok {
+		t.Fatalf("strictly newer events only: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, endpointID, "other_event", older); err != nil || ok {
+		t.Fatalf("event type must match: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, endpointID+1, "status_transition", older); err != nil || ok {
+		t.Fatalf("endpoint must match: ok=%v err=%v", ok, err)
+	}
+
+	// A failed delivery has no delivered_at and must not count as delivered.
+	failed := time.Now().UTC()
+	if err := st.RecordNotificationEvent(ctx, monitorID, endpointID, "status_transition", nil, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, endpointID, "status_transition", failed); err != nil || ok {
+		t.Fatalf("failed event must not count: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMatrixMessageRefRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	st, monitorID := openDataQualityStore(t)
+
+	if ref, err := st.MatrixMessageRef(ctx, monitorID, 5); err != nil || ref != "" {
+		t.Fatalf("missing ref: ref=%q err=%v", ref, err)
+	}
+	if err := st.SetMatrixMessageRef(ctx, monitorID, 5, "$evt1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMatrixMessageRef(ctx, monitorID, 5, "$evt2"); err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := st.MatrixMessageRef(ctx, monitorID, 5); err != nil || ref != "$evt2" {
+		t.Fatalf("ref = %q err=%v, want upsert to $evt2", ref, err)
+	}
+	if ref, err := st.MatrixMessageRef(ctx, monitorID, 6); err != nil || ref != "" {
+		t.Fatalf("other target: ref=%q err=%v", ref, err)
+	}
+	if err := st.DeleteMatrixMessageRef(ctx, monitorID, 5); err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := st.MatrixMessageRef(ctx, monitorID, 5); err != nil || ref != "" {
+		t.Fatalf("deleted ref: ref=%q err=%v", ref, err)
+	}
+	if err := st.SetMatrixMessageRef(ctx, monitorID, 5, " "); err == nil {
+		t.Fatal("empty event id must be rejected")
+	}
+}
+
 func TestReminderRetryRoundTripAndDedupe(t *testing.T) {
 	ctx := context.Background()
 	st, monitorID := openDataQualityStore(t)

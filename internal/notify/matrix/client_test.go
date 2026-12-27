@@ -1,0 +1,95 @@
+package matrix
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func newMatrixTestClient(t *testing.T, handler http.HandlerFunc) *Client {
+	t.Helper()
+	server := httptest.NewTLSServer(handler)
+	t.Cleanup(server.Close)
+	return &Client{
+		httpClient:    &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}},
+		homeserverURL: server.URL,
+		accessToken:   "token",
+		roomID:        "!room:example.org",
+	}
+}
+
+func TestSendFormattedPayload(t *testing.T) {
+	t.Setenv("GOUP_ALLOW_PRIVATE_INTEGRATIONS", "true")
+
+	var payloads []map[string]any
+	client := newMatrixTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode payload: %v", err)
+		}
+		payloads = append(payloads, payload)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"event_id":"$new"}`)
+	})
+
+	if err := client.SendMessage(context.Background(), "plain only"); err != nil {
+		t.Fatalf("plain send: %v", err)
+	}
+	if eventID, err := client.SendFormatted(context.Background(), "plain body", "<b>plain body</b>"); err != nil {
+		t.Fatalf("formatted send: %v", err)
+	} else if eventID != "$new" {
+		t.Fatalf("event id = %q, want $new", eventID)
+	}
+
+	if len(payloads) != 2 {
+		t.Fatalf("payloads = %d, want 2", len(payloads))
+	}
+	if payloads[0]["format"] != nil || payloads[0]["formatted_body"] != nil {
+		t.Fatalf("plain message must not set format fields: %v", payloads[0])
+	}
+	if payloads[0]["msgtype"] != "m.text" || payloads[0]["body"] != "plain only" {
+		t.Fatalf("unexpected plain payload: %v", payloads[0])
+	}
+	if payloads[1]["format"] != "org.matrix.custom.html" {
+		t.Fatalf("format = %v", payloads[1]["format"])
+	}
+	if payloads[1]["formatted_body"] != "<b>plain body</b>" || payloads[1]["body"] != "plain body" {
+		t.Fatalf("unexpected formatted payload: %v", payloads[1])
+	}
+}
+
+func TestEditFormattedPayload(t *testing.T) {
+	t.Setenv("GOUP_ALLOW_PRIVATE_INTEGRATIONS", "true")
+
+	var payload map[string]any
+	client := newMatrixTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode payload: %v", err)
+		}
+		fmt.Fprint(w, `{"event_id":"$edit"}`)
+	})
+
+	if err := client.EditFormatted(context.Background(), "$original", "recovered", "<b>recovered</b>"); err != nil {
+		t.Fatalf("edit send: %v", err)
+	}
+
+	relates, ok := payload["m.relates_to"].(map[string]any)
+	if !ok || relates["rel_type"] != "m.replace" || relates["event_id"] != "$original" {
+		t.Fatalf("m.relates_to = %v", payload["m.relates_to"])
+	}
+	newContent, ok := payload["m.new_content"].(map[string]any)
+	if !ok || newContent["body"] != "recovered" || newContent["formatted_body"] != "<b>recovered</b>" {
+		t.Fatalf("m.new_content = %v", payload["m.new_content"])
+	}
+	if payload["body"] != "* recovered" {
+		t.Fatalf("fallback body must carry the edit marker: %v", payload["body"])
+	}
+
+	if err := client.EditFormatted(context.Background(), "", "x", ""); err == nil {
+		t.Fatal("edit without event id must fail")
+	}
+}

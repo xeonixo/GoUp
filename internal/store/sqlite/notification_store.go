@@ -62,7 +62,7 @@ SELECT id, monitor_id, endpoint_id, event_type,
        attempt_count, max_attempts, next_attempt_at, reminder, outage_seconds
 FROM notification_retries
 WHERE status = 'pending' AND next_attempt_at <= ?
-ORDER BY next_attempt_at ASC
+ORDER BY next_attempt_at ASC, id ASC
 LIMIT ?
 `, now.UTC(), limit)
 	if err != nil {

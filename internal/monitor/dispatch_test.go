@@ -24,6 +24,46 @@ func testDispatcher(store Store, notifiers ...Notifier) *Dispatcher {
 	return NewDispatcher(slog.New(slog.NewTextHandler(io.Discard, nil)), store, notifiers...)
 }
 
+func TestDispatchRetrySupersededWhenNewerNotificationDelivered(t *testing.T) {
+	// Double flap: the first DOWN alert failed and was queued, a recovery and a newer
+	// DOWN alert were delivered meanwhile, and the monitor is down again — so the plain
+	// status check passes. The queued alert must still not be sent: it would arrive in
+	// the room after the newer messages.
+	store := &deliveredSinceTestStore{
+		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{1: {Monitor: Monitor{ID: 1}, LastResult: &Result{Status: StatusDown}}}},
+		newerDelivered:  true,
+	}
+	notifier := &countingNotifier{}
+	d := testDispatcher(store, notifier)
+
+	d.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 30, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown, CheckedAt: time.Now().Add(-time.Hour)},
+	})
+	if notifier.calls != 0 || len(store.superseded) != 1 || store.superseded[0] != 30 {
+		t.Fatalf("overtaken retry: calls=%d superseded=%v", notifier.calls, store.superseded)
+	}
+
+	// Nothing newer was delivered: the retry goes out.
+	store.newerDelivered = false
+	d.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 31, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown, CheckedAt: time.Now().Add(-time.Hour)},
+	})
+	if notifier.calls != 1 || len(store.superseded) != 1 {
+		t.Fatalf("retry without newer delivery: calls=%d superseded=%v", notifier.calls, store.superseded)
+	}
+}
+
+type deliveredSinceTestStore struct {
+	*runnerTestStore
+	newerDelivered bool
+}
+
+func (s *deliveredSinceTestStore) HasDeliveredNotificationSince(context.Context, int64, int64, string, time.Time) (bool, error) {
+	return s.newerDelivered, nil
+}
+
 func TestDispatchRetrySupersededWhenMonitorStatusChanged(t *testing.T) {
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
 		1: {Monitor: Monitor{ID: 1}, LastResult: &Result{Status: StatusUp}},

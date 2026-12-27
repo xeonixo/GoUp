@@ -29,6 +29,12 @@ func (s *Store) RecordNotificationEvent(ctx context.Context, monitorID int64, en
 	}
 
 	now := time.Now().UTC()
+	// delivered_at is compared against UTC parameters elsewhere; store it normalized
+	// so text comparisons stay offset-independent regardless of the caller's location.
+	var deliveredValue any
+	if deliveredAt != nil {
+		deliveredValue = deliveredAt.UTC()
+	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO notification_events (
     monitor_id,
@@ -38,7 +44,7 @@ INSERT INTO notification_events (
     delivered_at,
     error_message
 ) VALUES (?, ?, ?, ?, ?, ?)
-`, monitorID, endpointID, eventType, now, deliveredAt, strings.TrimSpace(errorMessage))
+`, monitorID, endpointID, eventType, now, deliveredValue, strings.TrimSpace(errorMessage))
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return nil
@@ -48,6 +54,29 @@ INSERT INTO notification_events (
 
 	s.bumpDashboardRevision()
 	return nil
+}
+
+// HasDeliveredNotificationSince reports whether a notification for the given monitor and
+// endpoint was delivered after the given time. It backs the retry ordering guard: a queued
+// transition must not be sent after a newer message has already reached the channel.
+func (s *Store) HasDeliveredNotificationSince(ctx context.Context, monitorID, endpointID int64, eventType string, after time.Time) (bool, error) {
+	eventType = strings.TrimSpace(eventType)
+	if monitorID <= 0 || endpointID <= 0 || eventType == "" {
+		return false, fmt.Errorf("invalid delivered-notification query")
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+SELECT COUNT(1) FROM notification_events
+WHERE monitor_id = ? AND endpoint_id = ? AND event_type = ?
+  AND delivered_at IS NOT NULL AND delivered_at > ?
+`, monitorID, endpointID, eventType, after.UTC()).Scan(&count)
+	if err != nil {
+		if isMalformedSQLiteError(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("check delivered notification: %w", err)
+	}
+	return count > 0, nil
 }
 
 // RecordSuppressedNotificationEvent logs a transition whose notification was intentionally not sent.
