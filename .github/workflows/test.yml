@@ -48,6 +48,34 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  # GoUp in a real browser; Chrome is part of the runner image.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      E2E_ARTIFACTS: ${{ github.workspace }}/e2e-artifacts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache-dependency-path: "**/go.sum"
+
+      - name: Browser smoke test
+        run: scripts/test.sh browser
+
+      - name: Keep screenshot, page and server log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-smoke-test
+          path: e2e-artifacts
+          if-no-files-found: ignore
+
   # The documented Compose installation, restore, upgrade and remote node.
   docker:
     strategy:

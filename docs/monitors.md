@@ -147,6 +147,8 @@ Each tenant can publish an opt-in status page at `/{slug}/status`. It needs no l
 
 Set **Custom domain** to a hostname such as `status.example.com`. When a request’s `Host` matches that hostname and the status page is enabled, GoUp serves the page at `/` (and `/status`) without a tenant slug in the path. Asset/feed paths under `/status/...` work the same way.
 
+The hostname of `GOUP_BASE_URL` and a domain another tenant already uses are refused.
+
 The reverse proxy in front of GoUp must route that hostname to the GoUp process and forward the original `Host` header (SNI/TLS termination for the custom domain is also the proxy’s job). Example (Caddy):
 
 ```caddy

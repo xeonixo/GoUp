@@ -150,10 +150,12 @@ To check services in a network GoUp cannot reach, create a remote node in the UI
 ## Development
 
 ```bash
-go test ./...
-go vet ./...
 go build -o /tmp/goup ./cmd/goup
+go test ./...        # quick check
+scripts/test.sh      # everything GitHub Actions checks
 ```
+
+`scripts/test.sh` runs vet, race tests, govulncheck and a browser smoke test (needs Chrome). With Docker running, it also tests installation, restore and upgrade with Docker Compose. `scripts/test.sh go`, `browser` or `docker` runs one part.
 
 The server starts in [cmd/goup](cmd/goup), the agent in [cmd/remote-node](cmd/remote-node). Templates and assets in [web](web) are embedded in the binary.
 
