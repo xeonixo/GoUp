@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -136,44 +137,103 @@ ORDER BY created_at ASC
 	return providers, nil
 }
 
-// UpsertAuthProvider inserts or updates an auth provider for a tenant
-func (s *ControlPlaneStore) UpsertAuthProvider(ctx context.Context, tenantID int64, providerKey, kind, displayName, issuerURL, clientID string) (AuthProvider, error) {
-	now := time.Now().UTC()
-	var enabled int
-	err := s.db.QueryRowContext(ctx, `SELECT enabled FROM auth_providers WHERE tenant_id = ? AND provider_key = ?`, tenantID, providerKey).Scan(&enabled)
+// normalizeIssuer makes harmless spelling differences of an issuer URL compare equal.
+func normalizeIssuer(issuer string) string {
+	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
+	if u, err := url.Parse(issuer); err == nil && u.Host != "" {
+		u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+		return u.String()
+	}
+	return issuer
+}
 
-	var result sql.Result
-	if err == sql.ErrNoRows {
-		// Insert
-		result, err = s.db.ExecContext(ctx, `
-INSERT INTO auth_providers (tenant_id, provider_key, kind, display_name, issuer_url, client_id, enabled, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-`, tenantID, providerKey, kind, displayName, issuerURL, clientID, now, now)
-		if err != nil {
-			return AuthProvider{}, fmt.Errorf("insert auth provider: %w", err)
-		}
-	} else if err == nil {
-		// Update
-		_, err = s.db.ExecContext(ctx, `
-UPDATE auth_providers
-SET kind = ?, display_name = ?, issuer_url = ?, client_id = ?, enabled = 1, updated_at = ?
-WHERE tenant_id = ? AND provider_key = ?
-`, kind, displayName, issuerURL, clientID, now, tenantID, providerKey)
-		if err != nil {
-			return AuthProvider{}, fmt.Errorf("update auth provider: %w", err)
-		}
-		// query newly updated provider
-		return s.GetAuthProvider(ctx, tenantID, providerKey)
-	} else {
+// UpsertAuthProvider inserts or updates an auth provider for a tenant and
+// enables it. The stored client secret belongs to the issuer it was entered for
+// and is dropped when the issuer changes.
+func (s *ControlPlaneStore) UpsertAuthProvider(ctx context.Context, tenantID int64, providerKey, kind, displayName, issuerURL, clientID string) (AuthProvider, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AuthProvider{}, fmt.Errorf("begin auth provider transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var oldIssuer string
+	err = tx.QueryRowContext(ctx, `SELECT issuer_url FROM auth_providers WHERE tenant_id = ? AND provider_key = ?`, tenantID, providerKey).Scan(&oldIssuer)
+	if err != nil && err != sql.ErrNoRows {
 		return AuthProvider{}, fmt.Errorf("query existing auth provider: %w", err)
 	}
-
-	id, err := result.LastInsertId()
-	if err != nil {
-		return AuthProvider{}, fmt.Errorf("get last auth provider id: %w", err)
+	if err == nil && normalizeIssuer(oldIssuer) != normalizeIssuer(issuerURL) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_provider_secrets WHERE tenant_id = ? AND provider_key = ?`, tenantID, providerKey); err != nil {
+			return AuthProvider{}, fmt.Errorf("drop secret of previous issuer: %w", err)
+		}
 	}
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO auth_providers (tenant_id, provider_key, kind, display_name, issuer_url, client_id, enabled, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+ON CONFLICT(tenant_id, provider_key) DO UPDATE SET
+	kind = excluded.kind,
+	display_name = excluded.display_name,
+	issuer_url = excluded.issuer_url,
+	client_id = excluded.client_id,
+	enabled = 1,
+	updated_at = excluded.updated_at
+`, tenantID, providerKey, kind, displayName, issuerURL, clientID, now, now); err != nil {
+		return AuthProvider{}, fmt.Errorf("save auth provider: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return AuthProvider{}, fmt.Errorf("commit auth provider: %w", err)
+	}
+	return s.GetAuthProvider(ctx, tenantID, providerKey)
+}
 
-	return s.getAuthProviderByID(ctx, id)
+// SameIssuer reports whether the provider already uses the issuer.
+func (p AuthProvider) SameIssuer(issuerURL string) bool {
+	return normalizeIssuer(p.IssuerURL) == normalizeIssuer(issuerURL)
+}
+
+// EnsureLocalAuthProvider creates the provider for local logins if the tenant
+// has none. One that was deleted is only enabled again with enable; the result
+// reports whether that happened.
+func (s *ControlPlaneStore) EnsureLocalAuthProvider(ctx context.Context, tenantID int64, enable bool) (bool, error) {
+	now := time.Now().UTC()
+	if _, err := s.db.ExecContext(ctx, `
+INSERT INTO auth_providers (tenant_id, provider_key, kind, display_name, enabled, created_at, updated_at)
+VALUES (?, 'local-primary', 'local', 'Local Login', 1, ?, ?)
+ON CONFLICT(tenant_id, provider_key) DO NOTHING
+`, tenantID, now, now); err != nil {
+		return false, fmt.Errorf("ensure local auth provider: %w", err)
+	}
+	if !enable {
+		return false, nil
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE auth_providers SET enabled = 1, updated_at = ? WHERE tenant_id = ? AND provider_key = 'local-primary' AND enabled = 0`, now, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("enable local auth provider: %w", err)
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// OIDCSessionAllowed reports whether a user who signed in through the provider
+// may keep the session: the provider is enabled and still uses the issuer that
+// the user signed in with.
+func (s *ControlPlaneStore) OIDCSessionAllowed(ctx context.Context, tenantID, userID int64, providerKey string) (bool, error) {
+	var issuer string
+	err := s.db.QueryRowContext(ctx, `SELECT issuer_url FROM auth_providers WHERE tenant_id = ? AND provider_key = ? AND kind = 'oidc' AND enabled = 1`, tenantID, providerKey).Scan(&issuer)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check provider of session: %w", err)
+	}
+	var allowed bool
+	if err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS(SELECT 1 FROM user_identities WHERE tenant_id = ? AND user_id = ? AND provider_key = ? AND issuer = ?)
+`, tenantID, userID, providerKey, normalizeIssuer(issuer)).Scan(&allowed); err != nil {
+		return false, fmt.Errorf("check identity of session: %w", err)
+	}
+	return allowed, nil
 }
 
 // GetAuthProvider returns a single auth provider for a tenant
@@ -193,31 +253,31 @@ WHERE tenant_id = ? AND provider_key = ?
 	return p, nil
 }
 
-func (s *ControlPlaneStore) getAuthProviderByID(ctx context.Context, id int64) (AuthProvider, error) {
-	var p AuthProvider
-	var enabled int
-	err := s.db.QueryRowContext(ctx, `
-SELECT id, tenant_id, provider_key, kind, display_name, issuer_url, client_id, enabled, created_at, updated_at, default_role, allowed_email_domains, allowed_groups, require_email_verified
-FROM auth_providers
-WHERE id = ?
-`, id).Scan(&p.ID, &p.TenantID, &p.ProviderKey, &p.Kind, &p.DisplayName, &p.IssuerURL, &p.ClientID, &enabled, &p.CreatedAt, &p.UpdatedAt, &p.DefaultRole, &p.AllowedEmailDomains, &p.AllowedGroups, &p.RequireEmailVerified)
-	if err != nil {
-		return AuthProvider{}, fmt.Errorf("get auth provider by id: %w", err)
-	}
-	p.Enabled = enabled == 1
-	p.DefaultRole = NormalizeTenantRole(p.DefaultRole)
-	return p, nil
-}
-
-// DeleteAuthProvider soft-deletes an auth provider
+// DeleteAuthProvider soft-deletes an auth provider. The sessions of everyone who
+// can sign in through it end for good, also if the provider is enabled again.
 func (s *ControlPlaneStore) DeleteAuthProvider(ctx context.Context, tenantID int64, providerKey string) error {
-	_, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin auth provider delete: %w", err)
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx, `
 UPDATE auth_providers
 SET enabled = 0, updated_at = ?
 WHERE tenant_id = ? AND provider_key = ?
-`, time.Now().UTC(), tenantID, providerKey)
-	if err != nil {
+`, now, tenantID, providerKey); err != nil {
 		return fmt.Errorf("delete auth provider: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE tenant_memberships
+SET session_version = session_version + 1, updated_at = ?
+WHERE tenant_id = ? AND user_id IN (SELECT user_id FROM user_identities WHERE tenant_id = ? AND provider_key = ?)
+`, now, tenantID, tenantID, providerKey); err != nil {
+		return fmt.Errorf("end sessions of deleted auth provider: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit auth provider delete: %w", err)
 	}
 	return nil
 }

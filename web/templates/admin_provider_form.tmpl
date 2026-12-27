@@ -80,6 +80,7 @@
       <div class="form-note">
         {{index $.Translations "admin.provider_form.policy_note"}}
       </div>
+      {{if .IsEdit}}<div class="form-note">{{index $.Translations "admin.provider_form.issuer_note"}}</div>{{end}}
 
       <div class="form-note">
         <strong>{{index $.Translations "common.info"}}:</strong> {{index $.Translations "admin.provider_form.secret_note"}}

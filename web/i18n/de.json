@@ -955,6 +955,8 @@
   "flash.cannot_delete_self": "Du kannst dich nicht selbst löschen",
   "flash.provider_required_fields_missing": "Provider Key, Issuer URL und Client ID sind erforderlich",
   "flash.invalid_provider_key": "Ungültiger Provider Key",
+  "flash.provider_issuer_needs_secret": "Der Issuer ist neu. Gib auch das Client Secret dieses Issuers ein, es wurde nichts gespeichert.",
+  "admin.provider_form.issuer_note": "Wenn du den Issuer änderst, werden alle abgemeldet, die sich über diesen Provider angemeldet haben. Beim neuen Issuer bekommen sie neue Konten mit der Standardrolle.",
   "flash.provider_delete_failed": "Provider konnte nicht gelöscht werden",
   "flash.provider_deleted": "Provider gelöscht",
   "flash.login_failed": "Anmeldung fehlgeschlagen",

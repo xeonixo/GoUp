@@ -127,6 +127,11 @@ func (s *Server) handleSettingsProviderSave(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if existing, err := s.controlStore.GetAuthProvider(r.Context(), user.TenantID, providerKey); err == nil && clientSecret == "" && !existing.SameIssuer(issuerURL) {
+		http.Redirect(w, r, appBase+"settings/providers/"+url.PathEscape(providerKey)+"/edit?error="+url.QueryEscape("Der Issuer ist neu. Gib auch das Client Secret dieses Issuers ein, es wurde nichts gespeichert."), http.StatusSeeOther)
+		return
+	}
+
 	_, err := s.controlStore.UpsertAuthProvider(r.Context(), user.TenantID, providerKey, "oidc", displayName, issuerURL, clientID)
 	if err == nil {
 		err = s.controlStore.UpdateAuthProviderPolicy(r.Context(), user.TenantID, providerKey, r.FormValue("default_role"), r.FormValue("allowed_email_domains"), r.FormValue("allowed_groups"), r.FormValue("require_email_verified") != "")

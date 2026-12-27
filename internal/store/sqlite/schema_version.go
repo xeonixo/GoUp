@@ -17,7 +17,7 @@ import (
 // every schema change that an older GoUp must not run on; databases written
 // before versioning (GoUp 0.8 and older) have version 0.
 const (
-	controlPlaneSchemaVersion = 1
+	controlPlaneSchemaVersion = 2
 	tenantSchemaVersion       = 1
 )
 

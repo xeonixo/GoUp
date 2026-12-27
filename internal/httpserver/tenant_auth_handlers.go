@@ -202,7 +202,7 @@ func (s *Server) handleTenantAuthCallback(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	resolvedUser, err := s.controlStore.UpsertOIDCUserIdentity(r.Context(), provider.ProviderKey, identity.Subject, identity.Email, identity.Name, tenant.ID, provider.DefaultRole)
+	resolvedUser, err := s.controlStore.UpsertOIDCUserIdentity(r.Context(), provider.ProviderKey, provider.IssuerURL, identity.Subject, identity.Email, identity.Name, tenant.ID, provider.DefaultRole)
 	if err != nil {
 		if errors.Is(err, store.ErrMembershipBlocked) {
 			s.writeAudit(r, "tenant_user.login.denied", "tenant", tenant.ID, "oidc user blocked")

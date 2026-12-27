@@ -191,6 +191,8 @@ var flashMessageTranslationKeys = map[string]string{
 	"control plane unavailable":                                                                    "flash.control_plane_unavailable",
 	"rekey requires confirmation":                                                                  "flash.rekey_confirmation_required",
 	"VAPID rotation requires confirmation":                                                         "flash.vapid_confirmation_required",
+
+	"Der Issuer ist neu. Gib auch das Client Secret dieses Issuers ein, es wurde nichts gespeichert.": "flash.provider_issuer_needs_secret",
 }
 
 // flashMessagePrefixKeys maps messages that end in a detail (error text, path); the translation

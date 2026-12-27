@@ -110,6 +110,76 @@ WHERE NOT EXISTS (SELECT 1 FROM tenant_memberships tm WHERE tm.user_id = ui.user
 	return nil
 }
 
+// ensureUserIdentitiesIssuer rebuilds user_identities with the issuer as part of
+// the unique key. Existing identities adopt the issuer their provider has now.
+func (s *ControlPlaneStore) ensureUserIdentitiesIssuer(ctx context.Context) error {
+	hasColumn, err := s.tableHasColumn(ctx, "user_identities", "issuer")
+	if err != nil {
+		return fmt.Errorf("inspect user_identities issuer column: %w", err)
+	}
+	if hasColumn {
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin user_identities issuer migration: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, stmt := range []string{
+		`CREATE TABLE user_identities_new (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id INTEGER NOT NULL,
+	provider_key TEXT NOT NULL,
+	issuer TEXT NOT NULL DEFAULT '',
+	provider_subject TEXT NOT NULL,
+	email TEXT NOT NULL DEFAULT '',
+	tenant_id INTEGER NOT NULL DEFAULT 0,
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL,
+	UNIQUE(tenant_id, provider_key, issuer, provider_subject),
+	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+)`,
+		`INSERT INTO user_identities_new (id, user_id, provider_key, issuer, provider_subject, email, tenant_id, created_at, updated_at)
+SELECT ui.id, ui.user_id, ui.provider_key, COALESCE(p.issuer_url, ''), ui.provider_subject, ui.email, ui.tenant_id, ui.created_at, ui.updated_at
+FROM user_identities ui
+LEFT JOIN auth_providers p ON p.tenant_id = ui.tenant_id AND p.provider_key = ui.provider_key`,
+		`DROP TABLE user_identities`,
+		`ALTER TABLE user_identities_new RENAME TO user_identities`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("add issuer to user_identities: %w", err)
+		}
+	}
+
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT issuer FROM user_identities`)
+	if err != nil {
+		return fmt.Errorf("list identity issuers: %w", err)
+	}
+	defer rows.Close()
+	var issuers []string
+	for rows.Next() {
+		var issuer string
+		if err := rows.Scan(&issuer); err != nil {
+			return fmt.Errorf("scan identity issuer: %w", err)
+		}
+		issuers = append(issuers, issuer)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list identity issuers: %w", err)
+	}
+	for _, issuer := range issuers {
+		if _, err := tx.ExecContext(ctx, `UPDATE user_identities SET issuer = ? WHERE issuer = ?`, normalizeIssuer(issuer), issuer); err != nil {
+			return fmt.Errorf("normalize identity issuer: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit user_identities issuer migration: %w", err)
+	}
+	return nil
+}
+
 func (s *ControlPlaneStore) ensureTenantRetentionColumns(ctx context.Context) error {
 	columns := []struct {
 		name string

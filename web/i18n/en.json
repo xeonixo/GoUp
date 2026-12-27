@@ -955,6 +955,8 @@
   "flash.cannot_delete_self": "You cannot delete yourself",
   "flash.provider_required_fields_missing": "Provider key, issuer URL, and client ID are required",
   "flash.invalid_provider_key": "Invalid provider key",
+  "flash.provider_issuer_needs_secret": "The issuer is new. Enter the client secret of that issuer as well; nothing was saved.",
+  "admin.provider_form.issuer_note": "If you change the issuer, everyone who signed in through this provider is signed out. With the new issuer they get new accounts with the default role.",
   "flash.provider_delete_failed": "Could not delete provider",
   "flash.provider_deleted": "Provider deleted",
   "flash.login_failed": "Login failed",
