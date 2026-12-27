@@ -303,23 +303,9 @@ func tenantHasAppDatabase(path string) bool {
 	return !info.IsDir()
 }
 
-func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	if s.store != nil {
-		if err := s.store.Healthcheck(r.Context()); err != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-			return
-		}
-	} else if s.controlStore != nil {
-		if err := s.controlStore.Healthcheck(r.Context()); err != nil {
-			http.Error(w, "control plane unavailable", http.StatusServiceUnavailable)
-			return
-		}
-	} else {
-		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-		return
-	}
-
+// handleHealthz only says that the process answers. A database that is busy or
+// damaged is reported by /readyz; restarting the container would not help.
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok\n"))
 }

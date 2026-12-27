@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+
+	store "goup/internal/store/sqlite"
 )
 
 // Ready returns failure reasons when the process is not ready to serve traffic.
@@ -14,6 +16,10 @@ func (a *App) Ready(ctx context.Context) []string {
 		reasons = append(reasons, "control_plane: unavailable")
 	} else if err := a.controlStore.Healthcheck(ctx); err != nil {
 		reasons = append(reasons, "control_plane: "+err.Error())
+	}
+
+	if level, free := a.diskLevel(); level == store.DiskFull {
+		reasons = append(reasons, fmt.Sprintf("disk: almost full, %d MiB free in the data directory", free>>20))
 	}
 
 	tenantsChecked := 0

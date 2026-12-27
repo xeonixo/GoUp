@@ -111,3 +111,22 @@ func TestHandleReadyzUsesReadyCheckHook(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
+
+func TestHandleHealthzDoesNotUseTheDatabase(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cp, err := store.OpenControlPlane(ctx, filepath.Join(dir, "controlplane.db"))
+	if err != nil {
+		t.Fatalf("open control plane: %v", err)
+	}
+	if err := cp.Close(); err != nil {
+		t.Fatalf("close control plane: %v", err)
+	}
+
+	s := &Server{controlStore: cp}
+	rec := httptest.NewRecorder()
+	s.handleHealthz(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthz must not depend on a database: %d %q", rec.Code, rec.Body.String())
+	}
+}

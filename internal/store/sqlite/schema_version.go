@@ -69,12 +69,8 @@ func prepareUpgrade(ctx context.Context, path string, supported int) error {
 	if err == nil && version < supported {
 		err = db.QueryRowContext(ctx, `SELECT (SELECT application_id FROM pragma_application_id), (SELECT COUNT(*) FROM sqlite_master)`).Scan(&backedUpFor, &objects)
 	}
-	if isMalformedSQLiteError(err) {
-		// Nothing to back up; the caller reports the damage or sets the file aside.
-		return nil
-	}
 	if err != nil {
-		return fmt.Errorf("read schema version of database %s: %w", path, err)
+		return describeDamage(path, fmt.Errorf("read schema version of database %s: %w", path, err))
 	}
 	if version == supported || objects == 0 {
 		return nil
@@ -103,12 +99,12 @@ func prepareUpgrade(ctx context.Context, path string, supported int) error {
 // original backup and cannot fill the disk, and changes made in between by an
 // older GoUp are still backed up. Restoring a backup also removes the marker.
 func backupBeforeUpgrade(ctx context.Context, path string, version, target int, retry bool) error {
-	db, err := openBackupSourceDB(path)
+	db, err := openDB(path)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	size, err := ensureCopySpace(ctx, db, path)
+	size, err := ensureCopySpace(ctx, db, path, 1)
 	if err != nil {
 		return err
 	}
@@ -141,9 +137,9 @@ func backupBeforeUpgrade(ctx context.Context, path string, version, target int, 
 	return nil
 }
 
-// ensureCopySpace returns the size of the database and fails when a copy next to
-// it would not fit.
-func ensureCopySpace(ctx context.Context, db *sql.DB, path string) (uint64, error) {
+// ensureCopySpace returns the size of the database and fails when that many
+// copies next to it would not fit.
+func ensureCopySpace(ctx context.Context, db *sql.DB, path string, copies uint64) (uint64, error) {
 	var size uint64
 	if err := db.QueryRowContext(ctx, `SELECT page_count * page_size FROM pragma_page_count, pragma_page_size`).Scan(&size); err != nil {
 		return 0, fmt.Errorf("read database size: %w", err)
@@ -152,7 +148,7 @@ func ensureCopySpace(ctx context.Context, db *sql.DB, path string) (uint64, erro
 	if err != nil {
 		return 0, fmt.Errorf("read free disk space: %w", err)
 	}
-	if required := size + compactionSpaceHeadroom; available < required {
+	if required := copies*size + compactionSpaceHeadroom; available < required {
 		return 0, fmt.Errorf("%w: need %d MiB, have %d MiB in %s", ErrInsufficientDiskSpace, required>>20, available>>20, filepath.Dir(path))
 	}
 	return size, nil

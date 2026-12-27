@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -15,9 +16,6 @@ WHERE status IN ('succeeded', 'abandoned', 'superseded')
   AND updated_at < ?
 `, cutoff)
 	if err != nil {
-		if isMalformedSQLiteError(err) {
-			return nil
-		}
 		return fmt.Errorf("prune old notification retries: %w", err)
 	}
 	return nil
@@ -122,40 +120,38 @@ func (s *Store) pruneEventsIfDue(ctx context.Context, now time.Time, opts Mainte
 		return 0, 0, nil
 	}
 
-	stateCutoff := now.AddDate(0, 0, -opts.StateEventRetentionDays)
-	stateResult, err := s.db.ExecContext(ctx, `
+	// A failure in one table must not keep the other one from being pruned.
+	deletedStateEvents, stateErr := s.deleteBefore(ctx, `
 DELETE FROM monitor_state_events
 WHERE checked_at < ?
-`, stateCutoff)
-	if err != nil {
-		return 0, 0, fmt.Errorf("delete expired monitor state events: %w", err)
+`, now.AddDate(0, 0, -opts.StateEventRetentionDays))
+	if stateErr != nil {
+		stateErr = fmt.Errorf("delete expired monitor state events: %w", stateErr)
 	}
-	deletedStateEvents, err := stateResult.RowsAffected()
-	if err != nil {
-		return 0, 0, fmt.Errorf("read deleted monitor state event rows: %w", err)
-	}
-
-	notificationCutoff := now.AddDate(0, 0, -opts.NotificationEventRetentionDays)
-	notificationResult, err := s.db.ExecContext(ctx, `
+	deletedNotificationEvents, notificationErr := s.deleteBefore(ctx, `
 DELETE FROM notification_events
 WHERE created_at < ?
-`, notificationCutoff)
-	if err != nil {
-		if isMalformedSQLiteError(err) {
-			return deletedStateEvents, 0, nil
-		}
-		return 0, 0, fmt.Errorf("delete expired notification events: %w", err)
+`, now.AddDate(0, 0, -opts.NotificationEventRetentionDays))
+	if notificationErr != nil {
+		notificationErr = fmt.Errorf("delete expired notification events: %w", notificationErr)
 	}
-	deletedNotificationEvents, err := notificationResult.RowsAffected()
-	if err != nil {
-		return 0, 0, fmt.Errorf("read deleted notification event rows: %w", err)
+	if err := errors.Join(stateErr, notificationErr); err != nil {
+		return deletedStateEvents, deletedNotificationEvents, err
 	}
 
 	if err := s.setSetting(ctx, lastEventRetentionRunSetting, now.Format(time.RFC3339Nano)); err != nil {
-		return 0, 0, fmt.Errorf("store event retention run timestamp: %w", err)
+		return deletedStateEvents, deletedNotificationEvents, fmt.Errorf("store event retention run timestamp: %w", err)
 	}
 
 	return deletedStateEvents, deletedNotificationEvents, nil
+}
+
+func (s *Store) deleteBefore(ctx context.Context, query string, cutoff time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, query, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 func (s *Store) optimizeIfDue(ctx context.Context, now time.Time) (bool, error) {

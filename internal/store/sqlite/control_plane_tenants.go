@@ -178,7 +178,7 @@ INSERT INTO tenants (
 	if err != nil {
 		return Tenant{}, err
 	}
-	if err := ensureTenantDatabaseReady(ctx, tenant.DBPath); err != nil {
+	if err := s.ensureTenantDatabaseReady(ctx, tenant); err != nil {
 		return Tenant{}, err
 	}
 
@@ -208,6 +208,10 @@ func (s *ControlPlaneStore) UpdateTenant(ctx context.Context, id int64, name, db
 }
 
 func (s *ControlPlaneStore) UpdateTenantWithRetention(ctx context.Context, id int64, name, dbPath string, active bool, stateEventRetentionDays, notificationEventRetentionDays int) (Tenant, error) {
+	previous, err := s.GetTenantByID(ctx, id)
+	if err != nil {
+		return Tenant{}, err
+	}
 	now := time.Now().UTC()
 	activeInt := 0
 	if active {
@@ -216,7 +220,7 @@ func (s *ControlPlaneStore) UpdateTenantWithRetention(ctx context.Context, id in
 	stateEventRetentionDays = normalizeEventRetentionDays(stateEventRetentionDays)
 	notificationEventRetentionDays = normalizeEventRetentionDays(notificationEventRetentionDays)
 
-	_, err := s.db.ExecContext(ctx, `
+	_, err = s.db.ExecContext(ctx, `
 UPDATE tenants
 SET name = ?, db_path = ?, active = ?, state_event_retention_days = ?, notification_event_retention_days = ?, updated_at = ?
 WHERE id = ?
@@ -229,8 +233,11 @@ WHERE id = ?
 	if err != nil {
 		return Tenant{}, err
 	}
-	if err := ensureTenantDatabaseReady(ctx, tenant.DBPath); err != nil {
-		return Tenant{}, err
+	// An unchanged database may be open right now, or be missing or damaged.
+	if tenant.DBPath != previous.DBPath {
+		if err := s.ensureTenantDatabaseReady(ctx, tenant); err != nil {
+			return Tenant{}, err
+		}
 	}
 
 	return tenant, nil
@@ -253,8 +260,8 @@ func normalizeEventRetentionDays(days int) int {
 	return days
 }
 
-func ensureTenantDatabaseReady(ctx context.Context, dbPath string) error {
-	trimmedPath := strings.TrimSpace(dbPath)
+func (s *ControlPlaneStore) ensureTenantDatabaseReady(ctx context.Context, tenant Tenant) error {
+	trimmedPath := strings.TrimSpace(tenant.DBPath)
 	if trimmedPath == "" {
 		return fmt.Errorf("tenant db_path is required")
 	}
@@ -266,7 +273,7 @@ func ensureTenantDatabaseReady(ctx context.Context, dbPath string) error {
 		}
 	}
 
-	tenantStore, err := Open(ctx, trimmedPath)
+	tenantStore, err := s.OpenTenantDB(ctx, tenant)
 	if err != nil {
 		return fmt.Errorf("initialize tenant database %q: %w", trimmedPath, err)
 	}

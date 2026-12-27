@@ -35,6 +35,12 @@ func (r MonitorHourlyRollup) EffectiveChecks() int {
 	return effective
 }
 
+// bucketBound is the lower bound for a bucket column. Buckets are text, and old
+// ones may lack the suffix " +0000 UTC" of a bound time.Time, which sorts after them.
+func bucketBound(since time.Time) string {
+	return since.UTC().Format("2006-01-02 15:04:05.999999999")
+}
+
 func (s *Store) ListMonitorHourlyRollupsSince(ctx context.Context, since time.Time) ([]MonitorHourlyRollup, error) {
 	return s.listHourlyRollups(ctx, `
 SELECT
@@ -54,7 +60,7 @@ SELECT
 FROM monitor_hourly_rollups
 WHERE hour_bucket >= ?
 ORDER BY hour_bucket ASC, monitor_id ASC
-`, since.UTC())
+`, bucketBound(since))
 }
 
 // ListMonitorHourlyRollupsForMonitorSince returns one monitor's hourly rollups, oldest first.
@@ -77,7 +83,7 @@ SELECT
 FROM monitor_hourly_rollups
 WHERE monitor_id = ? AND hour_bucket >= ?
 ORDER BY hour_bucket ASC
-`, monitorID, since.UTC())
+`, monitorID, bucketBound(since))
 }
 
 func (s *Store) listHourlyRollups(ctx context.Context, query string, args ...any) ([]MonitorHourlyRollup, error) {

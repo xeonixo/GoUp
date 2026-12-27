@@ -65,8 +65,11 @@ func (a *App) runMaintenanceOnce(ctx context.Context) {
 			RawResultRetentionDays:         tenant.RawResultRetentionDays,
 		})
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			// Steps that did not fail have run; the rest is tried again next time.
 			a.logger.Error("database maintenance failed", "tenant", tenant.Slug, "error", err)
-			continue
 		}
 		if result.CompactionSkipped != "" {
 			a.logger.Warn("database compaction skipped", "tenant", tenant.Slug, "reason", result.CompactionSkipped)
@@ -95,3 +98,44 @@ func (a *App) runMaintenanceOnce(ctx context.Context) {
 		)
 	}
 }
+
+const diskCheckInterval = 5 * time.Minute
+
+func (a *App) runDiskCheck(ctx context.Context) {
+	ticker := time.NewTicker(diskCheckInterval)
+	defer ticker.Stop()
+	var logged store.DiskLevel
+	var loggedAt time.Time
+	for {
+		level, free := a.diskLevel()
+		if level != logged || (level != store.DiskOK && time.Since(loggedAt) >= time.Hour) {
+			attrs := []any{"data_dir", a.config.DataDir, "free_mib", free >> 20}
+			switch level {
+			case store.DiskFull:
+				a.logger.Error("disk is almost full: when it is full, results cannot be saved and alerts may be lost; free some space, for example old backups", attrs...)
+			case store.DiskLow:
+				a.logger.Warn("free disk space is low", attrs...)
+			default:
+				a.logger.Info("free disk space is sufficient again", attrs...)
+			}
+			logged, loggedAt = level, time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// diskLevel rates the data directory. Databases elsewhere only exist if someone
+// moved them by hand.
+func (a *App) diskLevel() (store.DiskLevel, uint64) {
+	free, total, err := diskSpace(a.config.DataDir)
+	if err != nil {
+		return store.DiskOK, 0 // a missing data directory is reported by the databases
+	}
+	return store.RateDiskSpace(free, total), free
+}
+
+var diskSpace = store.DiskSpace // replaced in tests

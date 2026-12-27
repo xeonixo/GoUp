@@ -128,3 +128,39 @@ func TestBackupAllReportsMissingTenantDatabase(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupAllContinuesPastDamagedTenant(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	controlPath := filepath.Join(dir, "controlplane.db")
+	cp, err := OpenControlPlane(ctx, controlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	acme, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta, err := cp.CreateTenant(ctx, "beta", "Beta", filepath.Join(dir, "beta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beta.DBPath == "" {
+		t.Fatal("beta has no database path")
+	}
+	corruptSQLitePage(t, beta.DBPath, "monitors")
+
+	backupDir, err := BackupAll(ctx, dir, controlPath, cp.DB(), []Tenant{beta, acme}, "")
+	if err == nil || !strings.Contains(err.Error(), "beta") {
+		t.Fatalf("the damaged tenant is not reported: %v", err)
+	}
+	if strings.Contains(err.Error(), "acme") {
+		t.Fatalf("the healthy tenant must not be reported as failed: %v", err)
+	}
+	for _, name := range []string{"controlplane.db", "acme.db"} {
+		if _, err := os.Stat(filepath.Join(backupDir, name)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

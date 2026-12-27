@@ -40,9 +40,6 @@ func (s *Store) initSchema(ctx context.Context) error {
 	if err := s.ensureMatrixMessageRefsTable(ctx); err != nil {
 		return err
 	}
-	if err := s.repairCorruptedHistoryTables(ctx); err != nil {
-		return err
-	}
 	if err := s.ensurePhase2Columns(ctx); err != nil {
 		return err
 	}

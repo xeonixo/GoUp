@@ -9,7 +9,9 @@ http://localhost:8080/healthz
 http://localhost:8080/readyz
 ```
 
-`/healthz` is a shallow liveness check. `/readyz` also pings the control-plane DB, active tenant stores, and monitor runners (JSON `{"status":"ok"}` or `503` with reasons). While GoUp starts, `/healthz` is already `ok` and everything else answers `503`.
+`/healthz` is a shallow liveness check: it only says that the process answers, so a busy, large or damaged database does not restart the container. `/readyz` also pings the control-plane DB, active tenant stores, and monitor runners (JSON `{"status":"ok"}` or `503` with reasons). It reports a nearly full disk and a tenant whose monitor results cannot be saved any more, for example on a full or read-only disk. While GoUp starts, `/healthz` is already `ok` and everything else answers `503`.
+
+**Admin → System** shows the free space, the last maintenance run per database and which steps failed.
 
 ## Updating
 
@@ -47,6 +49,17 @@ GoUp stores everything inside `GOUP_DATA_DIR` (`/data` in the container, `./data
 
 The control plane stores the full path of each tenant database. **Admin → Tenants** shows it as **DB Path**. New tenants always get a file in `GOUP_DATA_DIR`; other paths only exist if someone changed them by hand.
 
+### Missing or damaged database
+
+GoUp never replaces a database with an empty one silently, because that would look like a tenant without monitors and hide that a restore is needed.
+
+- A tenant database that is missing or **0 bytes** after it was used before is reported by `/readyz` (`503`). GoUp does not create a new file; restore the tenant from a backup.
+- A damaged tenant database is named in the log and in `/readyz`. If only a history table is damaged (`notification_events`, `notification_retries`, `monitor_hourly_rollups`), GoUp rebuilds the database without those tables, keeps the damaged file as `<name>.corrupt-<time>` next to it and logs an error. Monitors, settings, rollups and raw results stay; the events and retries of that table are lost, and the hourly rollups are filled again from the raw results.
+- Any other damage is reported with the file path. Restore from a backup. If the control plane or the primary tenant is affected, GoUp does not start.
+- If `controlplane.db` is missing or empty while tenant databases exist, GoUp refuses to start: a new installation would monitor nothing and look healthy. Restore the control plane or set `GOUP_CONTROL_DB_PATH`.
+
+A database that another process briefly locks is retried for up to a minute at startup instead of failing the start.
+
 ## Backup
 
 Use the built-in online backup (SQLite `VACUUM INTO`) while GoUp is running. Do not copy live `.db`, `-wal` and `-shm` files.
@@ -62,7 +75,7 @@ What you need to know:
 - **The default target is on the same volume as the data.** Copy each backup to another machine. `goup backup -o <dir>` writes elsewhere, but `<dir>` must be a writable mount in the container.
 - **Old backups are never deleted.** Remove them yourself, or the volume fills up.
 - **Icons and `.env` are not included.** Save them separately.
-- **A tenant whose database file is missing makes the command fail** and is named in the error. Everything else is still backed up. A new tenant has no database until someone opens it for the first time, so it is reported too.
+- **A tenant whose database file is missing, empty or unreadable makes the command fail**; every such tenant is named in the error at the end. Everything else is still backed up. A new tenant has no database until someone opens it for the first time, so it is reported too.
 
 Pack one backup together with the icons, using the folder name printed above:
 
