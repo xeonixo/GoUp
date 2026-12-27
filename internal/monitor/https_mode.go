@@ -15,6 +15,7 @@ func NormalizeHTTPSTLSSecurityMode(mode TLSMode) TLSMode {
 //   - "tls" (default): TLS with full certificate verification
 //   - "tls_insecure": TLS without certificate verification (explicit)
 //   - "starttls": TLS without certificate verification (backward-compatible alias for tls_insecure)
+//   - "starttls_insecure": TLS without certificate verification (explicit)
 //   - "none": plain HTTP, no TLS
 //
 // The _ipv4 / _ipv6 / _dual suffixes control address-family selection.
@@ -52,8 +53,11 @@ func ParseHTTPSTLSMode(mode TLSMode) (TLSMode, bool, TCPAddressFamily) {
 	case TLSModeTLSInsecure:
 		// Explicit insecure mode: TLS without certificate verification.
 		return TLSModeTLS, false, family
+	case TLSModeSTARTTLSInsecure:
+		// Explicit insecure STARTTLS mode.
+		return TLSModeSTARTTLS, false, family
 	default:
-		return TLSModeTLS, true, TCPAddressFamilyDual
+		return TLSModeTLS, true, family
 	}
 }
 
@@ -67,6 +71,20 @@ func ComposeHTTPSTLSMode(securityMode TLSMode, family TCPAddressFamily) TLSMode 
 }
 
 func IsValidHTTPSTLSMode(mode TLSMode) bool {
-	securityMode, _, _ := ParseHTTPSTLSMode(mode)
-	return securityMode == TLSModeNone || securityMode == TLSModeTLS || securityMode == TLSModeSTARTTLS
+	// Normalized like the TCP and mail validators: API and import clients must not have to
+	// match the exact case and spacing of the canonical values.
+	raw := strings.ToLower(strings.TrimSpace(string(mode)))
+	if raw == "" {
+		return true
+	}
+	bases := [...]string{"none", "tls", "tls_insecure", "starttls", "starttls_insecure"}
+	suffixes := [...]string{"", "_ipv4", "_ipv6", "_dual"}
+	for _, base := range bases {
+		for _, suffix := range suffixes {
+			if raw == base+suffix {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -156,11 +156,14 @@ func TestHTTPSCheckerTLSOnly(t *testing.T) {
 	if result.Status != StatusUp && result.Status != StatusDegraded {
 		t.Fatalf("TLS-only should ignore HTTP 500, got %s %q", result.Status, result.Message)
 	}
-	if result.TLSValid == nil || !*result.TLSValid {
-		t.Fatalf("expected TLS metadata, got %#v", result)
+	if result.TLSValid == nil || *result.TLSValid {
+		t.Fatalf("insecure TLS metadata must mark the certificate unverified, got %#v", result)
 	}
 	if !strings.Contains(result.Message, "TLS ok") && !strings.Contains(result.Message, "certificate expires") {
 		t.Fatalf("unexpected TLS-only message: %q", result.Message)
+	}
+	if !strings.Contains(result.Message, "(certificate not verified)") {
+		t.Fatalf("insecure TLS-only message must be labelled: %q", result.Message)
 	}
 
 	plain := HTTPSChecker{}.Check(t.Context(), Monitor{

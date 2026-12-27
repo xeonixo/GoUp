@@ -1,8 +1,11 @@
 package monitor
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -208,7 +211,7 @@ func splitJSONPath(path string) ([]jsonPathSegment, error) {
 func matchJSONPathExpected(got any, expected string) bool {
 	expected = strings.TrimSpace(expected)
 	if expected == "" {
-		return got != nil
+		return true
 	}
 	if got == nil {
 		return strings.EqualFold(expected, "null")
@@ -224,7 +227,7 @@ func matchJSONPathExpected(got any, expected string) bool {
 		}
 		return formatJSONScalar(value) == expected
 	case json.Number:
-		return value.String() == expected
+		return jsonNumberMatchesExpected(value, expected)
 	default:
 		encoded, err := json.Marshal(value)
 		if err != nil {
@@ -238,6 +241,37 @@ func matchJSONPathExpected(got any, expected string) bool {
 	}
 }
 
+func decodeSimpleJSON(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("response contains multiple JSON values")
+		}
+		return nil, err
+	}
+	return decoded, nil
+}
+
+func jsonNumberMatchesExpected(value json.Number, expected string) bool {
+	if value.String() == expected {
+		return true
+	}
+	var got, want big.Rat
+	if _, ok := got.SetString(value.String()); !ok {
+		return false
+	}
+	if _, ok := want.SetString(expected); !ok {
+		return false
+	}
+	return got.Cmp(&want) == 0
+}
+
 func formatJSONScalar(value float64) string {
 	if value == float64(int64(value)) {
 		return strconv.FormatInt(int64(value), 10)
@@ -245,7 +279,10 @@ func formatJSONScalar(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64)
 }
 
-func formatJSONPathValue(value any) string {
+func formatJSONPathValue(value any) (formatted string) {
+	defer func() {
+		formatted = sanitizeMonitorText(formatted, 256)
+	}()
 	if value == nil {
 		return "null"
 	}
