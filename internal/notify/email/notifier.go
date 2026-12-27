@@ -105,7 +105,7 @@ func (n *Notifier) Notify(ctx context.Context, transition monitor.Transition) er
 			bundles[recipient.language] = bundle
 		}
 
-		if err := sendSMTPMail(deliveryCfg, recipient.email, bundle.subject, bundle.body); err != nil {
+		if err := Send(ctx, deliveryCfg, Message{To: recipient.email, Subject: bundle.subject, Body: bundle.body, HTML: true}); err != nil {
 			sendErrors = append(sendErrors, recipient.email+": "+err.Error())
 		}
 	}

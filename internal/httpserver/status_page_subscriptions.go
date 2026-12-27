@@ -1,7 +1,9 @@
 package httpserver
 
 import (
+	"context"
 	"fmt"
+	emailnotify "goup/internal/notify/email"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -115,7 +117,7 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 	}, "\n")
 
 	go func(recipient string) {
-		if err := sendSMTPMail(deliveryCfg, recipient, subject, body); err != nil {
+		if err := emailnotify.Send(context.Background(), deliveryCfg, emailnotify.Message{To: recipient, Subject: subject, Body: body}); err != nil {
 			s.logger.Error("send status page confirm mail failed", "error", err)
 		}
 	}(email)
