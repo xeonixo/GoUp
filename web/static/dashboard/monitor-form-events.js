@@ -33,18 +33,18 @@ export function initMonitorForm() {
     }
   });
   tcpHostField?.addEventListener('input', () => {
-    if (kindField?.value === 'tcp') {
+    if (kindField?.value === 'tcp' || kindField?.value === 'grpc') {
       applyKindRules();
     }
   });
   tcpPortField?.addEventListener('input', () => {
-    if (kindField?.value === 'tcp') {
+    if (kindField?.value === 'tcp' || kindField?.value === 'grpc') {
       const value = String(tcpPortField.value || '').trim();
       targetField.value = formatHostPort(tcpHostField?.value, value);
     }
   });
   tcpFamilyField?.addEventListener('change', () => {
-    if (kindField?.value === 'tcp') {
+    if (kindField?.value === 'tcp' || kindField?.value === 'grpc') {
       applyKindRules();
     }
   });
@@ -243,7 +243,7 @@ export function initMonitorForm() {
       }
       return;
     }
-    if (kindField?.value !== 'tcp') {
+    if (kindField?.value !== 'tcp' && kindField?.value !== 'grpc') {
       return;
     }
     const normalizedTarget = formatHostPort(tcpHostField?.value, tcpPortField?.value);

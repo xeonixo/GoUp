@@ -42,8 +42,9 @@ export const syncTCPFamilyMode = () => {
   if (!tcpFamilyRow || !tcpFamilyField) {
     return;
   }
-  const isTCPMonitor = kindField.value === 'tcp';
-  if (!isTCPMonitor) {
+  // gRPC shares the host/port target and the checker honors the family for it too.
+  const isTCPFamilyKind = kindField.value === 'tcp' || kindField.value === 'grpc';
+  if (!isTCPFamilyKind) {
     tcpFamilyRow.hidden = true;
     return;
   }

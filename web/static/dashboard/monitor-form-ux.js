@@ -262,7 +262,10 @@ const summaries = () => {
   const skip = ['monitor-http-skip-cert', 'monitor-sdns-skip-cert', 'monitor-mail-verify-cert'].map(visible).find(Boolean);
   const verify = visible('monitor-verify-cert');
   if (skip || verify) cert.push((skip ? skip.checked : !verify.checked) ? t('sum_unverified') : t('sum_verified'));
-  const family = ['https', 'tcp', 'mail', 'sdns', 'udp', 'icmp'].map((kind) => visible(`monitor-${kind}-family`)).find(Boolean);
+  // gRPC shares the TCP family select, so it must appear in the summary too.
+  const family = ['https', 'tcp', 'grpc', 'mail', 'sdns', 'udp', 'icmp']
+    .map((kind) => visible(`monitor-${kind === 'grpc' ? 'tcp' : kind}-family`))
+    .find(Boolean);
   if (family) cert.push(family.value === 'dual' ? t('sum_dual') : family.value === 'ipv6' ? 'IPv6' : 'IPv4');
   byId('monitor-sum-cert').textContent = cert.join(', ');
 

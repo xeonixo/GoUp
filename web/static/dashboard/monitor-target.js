@@ -13,7 +13,16 @@ export const isLiteralIP = (value) => {
     return true;
   }
   if (text.includes(':')) {
-    const compact = text.replace(/^\[/, '').replace(/\]$/, '');
+    let compact = text.replace(/^\[/, '').replace(/\]$/, '');
+    // netip.ParseAddr accepts a scope zone (fe80::1%lo0); the server classifies such literals
+    // as IPs, so the form must too.
+    const zoneIndex = compact.indexOf('%');
+    if (zoneIndex >= 0) {
+      if (!compact.slice(zoneIndex + 1)) {
+        return false;
+      }
+      compact = compact.slice(0, zoneIndex);
+    }
     const ipv6Pattern = /^[0-9a-fA-F:]+$/;
     return ipv6Pattern.test(compact);
   }
@@ -61,6 +70,28 @@ export const normalizeDNSRecordType = (value) => {
   return 'mixed';
 };
 
+// Shows the stored record type in its select. Unknown legacy values get an option of their own
+// instead of being displayed (and later saved) as "mixed": the server rejects them on save.
+export const selectDNSRecordType = (field, value) => {
+  if (!field) {
+    return;
+  }
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) {
+    field.value = 'mixed';
+    return;
+  }
+  const known = normalizeDNSRecordType(raw) === raw;
+  if (!known && !Array.from(field.options).some((option) => option.value === raw)) {
+    const option = document.createElement('option');
+    option.value = raw;
+    option.textContent = raw;
+    option.dataset.legacy = '1';
+    field.append(option);
+  }
+  field.value = raw;
+};
+
 export const parseDNSTarget = (value) => {
   const raw = String(value || '').trim();
   if (!raw) {
@@ -72,7 +103,8 @@ export const parseDNSTarget = (value) => {
   }
   return {
     host: String(parts[0] || '').trim(),
-    recordType: normalizeDNSRecordType(parts[1]),
+    // Verbatim: an unknown legacy token must stay visible and reach the server unchanged.
+    recordType: String(parts[1] || '').trim().toLowerCase(),
     server: String(parts.slice(2).join('|') || '').trim()
   };
 };
@@ -90,30 +122,35 @@ export const sdnsUsesHTTP = (transport) => {
   return normalized === 'doh' || normalized === 'doh3';
 };
 
+// Mirrors monitor.ParseSDNSMode: the suffixes (_insecure, _get/_post, _ipv4/_ipv6/_dual) may
+// appear in any order, so "doh_insecure_get" must keep its skipped certificate check.
 export const parseSDNSMode = (value) => {
   let raw = String(value || '').trim().toLowerCase();
   let family = 'dual';
-  if (raw.endsWith('_ipv4')) {
-    family = 'ipv4';
-    raw = raw.slice(0, -5);
-  } else if (raw.endsWith('_ipv6')) {
-    family = 'ipv6';
-    raw = raw.slice(0, -5);
-  } else if (raw.endsWith('_dual')) {
-    family = 'dual';
-    raw = raw.slice(0, -5);
-  }
-  const skipCert = raw.endsWith('_insecure');
-  if (skipCert) {
-    raw = raw.slice(0, -'_insecure'.length);
-  }
   let method = 'post';
-  if (raw.endsWith('_get')) {
-    method = 'get';
-    raw = raw.slice(0, -4);
-  } else if (raw.endsWith('_post')) {
-    method = 'post';
-    raw = raw.slice(0, -5);
+  let skipCert = false;
+  for (;;) {
+    if (raw.endsWith('_ipv4')) {
+      family = 'ipv4';
+      raw = raw.slice(0, -'_ipv4'.length);
+    } else if (raw.endsWith('_ipv6')) {
+      family = 'ipv6';
+      raw = raw.slice(0, -'_ipv6'.length);
+    } else if (raw.endsWith('_dual')) {
+      family = 'dual';
+      raw = raw.slice(0, -'_dual'.length);
+    } else if (raw.endsWith('_insecure')) {
+      skipCert = true;
+      raw = raw.slice(0, -'_insecure'.length);
+    } else if (raw.endsWith('_get')) {
+      method = 'get';
+      raw = raw.slice(0, -'_get'.length);
+    } else if (raw.endsWith('_post')) {
+      method = 'post';
+      raw = raw.slice(0, -'_post'.length);
+    } else {
+      break;
+    }
   }
   return {
     transport: normalizeSDNSTransport(raw),
@@ -127,7 +164,8 @@ export const parseSDNSTarget = (value) => {
   const parts = String(value || '').split('|');
   return {
     host: String(parts[0] || '').trim(),
-    recordType: normalizeDNSRecordType(parts[1]),
+    // Verbatim like parseDNSTarget: the server validates the token.
+    recordType: String(parts[1] || '').trim().toLowerCase(),
     endpoint: String(parts[2] || '').trim(),
     sni: String(parts.slice(3).join('|') || '').trim()
   };
@@ -154,12 +192,66 @@ export const composeDNSTarget = () => {
   if (!host) {
     return '';
   }
-  const recordType = normalizeDNSRecordType(dnsRecordTypeField?.value);
+  // Use the selected value verbatim, never a normalized one: a legacy option must reach the
+  // server unchanged so it is rejected instead of silently becoming "mixed".
+  const recordType = String(dnsRecordTypeField?.value || '').trim().toLowerCase() || 'mixed';
   const server = String(dnsServerField?.value || '').trim();
   if (recordType === 'mixed' && !server) {
     return host;
   }
   return `${host}|${recordType}|${server}`;
+};
+
+const TLS_MODE_BASES = ['none', 'tls', 'tls_insecure', 'starttls', 'starttls_insecure'];
+
+// Splits an HTTPS/Prometheus/TCP/gRPC tls_mode into its base and address family, mirroring
+// https_mode.go and tcp_mode.go. known is false for values the server rejects.
+export const parseTLSMode = (value) => {
+  const raw = String(value || '').trim().toLowerCase();
+  let family = 'dual';
+  let base = raw;
+  if (raw.endsWith('_ipv4')) {
+    family = 'ipv4';
+    base = raw.slice(0, -'_ipv4'.length);
+  } else if (raw.endsWith('_ipv6')) {
+    family = 'ipv6';
+    base = raw.slice(0, -'_ipv6'.length);
+  } else if (raw.endsWith('_dual')) {
+    base = raw.slice(0, -'_dual'.length);
+  }
+  return { base, family, known: TLS_MODE_BASES.includes(base) };
+};
+
+// Bases that check without certificate verification for HTTPS, Prometheus, TCP and gRPC.
+// Not for mail: there "starttls" means verified STARTTLS.
+export const isInsecureTLSBase = (base) => base === 'tls_insecure' || base === 'starttls_insecure' || base === 'starttls';
+
+// Keeps an insecure base the monitor already had, so an unrelated edit does not turn it into
+// verified TLS; anything else falls back to the given base.
+export const keepInsecureTLSBase = (value, fallback) => {
+  const { base } = parseTLSMode(value);
+  return isInsecureTLSBase(base) ? base : fallback;
+};
+
+// The tls-mode select only lists the visible mail choices. HTTPS, Prometheus, TCP and gRPC keep
+// their raw base in it, so add a hidden option when the value is not offered.
+export const setTLSModeValue = (field, value) => {
+  if (!field) {
+    return;
+  }
+  const base = String(value || '').trim().toLowerCase();
+  if (!base) {
+    return;
+  }
+  if (!Array.from(field.options).some((option) => option.value === base)) {
+    const option = document.createElement('option');
+    option.value = base;
+    option.textContent = base;
+    option.hidden = true;
+    option.dataset.dynamic = '1';
+    field.append(option);
+  }
+  field.value = base;
 };
 
 export const parseHTTPURLTarget = (value) => {
@@ -211,16 +303,38 @@ export const composeHTTPSMonitorTarget = () => {
 
 export const normalizeUDPCheck = (value) => {
   const raw = String(value || '').trim().toLowerCase();
-  if (raw === 'dns' || raw === 'ntp') {
+  if (raw === 'dns' || raw === 'ntp' || raw === 'wireguard') {
     return raw;
   }
   return 'dns';
+};
+
+// The UDP probe select only lists the visible choices. Legacy rows use the (then implicit)
+// WireGuard tunnel probe, which is stored as "none"; keep that kind in a hidden option of its own
+// so editing an unrelated field does not turn the monitor into a DNS probe and drop the tunnel
+// probe stored in the expected-text field.
+export const selectUDPCheck = (field, value) => {
+  if (!field) {
+    return;
+  }
+  const check = normalizeUDPCheck(value);
+  if (!Array.from(field.options).some((option) => option.value === check)) {
+    const option = document.createElement('option');
+    option.value = check;
+    option.textContent = check === 'wireguard' ? 'WireGuard' : check;
+    option.hidden = true;
+    option.dataset.dynamic = '1';
+    field.append(option);
+  }
+  field.value = check;
 };
 
 export const defaultUDPPortForCheck = (check) => {
   switch (normalizeUDPCheck(check)) {
     case 'ntp':
       return '123';
+    case 'wireguard':
+      return '51820';
     default:
       return '53';
   }

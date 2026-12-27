@@ -16,8 +16,9 @@ import { fillHeartbeat, resetHeartbeat } from './monitor-heartbeat.js';
 import { applyKindRules } from './monitor-kind-rules.js';
 import { onDialogOpen } from './monitor-form-ux.js';
 import {
-  defaultUDPPortForCheck, normalizeDNSRecordType, normalizeUDPCheck, parseDNSTarget,
-  parseHTTPURLTarget, parseHostPort, parseSDNSMode, parseSDNSTarget
+  defaultUDPPortForCheck, isInsecureTLSBase, parseDNSTarget,
+  parseHTTPURLTarget, parseHostPort, parseSDNSMode, parseSDNSTarget, parseTLSMode,
+  selectDNSRecordType, selectUDPCheck, setTLSModeValue
 } from './monitor-target.js';
 
 // Alert and certificate fields that have no kind rules of their own. `data` is the edit
@@ -91,6 +92,7 @@ export const openCreate = () => {
     dnsHostField.value = '';
   }
   if (dnsRecordTypeField) {
+    dnsRecordTypeField.querySelectorAll('option[data-legacy]').forEach((option) => option.remove());
     dnsRecordTypeField.value = 'mixed';
   }
   if (dnsServerField) {
@@ -100,6 +102,7 @@ export const openCreate = () => {
     sdnsHostField.value = '';
   }
   if (sdnsRecordTypeField) {
+    sdnsRecordTypeField.querySelectorAll('option[data-legacy]').forEach((option) => option.remove());
     sdnsRecordTypeField.value = 'mixed';
   }
   if (sdnsTransportField) {
@@ -174,15 +177,22 @@ export const openEdit = (button) => {
   if (monitorExecutorField) {
     monitorExecutorField.value = button.dataset.executor || 'local';
   }
-  const rawTLSMode = String(button.dataset.tlsMode || 'tls').toLowerCase();
+  const monitorKind = button.dataset.kind || 'https';
+  // An empty tls_mode means "none" for TCP/gRPC (plain socket) but verified TLS elsewhere.
+  const defaultTLSMode = monitorKind === 'tcp' || monitorKind === 'grpc' ? 'none' : 'tls';
+  const rawTLSMode = String(button.dataset.tlsMode || defaultTLSMode).toLowerCase();
   const baseTLSMode = rawTLSMode.endsWith('_ipv4') || rawTLSMode.endsWith('_ipv6') || rawTLSMode.endsWith('_dual')
     ? rawTLSMode.replace(/_(ipv4|ipv6|dual)$/, '')
     : rawTLSMode;
-  tlsModeField.value = baseTLSMode;
+  // HTTPS, Prometheus, TCP and gRPC keep their raw base (e.g. tls_insecure) in the hidden
+  // select, which only offers the visible mail choices.
+  if (['https', 'prometheus', 'prom', 'tcp', 'grpc'].includes(monitorKind)) {
+    setTLSModeValue(tlsModeField, baseTLSMode);
+  }
   if (icmpFamilyField) {
-    if (tlsModeField.value === 'starttls') {
+    if (baseTLSMode === 'starttls') {
       icmpFamilyField.value = 'ipv6';
-    } else if (tlsModeField.value === 'none') {
+    } else if (baseTLSMode === 'none') {
       icmpFamilyField.value = 'dual';
     } else {
       icmpFamilyField.value = 'ipv4';
@@ -190,18 +200,18 @@ export const openEdit = (button) => {
   }
   const rawTarget = button.dataset.target || '';
   targetField.value = rawTarget;
-  const monitorKind = button.dataset.kind || 'https';
   if (monitorKind === 'https') {
     const httpsModeRaw = String(button.dataset.tlsMode || 'tls').toLowerCase();
     if (httpSchemeField) {
-      if (httpsModeRaw === 'none' || httpsModeRaw.startsWith('none_')) {
+      if (parseTLSMode(httpsModeRaw).base === 'none') {
         httpSchemeField.value = 'http';
       } else {
         httpSchemeField.value = 'https';
       }
     }
     if (httpSkipVerifyField) {
-      httpSkipVerifyField.checked = httpsModeRaw === 'starttls' || httpsModeRaw.startsWith('starttls_');
+      // tls_insecure and starttls_insecure check without verification just like starttls.
+      httpSkipVerifyField.checked = isInsecureTLSBase(parseTLSMode(httpsModeRaw).base);
     }
     if (httpsFamilyField) {
       if (httpsModeRaw.endsWith('_ipv6')) {
@@ -245,6 +255,14 @@ export const openEdit = (button) => {
       httpsFamilyField.value = 'dual';
     }
   }
+  if (monitorKind === 'prometheus' || monitorKind === 'prom') {
+    // The family row stays hidden for Prometheus, but the server reads https_family; keeping the
+    // stored family makes an unrelated save round-trip unchanged.
+    if (httpsFamilyField) {
+      const promMode = parseTLSMode(button.dataset.tlsMode || 'tls');
+      httpsFamilyField.value = promMode.family;
+    }
+  }
   if (monitorKind === 'tcp' || monitorKind === 'grpc') {
     const tcpModeRaw = String(button.dataset.tlsMode || 'none').toLowerCase();
     if (tcpFamilyField) {
@@ -280,7 +298,7 @@ export const openEdit = (button) => {
       dnsHostField.value = parsedTarget.host;
     }
     if (dnsRecordTypeField) {
-      dnsRecordTypeField.value = normalizeDNSRecordType(parsedTarget.recordType);
+      selectDNSRecordType(dnsRecordTypeField, parsedTarget.recordType);
     }
     if (dnsServerField) {
       dnsServerField.value = parsedTarget.server;
@@ -303,7 +321,7 @@ export const openEdit = (button) => {
       sdnsHostField.value = parsedTarget.host;
     }
     if (sdnsRecordTypeField) {
-      sdnsRecordTypeField.value = normalizeDNSRecordType(parsedTarget.recordType);
+      selectDNSRecordType(sdnsRecordTypeField, parsedTarget.recordType);
     }
     if (sdnsTransportField) {
       sdnsTransportField.value = parsedMode.transport;
@@ -350,7 +368,9 @@ export const openEdit = (button) => {
     }
   }
   if (monitorKind === 'smtp' || monitorKind === 'imap') {
-    const mailModeRaw = String(button.dataset.tlsMode || (monitorKind === 'smtp' ? 'starttls' : 'tls')).toLowerCase();
+    // Empty means verified TLS for mail; an unknown legacy value stays untouched so the
+    // server rejects it instead of silently switching the protocol.
+    const mailModeRaw = String(button.dataset.tlsMode || 'tls').toLowerCase();
     const mailModeBase = mailModeRaw.endsWith('_ipv4') || mailModeRaw.endsWith('_ipv6') || mailModeRaw.endsWith('_dual')
       ? mailModeRaw.replace(/_(ipv4|ipv6|dual)$/, '')
       : mailModeRaw;
@@ -362,7 +382,7 @@ export const openEdit = (button) => {
       } else if (mailModeBase === 'none' || mailModeBase === 'tls' || mailModeBase === 'starttls') {
         tlsModeField.value = mailModeBase;
       } else {
-        tlsModeField.value = monitorKind === 'smtp' ? 'starttls' : 'tls';
+        setTLSModeValue(tlsModeField, mailModeBase);
       }
     }
     if (mailVerifyField) {
@@ -402,7 +422,7 @@ export const openEdit = (button) => {
     const udpModeRaw = String(button.dataset.tlsMode || 'none').toLowerCase();
     const baseUDPMode = udpModeRaw.replace(/_(ipv4|ipv6|dual)$/, '');
     if (udpCheckField) {
-      udpCheckField.value = normalizeUDPCheck(baseUDPMode === 'none' ? 'wireguard' : baseUDPMode);
+      selectUDPCheck(udpCheckField, baseUDPMode === 'none' ? 'wireguard' : baseUDPMode);
     }
     if (udpFamilyField) {
       if (udpModeRaw.endsWith('_ipv6')) {
@@ -448,14 +468,11 @@ export const openEdit = (button) => {
   if (promExpectedValueField) promExpectedValueField.value = button.dataset.promExpectedValue || '';
   if (promComparisonField) promComparisonField.value = button.dataset.promComparison || 'eq';
   if (grpcServiceField) grpcServiceField.value = button.dataset.grpcService || '';
-  const tlsModeRaw = String(button.dataset.tlsMode || 'tls').toLowerCase();
-  const tlsMode = tlsModeRaw.endsWith('_ipv4') || tlsModeRaw.endsWith('_ipv6') || tlsModeRaw.endsWith('_dual')
-    ? tlsModeRaw.replace(/_(ipv4|ipv6|dual)$/, '')
-    : tlsModeRaw;
-  if (tlsMode === 'none') {
+  const tlsModeInfo = parseTLSMode(button.dataset.tlsMode || defaultTLSMode);
+  if (tlsModeInfo.base === 'none') {
     useHTTPSField.checked = false;
     verifyCertField.checked = false;
-  } else if (tlsMode === 'starttls') {
+  } else if (isInsecureTLSBase(tlsModeInfo.base)) {
     useHTTPSField.checked = true;
     verifyCertField.checked = false;
   } else {

@@ -23,7 +23,7 @@ import {
   syncHTTPSFamilyMode, syncICMPFamilyMode, syncMailFamilyMode, syncSDNSFamilyMode, syncTCPFamilyMode,
   syncUDPFamilyMode, syncUDPPortSuggestion, syncWhoisTargetDisclaimer
 } from './monitor-family-sync.js';
-import { normalizeSDNSTransport, sdnsUsesHTTP } from './monitor-target.js';
+import { keepInsecureTLSBase, normalizeSDNSTransport, parseTLSMode, sdnsUsesHTTP, setTLSModeValue } from './monitor-target.js';
 import { syncHeartbeatRows } from './monitor-heartbeat.js';
 import { normalizeUDPCheck } from './monitor-target.js';
 
@@ -53,7 +53,12 @@ export const applyKindRules = () => {
   const udpCheckMode = normalizeUDPCheck(udpCheckField?.value);
   const supportsTCPTLSChecks = isTCPMonitor || isGRPC;
   const isHTTPSEnabled = isHTTPMonitor && String(httpSchemeField?.value || 'https').toLowerCase() !== 'http';
-  const mailTLSSelection = String(tlsModeField?.value || '').toLowerCase();
+  // A stored insecure mail base maps to its secure variant plus the skip-cert checkbox; an
+  // unknown legacy value stays untouched so the server rejects it instead of silently switching
+  // the protocol.
+  const mailTLSBase = parseTLSMode(tlsModeField?.value).base;
+  const mailTLSSelection = mailTLSBase === 'tls_insecure' ? 'tls'
+    : mailTLSBase === 'starttls_insecure' ? 'starttls' : mailTLSBase;
   const mailEncryptionEnabled = isMail && (mailTLSSelection === 'tls' || mailTLSSelection === 'starttls');
   const showExpectedText = isHTTPMonitor || isDNS || isSDNS;
   const httpsTLSOnly = isHTTPMonitor && String(checkModeField?.value || 'http').toLowerCase() === 'tls';
@@ -186,9 +191,13 @@ export const applyKindRules = () => {
     }
     if (String(httpSchemeField.value || 'https').toLowerCase() === 'http') {
       httpSkipVerifyField.checked = false;
-      tlsModeField.value = 'none';
+      setTLSModeValue(tlsModeField, 'none');
     } else {
-      tlsModeField.value = httpSkipVerifyField.checked ? 'starttls' : 'tls';
+      // Unchecked verification must keep the mode the monitor already had (tls_insecure stays
+      // tls_insecure) instead of silently switching to verified TLS.
+      setTLSModeValue(tlsModeField, httpSkipVerifyField.checked
+        ? keepInsecureTLSBase(tlsModeField.value, 'tls_insecure')
+        : 'tls');
     }
     if (targetField) {
       targetField.placeholder = 'example.com/health';
@@ -220,9 +229,12 @@ export const applyKindRules = () => {
     expectedTextField.value = '';
     if (!useHTTPSField.checked) {
       verifyCertField.checked = false;
-      tlsModeField.value = 'none';
+      setTLSModeValue(tlsModeField, 'none');
     } else {
-      tlsModeField.value = verifyCertField.checked ? 'tls' : 'starttls';
+      // Keep the stored insecure base (tls_insecure, starttls, ...) when verification stays off.
+      setTLSModeValue(tlsModeField, verifyCertField.checked
+        ? 'tls'
+        : keepInsecureTLSBase(tlsModeField.value, 'tls_insecure'));
     }
     if (targetField) {
       targetField.placeholder = 'example.com:443';
@@ -246,8 +258,15 @@ export const applyKindRules = () => {
     if (mailVerifyLabelField) {
       mailVerifyLabelField.textContent = tr('monitorSkipCert', monitorSkipCertFallback);
     }
-    if (tlsModeField.value !== 'none' && tlsModeField.value !== 'tls' && tlsModeField.value !== 'starttls') {
-      tlsModeField.value = kind === 'smtp' ? 'starttls' : 'tls';
+    if (mailTLSBase === 'tls_insecure' || mailTLSBase === 'starttls_insecure') {
+      setTLSModeValue(tlsModeField, mailTLSSelection);
+      if (mailVerifyField) {
+        mailVerifyField.checked = true;
+      }
+    } else if (!mailTLSBase) {
+      setTLSModeValue(tlsModeField, kind === 'smtp' ? 'starttls' : 'tls');
+    } else if (mailTLSBase !== 'none' && mailTLSBase !== 'tls' && mailTLSBase !== 'starttls') {
+      setTLSModeValue(tlsModeField, mailTLSBase);
     }
     if (!mailEncryptionEnabled && mailVerifyField) {
       mailVerifyField.checked = false;
@@ -349,7 +368,9 @@ export const applyKindRules = () => {
     verifyCertField.checked = false;
     tlsModeField.value = 'none';
     expectedStatusField.value = '';
-    expectedTextField.value = '';
+    // Do not clear the expected-text field here: for a WireGuard tunnel probe it holds the probe
+    // target (see monitor_handlers.go), and clearing it on every edit would silently drop the
+    // probe. A DNS/NTP probe drops it on save anyway.
     if (targetField) {
       targetField.placeholder = 'example.com:53';
     }
@@ -387,18 +408,20 @@ export const applyKindRules = () => {
     verifyCertField.checked = false;
     expectedStatusField.value = '';
     expectedTextField.value = '';
-    // Default Prometheus scrapes are plain HTTP; keep explicit tls/starttls when editing.
-    if (tlsModeField.value !== 'tls' && tlsModeField.value !== 'starttls' && tlsModeField.value !== 'none') {
-      tlsModeField.value = 'none';
+    // Default Prometheus scrapes are plain HTTP; keep an explicit TLS mode (including
+    // tls_insecure) when editing.
+    const promTarget = String(targetField?.value || '').toLowerCase();
+    if (!parseTLSMode(tlsModeField.value).known) {
+      setTLSModeValue(tlsModeField, 'none');
     }
-    if (String(targetField?.value || '').toLowerCase().startsWith('http://')) {
-      tlsModeField.value = 'none';
-    } else if (String(targetField?.value || '').toLowerCase().startsWith('https://')) {
-      if (tlsModeField.value === 'none') {
-        tlsModeField.value = 'tls';
+    if (promTarget.startsWith('http://')) {
+      setTLSModeValue(tlsModeField, 'none');
+    } else if (promTarget.startsWith('https://')) {
+      if (parseTLSMode(tlsModeField.value).base === 'none') {
+        setTLSModeValue(tlsModeField, 'tls');
       }
-    } else if (!targetField?.value) {
-      tlsModeField.value = 'none';
+    } else if (!promTarget) {
+      setTLSModeValue(tlsModeField, 'none');
     }
     if (promComparisonField && !promComparisonField.value) {
       promComparisonField.value = 'eq';
@@ -424,9 +447,12 @@ export const applyKindRules = () => {
     }
     if (!useHTTPSField.checked) {
       verifyCertField.checked = false;
-      tlsModeField.value = 'none';
+      setTLSModeValue(tlsModeField, 'none');
     } else {
-      tlsModeField.value = verifyCertField.checked ? 'tls' : 'starttls';
+      // Keep the stored insecure base (tls_insecure, starttls, ...) when verification stays off.
+      setTLSModeValue(tlsModeField, verifyCertField.checked
+        ? 'tls'
+        : keepInsecureTLSBase(tlsModeField.value, 'tls_insecure'));
     }
     if (tcpHostField) {
       tcpHostField.placeholder = eitherOf('grpc.example.com', '2001:db8::1');
@@ -504,7 +530,7 @@ export const applyKindRules = () => {
   }
   const certRow = document.getElementById('cert-warning-row');
   if (certRow) {
-    certRow.hidden = !((isHTTPMonitor && isHTTPSEnabled) || (isTCPMonitor && useHTTPSField.checked)
+    certRow.hidden = !((isHTTPMonitor && isHTTPSEnabled) || ((isTCPMonitor || isGRPC) && useHTTPSField.checked)
       || mailEncryptionEnabled || isSDNS);
   }
   if (mailPortField && isMail) {
