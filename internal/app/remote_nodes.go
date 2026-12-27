@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,18 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 		a.logger.Warn("list remote nodes for heartbeat watch failed", "error", err)
 		return
 	}
+	// A deactivated tenant serves no remote nodes: its store is closed to them,
+	// so watching them would only log errors every sweep.
+	tenants, err := a.controlStore.GetAllTenants(ctx)
+	if err != nil {
+		a.logger.Warn("list tenants for remote node heartbeat watch failed", "error", err)
+		return
+	}
+	activeTenants := make(map[int64]bool, len(tenants))
+	for _, tenant := range tenants {
+		activeTenants[tenant.ID] = tenant.Active
+	}
+	nodes = slices.DeleteFunc(nodes, func(node store.RemoteNode) bool { return !activeTenants[node.TenantID] })
 	a.pruneRemoteNodeUpState(nodes)
 	now := time.Now().UTC()
 	if !a.remoteNodeHeartbeatSeeded {

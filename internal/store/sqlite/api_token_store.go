@@ -61,6 +61,16 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	if err := s.ensureAPITokenExpiresAtColumn(ctx); err != nil {
 		return err
 	}
+	hasColumn, err := s.tableHasColumn(ctx, "api_tokens", "created_by_user_id")
+	if err != nil {
+		return err
+	}
+	if !hasColumn {
+		// 0 marks tokens from before the column existed.
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE api_tokens ADD COLUMN created_by_user_id INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("add api_tokens.created_by_user_id column: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -123,7 +133,7 @@ func expiresAtFromTTLDays(ttlDays int) *time.Time {
 
 // CreateAPIToken stores a new token and returns the plain value, which cannot be recovered later.
 // ttlDays <= 0 creates a non-expiring token.
-func (s *ControlPlaneStore) CreateAPIToken(ctx context.Context, tenantID int64, name, scope, createdBy string, ttlDays int) (string, APIToken, error) {
+func (s *ControlPlaneStore) CreateAPIToken(ctx context.Context, tenantID int64, name, scope, createdBy string, createdByUserID int64, ttlDays int) (string, APIToken, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", APIToken{}, errors.New("token name is required")
@@ -147,9 +157,9 @@ func (s *ControlPlaneStore) CreateAPIToken(ctx context.Context, tenantID int64, 
 		expires = *expiresAt
 	}
 	result, err := s.db.ExecContext(ctx, `
-INSERT INTO api_tokens (tenant_id, name, token_hash, scope, created_by, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-`, tenantID, name, hashAPIToken(plain), scope, strings.TrimSpace(createdBy), now, expires)
+INSERT INTO api_tokens (tenant_id, name, token_hash, scope, created_by, created_by_user_id, created_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`, tenantID, name, hashAPIToken(plain), scope, strings.TrimSpace(createdBy), createdByUserID, now, expires)
 	if err != nil {
 		return "", APIToken{}, fmt.Errorf("insert api token: %w", err)
 	}
@@ -196,6 +206,33 @@ ORDER BY created_at DESC, id DESC
 	return items, nil
 }
 
+// CountAPITokensCreatedBy returns how many valid tokens the tenant member
+// created. Older tokens only name their creator; they count if no other member
+// has the same name.
+func (s *ControlPlaneStore) CountAPITokensCreatedBy(ctx context.Context, tenantID, userID int64) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `
+WITH members AS (
+	SELECT u.id, COALESCE(NULLIF(trim(u.email), ''), trim(u.display_name)) AS label
+	FROM tenant_memberships tm
+	JOIN users u ON u.id = tm.user_id
+	WHERE tm.tenant_id = ?
+)
+SELECT COUNT(*)
+FROM api_tokens t
+WHERE t.tenant_id = ? AND (t.expires_at IS NULL OR t.expires_at > ?)
+	AND (t.created_by_user_id = ? OR (
+		t.created_by_user_id = 0 AND t.created_by <> ''
+		AND t.created_by = (SELECT label FROM members WHERE id = ?)
+		AND (SELECT COUNT(*) FROM members WHERE label = t.created_by) = 1
+	))
+`, tenantID, tenantID, time.Now().UTC(), userID, userID).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count api tokens of user: %w", err)
+	}
+	return count, nil
+}
+
 // RevokeAPIToken deletes a token of the tenant; it reports whether a token was removed.
 func (s *ControlPlaneStore) RevokeAPIToken(ctx context.Context, tenantID, tokenID int64) (bool, error) {
 	result, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id = ? AND tenant_id = ?`, tokenID, tenantID)
@@ -207,7 +244,7 @@ func (s *ControlPlaneStore) RevokeAPIToken(ctx context.Context, tenantID, tokenI
 }
 
 // RotateAPIToken creates a replacement token with the same name/scope/expiry and revokes the old one.
-func (s *ControlPlaneStore) RotateAPIToken(ctx context.Context, tenantID, tokenID int64, createdBy string) (string, APIToken, error) {
+func (s *ControlPlaneStore) RotateAPIToken(ctx context.Context, tenantID, tokenID int64, createdBy string, createdByUserID int64) (string, APIToken, error) {
 	var (
 		name    string
 		scope   string
@@ -233,7 +270,7 @@ SELECT name, scope, expires_at FROM api_tokens WHERE id = ? AND tenant_id = ?
 			ttlDays = 1
 		}
 	}
-	plain, token, err := s.CreateAPIToken(ctx, tenantID, name, scope, createdBy, ttlDays)
+	plain, token, err := s.CreateAPIToken(ctx, tenantID, name, scope, createdBy, createdByUserID, ttlDays)
 	if err != nil {
 		return "", APIToken{}, err
 	}

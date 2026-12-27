@@ -252,11 +252,11 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	previousByID := make(map[int64]*monitor.Result, len(snapshots))
-	// The snapshot carries the whole monitor config (reminders, last alert, announced status);
-	// ListMonitorsByExecutor is only the assignment list.
-	monitorByID := make(map[int64]monitor.Monitor, len(snapshots))
+	// The snapshot carries the reminder setting and the last announcement time;
+	// the assignment list alone would silence reminders of remote monitors.
+	snapshotByID := make(map[int64]monitor.Snapshot, len(snapshots))
 	for i := range snapshots {
-		monitorByID[snapshots[i].Monitor.ID] = snapshots[i].Monitor
+		snapshotByID[snapshots[i].Monitor.ID] = snapshots[i]
 		if snapshots[i].LastResult != nil {
 			result := *snapshots[i].LastResult
 			previousByID[snapshots[i].Monitor.ID] = &result
@@ -280,15 +280,15 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 	// reason is resolved to unknown_monitor/not_assigned below.
 	unresolved := make([]int, 0)
 	for _, item := range payload.Results {
-		assignedConfig, ok := assignedByID[item.MonitorID]
+		monitorConfig, ok := assignedByID[item.MonitorID]
+		snapshot, hasSnapshot := snapshotByID[item.MonitorID]
 		if !ok {
 			unresolved = append(unresolved, len(rejections))
 			rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: remoteNodeRejectNotAssigned})
 			continue
 		}
-		monitorConfig := assignedConfig
-		if snapshotConfig, ok := monitorByID[monitorConfig.ID]; ok {
-			monitorConfig = snapshotConfig
+		if hasSnapshot {
+			monitorConfig = snapshot.Monitor
 		}
 		result, reason, err := decodeRemoteNodeResult(item, time.Now().UTC())
 		if err != nil {
@@ -307,22 +307,24 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 			rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: remoteNodeRejectInvalid})
 			continue
 		}
-		resultCopy := result
-		previousByID[monitorConfig.ID] = &resultCopy
-		accepted++
-		// The dispatcher moved the announced status, the reminder timestamp and maybe the mute
-		// marker. A report can carry several buffered results for one monitor, so the next one
-		// must see the stored state - otherwise every buffered result announces the same change
-		// and the reminder series restarts.
-		if fresh, reloadErr := appStore.GetMonitorSnapshot(ctx, monitorConfig.ID); reloadErr == nil {
-			monitorByID[monitorConfig.ID] = fresh.Monitor
+		// Reload what the dispatcher persisted: several buffered results of one
+		// outage in a single report must not each send their own reminder.
+		if fresh, err := appStore.GetMonitorSnapshot(ctx, monitorConfig.ID); err == nil {
+			snapshotByID[monitorConfig.ID] = fresh
 			if fresh.LastResult != nil {
-				lastResult := *fresh.LastResult
-				previousByID[monitorConfig.ID] = &lastResult
+				copied := *fresh.LastResult
+				previousByID[monitorConfig.ID] = &copied
+			} else {
+				delete(previousByID, monitorConfig.ID)
 			}
 		} else {
-			s.logger.Warn("reload monitor for remote report failed", "monitor_id", monitorConfig.ID, "error", reloadErr)
+			resultCopy := result
+			previousByID[monitorConfig.ID] = &resultCopy
+			snapshot.LastResult = &resultCopy
+			snapshot.Monitor = monitorConfig
+			snapshotByID[monitorConfig.ID] = snapshot
 		}
+		accepted++
 	}
 	if len(unresolved) > 0 {
 		ids := make([]int64, 0, len(unresolved))

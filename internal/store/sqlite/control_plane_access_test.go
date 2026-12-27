@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+const testIssuer = "https://idp.example"
+
 func openTestControlPlane(t *testing.T) (*ControlPlaneStore, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -27,7 +29,7 @@ func TestOIDCNewMembersGetDefaultRoleNotAdmin(t *testing.T) {
 		t.Fatalf("create tenant: %v", err)
 	}
 
-	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "viewer")
+	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "viewer")
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -36,7 +38,7 @@ func TestOIDCNewMembersGetDefaultRoleNotAdmin(t *testing.T) {
 	}
 
 	// Unknown / invalid default roles fall back to viewer.
-	user2, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-2", "b@example.com", "B", tenant.ID, "superuser")
+	user2, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-2", "b@example.com", "B", tenant.ID, "superuser")
 	if err != nil {
 		t.Fatalf("upsert 2: %v", err)
 	}
@@ -45,7 +47,7 @@ func TestOIDCNewMembersGetDefaultRoleNotAdmin(t *testing.T) {
 	}
 
 	// Configured admin default role is honored for new members only.
-	user3, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-3", "c@example.com", "C", tenant.ID, "admin")
+	user3, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-3", "c@example.com", "C", tenant.ID, "admin")
 	if err != nil {
 		t.Fatalf("upsert 3: %v", err)
 	}
@@ -59,26 +61,34 @@ func TestOIDCReloginDoesNotChangeExistingRole(t *testing.T) {
 	cp, dir := openTestControlPlane(t)
 	tenant, _ := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
 
-	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "viewer")
+	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "viewer")
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if err := cp.UpdateTenantUserRole(ctx, tenant.ID, user.UserID, "admin"); err != nil {
 		t.Fatalf("promote: %v", err)
 	}
-	again, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "viewer")
+	again, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "viewer")
 	if err != nil {
 		t.Fatalf("relogin: %v", err)
 	}
 	if again.Role != "admin" {
 		t.Fatalf("relogin with viewer default demoted/changed role: %q", again.Role)
 	}
-	demoted, _ := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "viewer")
+	demoted, _ := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "viewer")
 	_ = demoted
+	// A tenant needs a second admin before the only one can be demoted.
+	other, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-2", "b@example.com", "B", tenant.ID, "admin")
+	if err != nil {
+		t.Fatalf("create second admin: %v", err)
+	}
+	if err := cp.UpdateTenantUserRole(ctx, tenant.ID, other.UserID, "admin"); err != nil {
+		t.Fatalf("promote second admin: %v", err)
+	}
 	if err := cp.UpdateTenantUserRole(ctx, tenant.ID, user.UserID, "viewer"); err != nil {
 		t.Fatalf("demote: %v", err)
 	}
-	third, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "admin")
+	third, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "admin")
 	if err != nil {
 		t.Fatalf("relogin 3: %v", err)
 	}
@@ -92,7 +102,7 @@ func TestRemovedOIDCUserCannotSilentlyRejoin(t *testing.T) {
 	cp, dir := openTestControlPlane(t)
 	tenant, _ := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
 
-	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "viewer")
+	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "viewer")
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -104,7 +114,7 @@ func TestRemovedOIDCUserCannotSilentlyRejoin(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 
-	if _, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "viewer"); !errors.Is(err, ErrMembershipBlocked) {
+	if _, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "viewer"); !errors.Is(err, ErrMembershipBlocked) {
 		t.Fatalf("expected ErrMembershipBlocked, got %v", err)
 	}
 	if _, err := cp.GetTenantMembershipSessionVersion(ctx, tenant.ID, user.UserID); !errors.Is(err, sql.ErrNoRows) {
@@ -127,7 +137,7 @@ func TestRemovedOIDCUserCannotSilentlyRejoin(t *testing.T) {
 	if err := cp.UnblockTenantUser(ctx, tenant.ID, user.UserID, "viewer"); err != nil {
 		t.Fatalf("unblock: %v", err)
 	}
-	if _, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-1", "a@example.com", "A", tenant.ID, "viewer"); err != nil {
+	if _, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-1", "a@example.com", "A", tenant.ID, "viewer"); err != nil {
 		t.Fatalf("login after unblock: %v", err)
 	}
 }
@@ -158,11 +168,11 @@ func TestIdentitiesAreTenantScoped(t *testing.T) {
 	a, _ := cp.CreateTenant(ctx, "tenant-a", "A", filepath.Join(dir, "a.db"))
 	b, _ := cp.CreateTenant(ctx, "tenant-b", "B", filepath.Join(dir, "b.db"))
 
-	ua, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "same-sub", "x@a.example", "X", a.ID, "viewer")
+	ua, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "same-sub", "x@a.example", "X", a.ID, "viewer")
 	if err != nil {
 		t.Fatalf("a: %v", err)
 	}
-	ub, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "same-sub", "x@b.example", "X", b.ID, "viewer")
+	ub, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "same-sub", "x@b.example", "X", b.ID, "viewer")
 	if err != nil {
 		t.Fatalf("b: %v", err)
 	}
@@ -190,6 +200,8 @@ func TestUserIdentitiesMigrationBackfillsTenant(t *testing.T) {
 		`CREATE TABLE tenant_memberships (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, user_id INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'viewer', session_version INTEGER NOT NULL DEFAULT 1, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, UNIQUE(tenant_id, user_id))`,
 		`INSERT INTO tenants (id, slug, name, db_path, created_at, updated_at) VALUES (1, 'one', 'One', '/x/one.db', datetime('now'), datetime('now')), (2, 'two', 'Two', '/x/two.db', datetime('now'), datetime('now'))`,
 		`INSERT INTO users (id, email, created_at, updated_at) VALUES (1, 'a@x', datetime('now'), datetime('now')), (2, 'orphan@x', datetime('now'), datetime('now'))`,
+		`CREATE TABLE auth_providers (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, provider_key TEXT NOT NULL, kind TEXT NOT NULL, display_name TEXT NOT NULL, issuer_url TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, UNIQUE(tenant_id, provider_key))`,
+		`INSERT INTO auth_providers (tenant_id, provider_key, kind, display_name, issuer_url, client_id, enabled, created_at, updated_at) VALUES (1, 'oidc-primary', 'oidc', 'SSO', 'https://idp.example', 'client', 1, datetime('now'), datetime('now'))`,
 		`INSERT INTO user_identities (user_id, provider_key, provider_subject, email, created_at, updated_at) VALUES (1, 'oidc-primary', 'sub-a', 'a@x', datetime('now'), datetime('now')), (2, 'oidc-primary', 'sub-orphan', 'orphan@x', datetime('now'), datetime('now'))`,
 		`INSERT INTO tenant_memberships (tenant_id, user_id, role, created_at, updated_at) VALUES (1, 1, 'admin', datetime('now'), datetime('now')), (2, 1, 'viewer', datetime('now'), datetime('now'))`,
 	}
@@ -231,7 +243,7 @@ func TestUserIdentitiesMigrationBackfillsTenant(t *testing.T) {
 	}
 
 	// Existing admin keeps their role through a relogin in tenant one.
-	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", "sub-a", "a@x", "A", 1, "viewer")
+	user, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-a", "a@x", "A", 1, "viewer")
 	if err != nil {
 		t.Fatalf("relogin after migration: %v", err)
 	}

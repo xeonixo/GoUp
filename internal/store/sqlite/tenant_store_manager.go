@@ -34,16 +34,19 @@ func (m *TenantStoreManager) StoreForTenant(ctx context.Context, tenantID int64)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// Checked before the cache: a deactivated tenant must stop serving its
+	// remote nodes and write to its database at once, not after a restart.
+	tenant, err := m.control.GetTenantByID(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !tenant.Active {
+		return nil, fmt.Errorf("tenant %q is inactive", tenant.Slug)
+	}
+
 	if tenantID == m.defaultTenantID {
 		if m.defaultStore != nil {
 			return m.defaultStore, nil
-		}
-		tenant, err := m.control.GetTenantByID(ctx, tenantID)
-		if err != nil {
-			return nil, err
-		}
-		if !tenant.Active {
-			return nil, fmt.Errorf("tenant %q is inactive", tenant.Slug)
 		}
 		store, err := m.control.OpenTenantDB(ctx, tenant)
 		if err != nil {
@@ -55,14 +58,6 @@ func (m *TenantStoreManager) StoreForTenant(ctx context.Context, tenantID int64)
 
 	if store, ok := m.stores[tenantID]; ok {
 		return store, nil
-	}
-
-	tenant, err := m.control.GetTenantByID(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	if !tenant.Active {
-		return nil, fmt.Errorf("tenant %q is inactive", tenant.Slug)
 	}
 
 	store, err := m.control.OpenTenantDB(ctx, tenant)

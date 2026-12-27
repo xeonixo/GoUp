@@ -330,7 +330,7 @@ func (s *Server) handleSettingsAPITokenCreate(w http.ResponseWriter, r *http.Req
 	if createdBy == "" {
 		createdBy = strings.TrimSpace(user.Name)
 	}
-	plain, token, err := s.controlStore.CreateAPIToken(r.Context(), user.TenantID, name, scope, createdBy, ttlDays)
+	plain, token, err := s.controlStore.CreateAPIToken(r.Context(), user.TenantID, name, scope, createdBy, user.UserID, ttlDays)
 	if err != nil {
 		s.logger.Error("settings create api token failed", "tenant_id", user.TenantID, "error", err)
 		s.statusPageSettingsRedirect(w, r, "error", s.settingsFlash(r, "settings.status_page.error_token", "Token could not be created"))
@@ -387,7 +387,7 @@ func (s *Server) handleSettingsAPITokenRotate(w http.ResponseWriter, r *http.Req
 	if createdBy == "" {
 		createdBy = strings.TrimSpace(user.Name)
 	}
-	plain, token, err := s.controlStore.RotateAPIToken(r.Context(), user.TenantID, tokenID, createdBy)
+	plain, token, err := s.controlStore.RotateAPIToken(r.Context(), user.TenantID, tokenID, createdBy, user.UserID)
 	if err != nil {
 		s.logger.Error("settings rotate api token failed", "tenant_id", user.TenantID, "token_id", tokenID, "error", err)
 		s.statusPageSettingsRedirect(w, r, "error", s.settingsFlash(r, "settings.status_page.error_token", "Token could not be rotated"))

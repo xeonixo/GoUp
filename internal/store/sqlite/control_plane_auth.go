@@ -48,7 +48,10 @@ func burnPasswordCompare(password string) {
 	_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
 }
 
-func (s *ControlPlaneStore) UpsertOIDCUserIdentity(ctx context.Context, providerKey, subject, email, displayName string, defaultTenantID int64, defaultRole string) (ResolvedUser, error) {
+// UpsertOIDCUserIdentity resolves a finished SSO login to its user and creates
+// one on the first login. A subject is only unique within its issuer, so the
+// identity is matched by both.
+func (s *ControlPlaneStore) UpsertOIDCUserIdentity(ctx context.Context, providerKey, issuer, subject, email, displayName string, defaultTenantID int64, defaultRole string) (ResolvedUser, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ResolvedUser{}, fmt.Errorf("begin control-plane user transaction: %w", err)
@@ -56,13 +59,14 @@ func (s *ControlPlaneStore) UpsertOIDCUserIdentity(ctx context.Context, provider
 	defer tx.Rollback()
 
 	defaultRole = NormalizeTenantRole(defaultRole)
+	issuer = normalizeIssuer(issuer)
 	now := time.Now().UTC()
 	var userID int64
 	err = tx.QueryRowContext(ctx, `
 SELECT user_id
 FROM user_identities
-WHERE tenant_id = ? AND provider_key = ? AND provider_subject = ?
-`, defaultTenantID, providerKey, subject).Scan(&userID)
+WHERE tenant_id = ? AND provider_key = ? AND issuer = ? AND provider_subject = ?
+`, defaultTenantID, providerKey, issuer, subject).Scan(&userID)
 	switch err {
 	case nil:
 		if defaultTenantID > 0 {
@@ -82,11 +86,27 @@ WHERE id = ?
 		if _, err := tx.ExecContext(ctx, `
 UPDATE user_identities
 SET email = ?, updated_at = ?
-WHERE tenant_id = ? AND provider_key = ? AND provider_subject = ?
-`, email, now, defaultTenantID, providerKey, subject); err != nil {
+WHERE tenant_id = ? AND provider_key = ? AND issuer = ? AND provider_subject = ?
+`, email, now, defaultTenantID, providerKey, issuer, subject); err != nil {
 			return ResolvedUser{}, fmt.Errorf("update oidc identity: %w", err)
 		}
 	case sql.ErrNoRows:
+		// Someone removed from the tenant must not come back with a new account
+		// through a second provider of the same issuer.
+		var removed bool
+		if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS(
+	SELECT 1
+	FROM user_identities ui
+	JOIN tenant_memberships tm ON tm.user_id = ui.user_id AND tm.tenant_id = ui.tenant_id
+	WHERE ui.tenant_id = ? AND ui.provider_subject = ? AND tm.blocked = 1
+		AND (ui.issuer = ? OR (ui.issuer = '' AND ui.provider_key = ?))
+)`, defaultTenantID, subject, issuer, providerKey).Scan(&removed); err != nil {
+			return ResolvedUser{}, fmt.Errorf("check removed oidc identities: %w", err)
+		}
+		if removed {
+			return ResolvedUser{}, ErrMembershipBlocked
+		}
 		result, err := tx.ExecContext(ctx, `
 INSERT INTO users (email, display_name, preferred_language, created_at, updated_at, last_login_at)
 VALUES (?, ?, '', ?, ?, ?)
@@ -99,9 +119,9 @@ VALUES (?, ?, '', ?, ?, ?)
 			return ResolvedUser{}, fmt.Errorf("last user id from oidc identity: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO user_identities (user_id, provider_key, provider_subject, email, tenant_id, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-`, userID, providerKey, subject, email, defaultTenantID, now, now); err != nil {
+INSERT INTO user_identities (user_id, provider_key, issuer, provider_subject, email, tenant_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`, userID, providerKey, issuer, subject, email, defaultTenantID, now, now); err != nil {
 			return ResolvedUser{}, fmt.Errorf("insert oidc identity: %w", err)
 		}
 	default:
@@ -210,8 +230,7 @@ func (s *ControlPlaneStore) resolveUserByIDForTenant(ctx context.Context, userID
 }
 
 func (s *ControlPlaneStore) ResetLocalUserPassword(ctx context.Context, tenantID, userID int64, newPassword string) error {
-	newPassword = strings.TrimSpace(newPassword)
-	if newPassword == "" {
+	if strings.TrimSpace(newPassword) == "" {
 		return fmt.Errorf("password is required")
 	}
 	if err := validateNewPassword(newPassword); err != nil {
@@ -309,9 +328,7 @@ LIMIT 1
 }
 
 func (s *ControlPlaneStore) ChangeOwnLocalPassword(ctx context.Context, tenantID, userID int64, currentPassword, newPassword string) error {
-	currentPassword = strings.TrimSpace(currentPassword)
-	newPassword = strings.TrimSpace(newPassword)
-	if currentPassword == "" || newPassword == "" {
+	if currentPassword == "" || strings.TrimSpace(newPassword) == "" {
 		return fmt.Errorf("current password and new password are required")
 	}
 	if err := validateNewPassword(newPassword); err != nil {
@@ -333,8 +350,12 @@ LIMIT 1
 		return fmt.Errorf("load current local password hash: %w", err)
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)); err != nil {
-		return ErrWrongPassword
+	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)) != nil {
+		// Up to 0.9.8 passwords were stored without surrounding spaces.
+		trimmed := strings.TrimSpace(currentPassword)
+		if trimmed == currentPassword || bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(trimmed)) != nil {
+			return ErrWrongPassword
+		}
 	}
 
 	newPasswordHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)

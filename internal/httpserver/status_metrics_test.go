@@ -164,7 +164,7 @@ func TestMetricsAuthAndFormat(t *testing.T) {
 		t.Fatalf("wrong token: status = %d, want 401", rec.Code)
 	}
 
-	plain, tok, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "prom", store.APITokenScopeMetrics, "admin@example.com", 0)
+	plain, tok, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "prom", store.APITokenScopeMetrics, "admin@example.com", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

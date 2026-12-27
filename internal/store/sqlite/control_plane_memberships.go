@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -38,6 +39,26 @@ func TenantRoleCanWrite(role string) bool {
 	}
 }
 
+// ErrLastTenantAdmin is returned for a change that would leave a tenant without
+// an admin who can manage it and receive its warnings.
+var ErrLastTenantAdmin = errors.New("tenant needs at least one admin")
+
+// ensureOtherTenantAdmin fails if the user is the only admin of the tenant.
+func ensureOtherTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, userID int64) error {
+	var last bool
+	if err := tx.QueryRowContext(ctx, `
+SELECT COUNT(*) > 0 AND SUM(user_id <> ?) = 0
+FROM tenant_memberships
+WHERE tenant_id = ? AND role = 'admin' AND blocked = 0
+`, userID, tenantID).Scan(&last); err != nil {
+		return fmt.Errorf("count tenant admins: %w", err)
+	}
+	if last {
+		return ErrLastTenantAdmin
+	}
+	return nil
+}
+
 // RemoveUserFromTenant removes a user from a tenant. Users that have an OIDC
 // identity for this tenant are kept as blocked memberships so that a later SSO
 // login does not silently re-create the membership. All other users are
@@ -48,6 +69,10 @@ func (s *ControlPlaneStore) RemoveUserFromTenant(ctx context.Context, tenantID, 
 		return fmt.Errorf("begin tenant user remove transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	if err := ensureOtherTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+		return err
+	}
 
 	var tenantIdentityCount int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_identities WHERE user_id = ? AND tenant_id = ?`, userID, tenantID).Scan(&tenantIdentityCount); err != nil {

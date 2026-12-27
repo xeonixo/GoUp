@@ -182,6 +182,18 @@ func (s *Server) validateTenantSession(ctx context.Context, session *auth.UserSe
 	if version != session.SessionVersion {
 		return errors.New("session version mismatch")
 	}
+	// Sessions without a provider predate the field. The subject tells local
+	// logins from an SSO provider that has the key "local".
+	local := session.AuthProvider == "local" && strings.HasPrefix(session.Subject, "local:")
+	if session.AuthProvider != "" && !local {
+		allowed, err := s.controlStore.OIDCSessionAllowed(ctx, session.TenantID, session.UserID, session.AuthProvider)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errors.New("auth provider of the session is no longer available")
+		}
+	}
 	return nil
 }
 
