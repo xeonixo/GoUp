@@ -307,6 +307,12 @@ func dispatchRemoteNodeUnknownResults(ctx context.Context, dispatcher *monitorru
 			Status:    monitorrunner.StatusUnknown,
 			Message:   message,
 		}
+		// A node whose clock runs ahead stamped its last result in the future (the report path
+		// accepts a small skew). The unknown must still be the newer result, or the freshness gate
+		// drops it and the monitors of the dead node stay green.
+		if previous != nil && !result.CheckedAt.After(previous.CheckedAt) {
+			result.CheckedAt = previous.CheckedAt.Add(time.Nanosecond)
+		}
 		if dispatcher.ProcessResult(ctx, monitorrunner.Snapshot{Monitor: item, LastResult: previous}, result) {
 			marked++
 		}
