@@ -11,7 +11,7 @@ Configuration is provided through environment variables, typically via `.env` an
 | Variable | Default | Description |
 |---|---|---|
 | `GOUP_ADDR` | `:8080` | Bind address for the HTTP server |
-| `GOUP_BASE_URL` | `http://localhost:8080` | External base URL used for CSRF validation, OIDC callbacks, and generated links |
+| `GOUP_BASE_URL` | `http://localhost:8080` | External base URL used for CSRF validation, OIDC callbacks, and generated links. Scheme, host and optional port only: GoUp cannot run below a path such as `/goup`. With a path it logs an error at startup and links in mails and SSO logins do not work |
 | `GOUP_DATA_DIR` | `/data` | Directory containing all SQLite database files |
 | `GOUP_CONTROL_DB_PATH` | `$GOUP_DATA_DIR/controlplane.db` | Path of the control-plane database |
 | `GOUP_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |

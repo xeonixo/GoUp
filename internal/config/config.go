@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -145,6 +146,17 @@ func Load() (Config, error) {
 
 func (c Config) SecureCookies() bool {
 	return strings.HasPrefix(strings.ToLower(c.BaseURL), "https://")
+}
+
+// BaseURLPath returns the path of GOUP_BASE_URL, which should be empty: GoUp serves everything from
+// the root of its host. It is not a startup error because such installations run today (cookies and
+// the origin check ignore the path) and refusing to start would end their monitoring on an update.
+func (c Config) BaseURLPath() string {
+	parsed, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(parsed.Path, "/")
 }
 
 func validate(cfg Config) error {

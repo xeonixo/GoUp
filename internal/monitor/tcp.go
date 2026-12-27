@@ -137,6 +137,7 @@ func normalizeTCPTarget(raw string) (target string, host string, port string, er
 		return "", "", "", fmt.Errorf("port must be numeric and between 1 and 65535")
 	}
 	port = strconv.Itoa(portNumber)
+	host = asciiHost(host)
 	return net.JoinHostPort(host, port), host, port, nil
 }
 

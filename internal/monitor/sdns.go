@@ -90,6 +90,11 @@ func (c SDNSChecker) Check(ctx context.Context, item Monitor) Result {
 		return down(err.Error())
 	}
 	target := ParseSDNSTarget(normalized)
+	if settings.Transport.UsesHTTP() {
+		target.Endpoint = asciiURL(target.Endpoint)
+	} else {
+		target.Endpoint = asciiHostPort(target.Endpoint)
+	}
 	host := SDNSEndpointHost(settings.Transport, target.Endpoint)
 	if host == "" {
 		return down("secure DNS resolver is missing a host")

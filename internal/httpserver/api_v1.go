@@ -174,6 +174,38 @@ func (s *Server) requireAPIToken(scopes ...string) func(http.Handler) http.Handl
 	}
 }
 
+// remoteNodeMissing reports whether params assign the monitor to a remote node the tenant does not
+// have. Nobody would check such a monitor: the local runner skips it and no node picks it up.
+func (s *Server) remoteNodeMissing(r *http.Request, params store.CreateMonitorParams) (bool, error) {
+	if !strings.EqualFold(strings.TrimSpace(params.ExecutorKind), "remote") {
+		return false, nil
+	}
+	if params.ExecutorRef == "" {
+		return true, nil
+	}
+	_, err := s.controlStore.GetRemoteNodeByTenantAndNodeID(r.Context(), tenantIDFromRequest(r), params.ExecutorRef)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return false, err
+}
+
+// apiExecutorOK answers the request and returns false when the remote node does not exist.
+func (s *Server) apiExecutorOK(w http.ResponseWriter, r *http.Request, params store.CreateMonitorParams) bool {
+	missing, err := s.remoteNodeMissing(r, params)
+	switch {
+	case err != nil:
+		writeAPIError(w, http.StatusInternalServerError, "unable to check remote node")
+	case missing && params.ExecutorRef == "":
+		writeAPIError(w, http.StatusBadRequest, "executor_ref: a remote monitor needs the ID of an existing remote node")
+	case missing:
+		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("executor_ref: remote node %q does not exist", params.ExecutorRef))
+	default:
+		return true
+	}
+	return false
+}
+
 func writeAPIJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -247,6 +279,9 @@ func (s *Server) handleAPIV1CreateMonitor(w http.ResponseWriter, r *http.Request
 		return
 	}
 	params := exportRecordToCreateParams(rec)
+	if !s.apiExecutorOK(w, r, params) {
+		return
+	}
 	id, err := appStore.CreateMonitor(r.Context(), params)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error())
@@ -322,6 +357,9 @@ func (s *Server) handleAPIV1UpdateMonitor(w http.ResponseWriter, r *http.Request
 		rec.CertWarningDays = current.Monitor.CertWarningDays
 	}
 	params := exportRecordToCreateParams(rec)
+	if !s.apiExecutorOK(w, r, params) {
+		return
+	}
 	if err := appStore.UpdateMonitor(r.Context(), store.UpdateMonitorParams{ID: id, CreateMonitorParams: params}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeAPIError(w, http.StatusNotFound, "monitor not found")

@@ -120,7 +120,7 @@ func (s *Server) loadSLAReport(r *http.Request, period reportPeriod) (slaReportV
 	if err != nil {
 		return slaReportView{}, err
 	}
-	incidents, err := appStore.ListIncidentsStartedSince(r.Context(), since)
+	incidents, err := appStore.ListIncidentsOverlapping(r.Context(), since)
 	if err != nil {
 		return slaReportView{}, err
 	}

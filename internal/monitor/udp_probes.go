@@ -307,7 +307,7 @@ func runWireGuardTunnelProbe(ctx context.Context, rawProbe string, timeout time.
 
 	switch strings.ToLower(strings.TrimSpace(parsed.Scheme)) {
 	case "tcp":
-		target := strings.TrimSpace(parsed.Host)
+		target := asciiHostPort(strings.TrimSpace(parsed.Host))
 		if target == "" {
 			return "", fmt.Errorf("invalid tcp tunnel probe target")
 		}

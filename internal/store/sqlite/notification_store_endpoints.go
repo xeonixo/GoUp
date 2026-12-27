@@ -191,7 +191,7 @@ func (s *Store) UpsertWebhookEndpoint(ctx context.Context, endpoint WebhookEndpo
 		TimeoutSeconds: endpoint.TimeoutSeconds,
 	}
 	routeCopy := endpoint.Route
-	if len(routeCopy.Groups) > 0 || len(routeCopy.MonitorIDs) > 0 || len(routeCopy.Severities) > 0 || routeCopy.QuietHours != nil {
+	if routeCopy.MatchNone || len(routeCopy.Groups) > 0 || len(routeCopy.MonitorIDs) > 0 || len(routeCopy.Severities) > 0 || routeCopy.QuietHours != nil {
 		cfg.Route = &routeCopy
 	}
 	configJSONBytes, err := json.Marshal(cfg)
@@ -252,4 +252,69 @@ WHERE id = ? AND kind = 'webhook'
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// replaceRouteGroup renames a group in the routes of all endpoints, or removes it when newName is
+// empty. Other keys of the config stay as they are.
+func replaceRouteGroup(ctx context.Context, tx *sql.Tx, oldName, newName string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, config_json FROM notification_endpoints`)
+	if err != nil {
+		return fmt.Errorf("list notification routes: %w", err)
+	}
+	defer rows.Close()
+	changed := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return fmt.Errorf("scan notification route: %w", err)
+		}
+		if updated, ok := configWithRouteGroup(raw, oldName, newName); ok {
+			changed[id] = updated
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate notification routes: %w", err)
+	}
+	rows.Close()
+	for id, raw := range changed {
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_endpoints SET config_json = ?, updated_at = ? WHERE id = ?`, raw, time.Now().UTC(), id); err != nil {
+			return fmt.Errorf("update notification route: %w", err)
+		}
+	}
+	return nil
+}
+
+func configWithRouteGroup(raw, oldName, newName string) (string, bool) {
+	var config, rt map[string]json.RawMessage
+	var groups []string
+	if json.Unmarshal([]byte(raw), &config) != nil || json.Unmarshal(config["route"], &rt) != nil || json.Unmarshal(rt["groups"], &groups) != nil {
+		return "", false
+	}
+	kept := make([]string, 0, len(groups))
+	found := false
+	for _, group := range groups {
+		if strings.TrimSpace(group) == oldName {
+			found = true
+			group = newName
+		}
+		if group != "" {
+			kept = append(kept, group)
+		}
+	}
+	if !found {
+		return "", false
+	}
+	rt["groups"], _ = json.Marshal(kept)
+	if len(kept) == 0 {
+		delete(rt, "groups")
+		var ids []int64
+		if _ = json.Unmarshal(rt["monitor_ids"], &ids); len(ids) == 0 {
+			// No filter at all would mean "all monitors".
+			rt["match_none"] = json.RawMessage("true")
+		}
+	}
+	config["route"], _ = json.Marshal(rt)
+	out, err := json.Marshal(config)
+	return string(out), err == nil
 }

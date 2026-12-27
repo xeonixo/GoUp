@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"strings"
 	"unicode"
-
-	"golang.org/x/net/idna"
 )
 
 // SDNSTarget is the name to resolve and the encrypted resolver that answers it.
@@ -96,7 +94,7 @@ func validateSDNSSNIEndpoint(transport SDNSTransport, endpoint string, sni strin
 	if sni == "" || !NormalizeSDNSTransport(string(transport)).UsesHTTP() {
 		return nil
 	}
-	host := SDNSEndpointHost(transport, endpoint)
+	host := asciiHost(SDNSEndpointHost(transport, endpoint))
 	if host == "" || net.ParseIP(host) != nil || strings.EqualFold(host, sni) {
 		return nil
 	}
@@ -129,12 +127,9 @@ func normalizeSDNSQueryName(raw string) (string, error) {
 	if name == "" || strings.ContainsAny(name, " /\\@|") || strings.Contains(name, "://") {
 		return "", fmt.Errorf("secure DNS query name must be a hostname (e.g. example.com)")
 	}
+	name = asciiHost(name)
 	if !isASCIIString(name) {
-		ascii, err := idna.Lookup.ToASCII(name)
-		if err != nil || ascii == "" {
-			return "", fmt.Errorf("secure DNS query name must be a hostname (e.g. example.com)")
-		}
-		name = ascii
+		return "", fmt.Errorf("secure DNS query name must be a hostname (e.g. example.com)")
 	}
 	return name, nil
 }
@@ -148,12 +143,9 @@ func normalizeSDNSSNI(raw string) (string, error) {
 	if strings.ContainsAny(sni, " /\\@|:") || net.ParseIP(sni) != nil {
 		return "", fmt.Errorf("TLS server name must be a hostname")
 	}
+	sni = asciiHost(sni)
 	if !isASCIIString(sni) {
-		ascii, err := idna.Lookup.ToASCII(sni)
-		if err != nil || ascii == "" {
-			return "", fmt.Errorf("TLS server name must be a hostname")
-		}
-		sni = ascii
+		return "", fmt.Errorf("TLS server name must be a hostname")
 	}
 	return sni, nil
 }

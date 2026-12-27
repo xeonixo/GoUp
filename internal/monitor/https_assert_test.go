@@ -59,6 +59,18 @@ func TestEvalSimpleJSONPath(t *testing.T) {
 	}
 }
 
+func TestEvalSimpleJSONPathNumericKeys(t *testing.T) {
+	root, err := decodeSimpleJSON([]byte(`{"codes":{"200":7,"007":8},"list":[5,6],"3":9}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"$.codes.200": "7", "$.codes[200]": "7", "$.codes.007": "8", "$.list.1": "6", "$.list[1]": "6", "3": "9"} {
+		if got, err := EvalSimpleJSONPath(root, path); err != nil || !matchJSONPathExpected(got, want) {
+			t.Errorf("%s = %v (%v), want %s", path, got, err, want)
+		}
+	}
+}
+
 func TestHTTPSCheckerMethodAndJSONPath(t *testing.T) {
 	t.Parallel()
 

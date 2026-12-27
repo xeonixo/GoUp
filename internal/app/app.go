@@ -184,6 +184,9 @@ func New(ctx context.Context) (*App, error) {
 
 	logger.Info("initialized application", "control_db_path", filepath.Clean(cfg.ControlPlaneDBPath))
 
+	if path := cfg.BaseURLPath(); path != "" {
+		logger.Error("GOUP_BASE_URL must not have a path: GoUp serves from the root of its host, so links in mails and SSO logins do not work", "path", path)
+	}
 	if !isLoopbackBind(cfg.Addr) {
 		if cfg.MonitorAllowPrivate {
 			logger.Warn("monitors may reach private/loopback networks (GOUP_MONITOR_ALLOW_PRIVATE defaults to true); set it to false when hosting untrusted tenants")

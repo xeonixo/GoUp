@@ -110,11 +110,20 @@ func TestIncidentIndexesSeekInsteadOfScanning(t *testing.T) {
 		t.Fatal("idx_incidents_monitor is a plain prefix of idx_incidents_monitor_started; keeping both doubles the insert cost")
 	}
 
-	// SLA report: ListIncidentsStartedSince (incident_report_store.go).
-	slaQuery := `SELECT id, monitor_id, started_at, resolved_at FROM incidents WHERE started_at >= ? ORDER BY started_at ASC, id ASC`
+	// SLA report: ListIncidentsOverlapping (incident_report_store.go). It must also see incidents
+	// that began before the period, so an open incident forces a walk of the start index; the order
+	// comes from the index itself and no temporary sort is needed. Incidents stay rare next to
+	// results (one per outage, flapping protection on), and the report runs on request.
+	slaQuery := `SELECT id, monitor_id, started_at, resolved_at FROM incidents
+WHERE started_at >= ?1 OR resolved_at IS NULL OR resolved_at >= ?1
+ORDER BY started_at ASC, id ASC`
 	plan := explainDBQueryPlan(t, st.db, slaQuery, time.Now().UTC())
 	assertPlanUses(t, plan, "idx_incidents_started_at", slaQuery)
-	assertPlanScansNothing(t, plan, "incidents", slaQuery)
+	for _, detail := range plan {
+		if strings.Contains(strings.ToUpper(detail), "TEMP B-TREE") {
+			t.Fatalf("SLA report sorts incidents: %s\nquery: %s", detail, slaQuery)
+		}
+	}
 
 	// Monitor history keyset: ListMonitorIncidentsBefore (monitor_state_event_store.go).
 	keysetQuery := `SELECT id, started_at, resolved_at, cause FROM incidents
@@ -143,9 +152,9 @@ LIMIT ?3`
 	if _, err := st.db.ExecContext(ctx, `INSERT INTO incidents (monitor_id, started_at, resolved_at, cause) VALUES (?, ?, NULL, 'down')`, monitorID, now); err != nil {
 		t.Fatalf("seed incident: %v", err)
 	}
-	rows, err := st.ListIncidentsStartedSince(ctx, now.Add(-time.Minute))
+	rows, err := st.ListIncidentsOverlapping(ctx, now.Add(-time.Minute))
 	if err != nil || len(rows) != 1 || rows[0].StartedAt != now {
-		t.Fatalf("ListIncidentsStartedSince = %+v err=%v", rows, err)
+		t.Fatalf("ListIncidentsOverlapping = %+v err=%v", rows, err)
 	}
 	incidents, err := st.ListMonitorIncidents(ctx, monitorID, 10)
 	if err != nil || len(incidents) != 1 || incidents[0].Cause != "down" {

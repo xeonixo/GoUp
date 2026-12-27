@@ -9,7 +9,7 @@ import (
 	"goup/internal/monitor"
 )
 
-func TestListIncidentsStartedSince(t *testing.T) {
+func TestListIncidentsOverlapping(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))
 	if err != nil {
@@ -27,22 +27,40 @@ func TestListIncidentsStartedSince(t *testing.T) {
 
 	start := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	resolved := start.Add(15 * time.Minute)
+	crossingEnd := start.Add(5 * time.Minute)
+	settled := start.Add(-47 * time.Hour)
 	if _, err := st.db.ExecContext(ctx, `
 INSERT INTO incidents (monitor_id, started_at, resolved_at, cause, last_state)
-VALUES (?, ?, ?, 'x', 'down'), (?, ?, NULL, 'y', 'down'), (?, ?, NULL, 'old', 'down')
-`, monID, start, resolved, monID, start.Add(time.Hour), monID, start.Add(-48*time.Hour)); err != nil {
+VALUES (?, ?, ?, 'x', 'down'),
+       (?, ?, NULL, 'y', 'down'),
+       (?, ?, NULL, 'old open', 'down'),
+       (?, ?, ?, 'crossing the period start', 'down'),
+       (?, ?, ?, 'settled before the period', 'down')
+`, monID, start, resolved, monID, start.Add(time.Hour), monID, start.Add(-48*time.Hour),
+		monID, start.Add(-2*time.Hour), crossingEnd, monID, start.Add(-48*time.Hour), settled); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
-	items, err := st.ListIncidentsStartedSince(ctx, start.Add(-time.Minute))
+	// An incident that began before the period still counts while it lasts into it: open at the
+	// period start, or resolved inside it. One that ended before the start does not.
+	items, err := st.ListIncidentsOverlapping(ctx, start.Add(-time.Minute))
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(items) != 2 {
-		t.Fatalf("got %d incidents, want 2 (excluding older)", len(items))
+	if len(items) != 4 {
+		t.Fatalf("got %d incidents, want 4: %+v", len(items), items)
 	}
-	if items[0].ResolvedAt == nil || items[1].ResolvedAt != nil {
-		t.Fatalf("unexpected resolve state: %+v %+v", items[0], items[1])
+	wantStarts := []time.Time{start.Add(-48 * time.Hour), start.Add(-2 * time.Hour), start, start.Add(time.Hour)}
+	for i, want := range wantStarts {
+		if !items[i].StartedAt.Equal(want) {
+			t.Fatalf("incident %d starts at %v, want %v", i, items[i].StartedAt, want)
+		}
+	}
+	if items[0].ResolvedAt != nil || items[3].ResolvedAt != nil {
+		t.Fatalf("unexpected resolve state: %+v %+v", items[0], items[3])
+	}
+	if items[1].ResolvedAt == nil || items[2].ResolvedAt == nil {
+		t.Fatalf("unexpected resolve state: %+v %+v", items[1], items[2])
 	}
 }
 

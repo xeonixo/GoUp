@@ -44,6 +44,15 @@ Current behavior:
 - loopback, private, link-local, multicast, and other non-public target ranges are blocked to reduce SSRF risk
 - each endpoint can be tested directly from the UI with **Send test**
 
+### Filter and quiet hours
+
+- **Send alerts for** is either *All monitors* or *Selected groups and monitors*. A monitor matches if its group or the monitor itself is ticked.
+- Group names are compared exactly: `Web` and `web` are two groups.
+- Renaming a group updates the filter. Deleting a group removes it from the filter. A filter that has no target left sends nothing, and the page says so.
+- Ticked groups and monitors that no longer exist stay visible until you untick them.
+- **Quiet hours** need an IANA time zone (empty = UTC) and two different times from 00:00 to 23:59. Alerts in that time are dropped, not sent later.
+- Invalid values are refused with a message that names the field. Values stored by an older version that cannot work, such as the time zone `Berlin`, are marked in the list; until you correct them, those quiet hours have no effect.
+
 ### Payload
 
 GoUp sends JSON payloads like this for monitor state changes:

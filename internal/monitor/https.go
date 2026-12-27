@@ -68,6 +68,7 @@ func (c HTTPSChecker) Check(ctx context.Context, item Monitor) (result Result) {
 		result.Message = fmt.Sprintf("invalid HTTPS TLS mode %q", sanitizeMonitorText(string(item.TLSMode), 128))
 		return result
 	}
+	item.Target = asciiURL(item.Target)
 	parsedTarget, err := url.Parse(item.Target)
 	if err != nil {
 		result.Message = "invalid request target: " + formatMonitorError(err)

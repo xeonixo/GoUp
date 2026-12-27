@@ -21,6 +21,7 @@ var (
 	remoteNodeCreatedPattern   = regexp.MustCompile(`^Remote-Node erstellt\.\s+(REMOTE_NODE_ID=.*)$`)
 	bootstrapKeyRotatedPattern = regexp.MustCompile(`^Bootstrap-Key rotiert\.\s+(REMOTE_NODE_ID=.*)$`)
 	monitorsImportedPattern          = regexp.MustCompile(`^(\d+) Monitor\(e\) importiert$`)
+	monitorsImportedLocalPattern     = regexp.MustCompile(`^(\d+) Monitor\(e\) importiert\. Davon werden (\d+) lokal geprüft, weil ihre Remote-Node nicht existiert\.$`)
 	monitorsUpdatedPattern           = regexp.MustCompile(`^(\d+) Monitor\(e\) aktualisiert$`)
 	monitorsReassignedPattern        = regexp.MustCompile(`^(\d+) Monitor\(e\) neu zugewiesen$`)
 	monitorsReassignedOfflinePattern = regexp.MustCompile(`^(\d+) Monitor\(e\) neu zugewiesen\. Die gewählte Remote-Node ist derzeit offline\.$`)
@@ -228,6 +229,9 @@ func localizeFlashMessage(translations map[string]string, message string) string
 	}
 	if matches := monitorsImportedPattern.FindStringSubmatch(message); len(matches) == 2 {
 		return translateFlashMessage(translations, "flash.monitors_imported", message, map[string]string{"count": matches[1]})
+	}
+	if matches := monitorsImportedLocalPattern.FindStringSubmatch(message); len(matches) == 3 {
+		return translateFlashMessage(translations, "flash.monitors_imported_local", message, map[string]string{"count": matches[1], "local": matches[2]})
 	}
 	if matches := monitorsUpdatedPattern.FindStringSubmatch(message); len(matches) == 2 {
 		return translateFlashMessage(translations, "flash.monitors_updated", message, map[string]string{"count": matches[1]})

@@ -3,7 +3,6 @@ package httpserver
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"goup/internal/notify/route"
 	webhooknotify "goup/internal/notify/webhook"
@@ -20,10 +19,12 @@ func (s *Server) handleSettingsWebhooks(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.renderSettingsWebhooks(w, r, "", strings.TrimSpace(r.URL.Query().Get("notice")), strings.TrimSpace(r.URL.Query().Get("error")))
+	s.renderSettingsWebhooks(w, r, "", strings.TrimSpace(r.URL.Query().Get("notice")), strings.TrimSpace(r.URL.Query().Get("error")), nil)
 }
 
-func (s *Server) renderSettingsWebhooks(w http.ResponseWriter, r *http.Request, newSecret, notice, errText string) {
+// renderSettingsWebhooks shows the page. draft is the form of a rejected save; it takes the place
+// of the empty "new webhook" form so that nothing typed is lost.
+func (s *Server) renderSettingsWebhooks(w http.ResponseWriter, r *http.Request, newSecret, notice, errText string, draft *webhookFormView) {
 	user := s.currentUser(r)
 	if user == nil || user.TenantID <= 0 {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -56,20 +57,35 @@ func (s *Server) renderSettingsWebhooks(w http.ResponseWriter, r *http.Request, 
 	for _, id := range secretIDs {
 		configured[id] = struct{}{}
 	}
+	targets, err := loadWebhookTargets(r.Context(), appStore)
+	if err != nil {
+		s.logger.Error("settings webhooks list monitors failed", "tenant_id", user.TenantID, "error", err)
+		http.Error(w, "unable to load webhook settings", http.StatusInternalServerError)
+		return
+	}
+	tr := s.translationsForLanguage(normalizeUILanguage(user.PreferredLanguage))
+	view := webhookAdminView{Rows: make([]webhookRowView, 0, len(endpoints))}
 	for i := range endpoints {
 		_, endpoints[i].SecretConfigured = configured[endpoints[i].ID]
+		form, problems := storedWebhookForm(endpoints[i], targets, tr)
+		view.Rows = append(view.Rows, webhookRowView{WebhookEndpoint: endpoints[i], Form: form, Problems: problems})
 	}
+	if draft == nil {
+		draft = &webhookFormView{Timeout: "10", Enabled: true, Groups: targets.groupOptions(nil), Monitors: targets.monitorOptions(nil)}
+	}
+	draft.Tr = tr
+	view.Draft = *draft
 
 	s.render(w, "settings_webhooks", pageData{
-		Title:                 "Einstellungen · WebHooks · GoUp",
-		User:                  user,
-		AdminTenant:           tenant,
-		AdminWebhookEndpoints: endpoints,
-		NewWebhookSecret:      newSecret,
-		AppBase:               s.tenantAppBase(r),
-		Notice:                notice,
-		Error:                 errText,
-		SettingsMode:          true,
+		Title:            "Einstellungen · WebHooks · GoUp",
+		User:             user,
+		AdminTenant:      tenant,
+		Webhooks:         &view,
+		NewWebhookSecret: newSecret,
+		AppBase:          s.tenantAppBase(r),
+		Notice:           notice,
+		Error:            errText,
+		SettingsMode:     true,
 	})
 }
 
@@ -104,16 +120,53 @@ func (s *Server) handleSettingsWebhooksSave(w http.ResponseWriter, r *http.Reque
 	targetURL := strings.TrimSpace(r.FormValue("url"))
 	secret := strings.TrimSpace(r.FormValue("secret"))
 	generateSecret := r.FormValue("generate_secret") == "1" || r.FormValue("generate_secret") == "on"
-	timeoutSeconds, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("timeout_seconds")))
 	enabled := r.FormValue("enabled") == "on"
-	if timeoutSeconds <= 0 {
-		timeoutSeconds = 10
+
+	targets, err := loadWebhookTargets(r.Context(), appStore)
+	if err != nil {
+		s.logger.Error("settings webhooks list monitors failed", "tenant_id", user.TenantID, "error", err)
+		s.webhooksRedirect(w, r, "error", "WebHooks konnten nicht geladen werden")
+		return
 	}
-	if timeoutSeconds > 30 {
-		timeoutSeconds = 30
+	// A filter may keep groups and monitors that are gone, but not gain new unknown ones.
+	stored := route.Route{}
+	if endpointID > 0 {
+		endpoints, err := appStore.ListWebhookEndpoints(r.Context())
+		if err != nil {
+			s.webhooksRedirect(w, r, "error", "WebHooks konnten nicht geladen werden")
+			return
+		}
+		for _, endpoint := range endpoints {
+			if endpoint.ID == endpointID {
+				stored = endpoint.Route
+			}
+		}
+	}
+	fail := func(message string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		s.renderSettingsWebhooks(w, r, "", "", message, submittedWebhookForm(r, targets))
+	}
+
+	if name == "" {
+		fail(s.settingsFlash(r, "settings.webhooks.error_name", "Name: enter a name"))
+		return
 	}
 	if _, err := webhooknotify.ValidateTargetURL(targetURL); err != nil {
-		s.webhooksRedirect(w, r, "error", err.Error())
+		fail(err.Error())
+		return
+	}
+	timeoutSeconds := 10
+	if raw := strings.TrimSpace(r.FormValue("timeout_seconds")); raw != "" {
+		timeoutSeconds, err = strconv.Atoi(raw)
+	}
+	if err != nil || timeoutSeconds < 1 || timeoutSeconds > 30 {
+		fail(s.settingsFlash(r, "settings.webhooks.error_timeout", "Timeout: enter 1 to 30 seconds"))
+		return
+	}
+	filter, problem := parseWebhookRouteForm(r, targets, stored)
+	if problem != nil {
+		fail(strings.ReplaceAll(s.settingsFlash(r, problem.key, problem.key), "{value}", problem.value))
 		return
 	}
 
@@ -122,18 +175,18 @@ func (s *Server) handleSettingsWebhooksSave(w http.ResponseWriter, r *http.Reque
 		generated, genErr := webhooknotify.GenerateSigningSecret()
 		if genErr != nil {
 			s.logger.Error("settings webhooks generate secret failed", "tenant_id", user.TenantID, "error", genErr)
-			s.webhooksRedirect(w, r, "error", "WebHook-Secret konnte nicht erzeugt werden")
+			fail("WebHook-Secret konnte nicht erzeugt werden")
 			return
 		}
 		secret = generated
 		revealedSecret = generated
 	} else if secret != "" {
 		if err := webhooknotify.ValidateSigningSecret(secret); err != nil {
-			s.webhooksRedirect(w, r, "error", err.Error())
+			fail(err.Error())
 			return
 		}
 	} else if endpointID <= 0 {
-		s.webhooksRedirect(w, r, "error", "Signing-Secret ist erforderlich")
+		fail("Signing-Secret ist erforderlich")
 		return
 	}
 
@@ -143,11 +196,11 @@ func (s *Server) handleSettingsWebhooksSave(w http.ResponseWriter, r *http.Reque
 		URL:            targetURL,
 		Enabled:        enabled,
 		TimeoutSeconds: timeoutSeconds,
-		Route:          parseWebhookRouteForm(r),
+		Route:          filter,
 	})
 	if err != nil {
 		s.logger.Error("settings webhooks save endpoint failed", "tenant_id", user.TenantID, "endpoint_id", endpointID, "error", err)
-		s.webhooksRedirect(w, r, "error", "WebHook konnte nicht gespeichert werden")
+		fail("WebHook konnte nicht gespeichert werden")
 		return
 	}
 	if secret != "" {
@@ -166,7 +219,7 @@ func (s *Server) handleSettingsWebhooksSave(w http.ResponseWriter, r *http.Reque
 	}
 	s.writeAudit(r, action, "tenant", user.TenantID, fmt.Sprintf("endpoint_id=%d name=%s", id, name))
 	if revealedSecret != "" {
-		s.renderSettingsWebhooks(w, r, revealedSecret, s.settingsFlash(r, "settings.webhooks.secret_created", "Webhook saved. Copy the signing secret now; it will not be shown again."), "")
+		s.renderSettingsWebhooks(w, r, revealedSecret, s.settingsFlash(r, "settings.webhooks.secret_created", "Webhook saved. Copy the signing secret now; it will not be shown again."), "", nil)
 		return
 	}
 	s.webhooksRedirect(w, r, "notice", "WebHook gespeichert")
@@ -244,71 +297,6 @@ func (s *Server) handleSettingsWebhookTest(w http.ResponseWriter, r *http.Reques
 	s.markChannelWorking(r, "webhook", endpointID)
 	s.writeAudit(r, "tenant.webhook.test", "tenant", user.TenantID, fmt.Sprintf("endpoint_id=%d", endpointID))
 	s.webhooksRedirect(w, r, "notice", "Testversand erfolgreich")
-}
-
-func parseWebhookRouteForm(r *http.Request) route.Route {
-	rt := route.Route{
-		Groups:     splitCSV(r.FormValue("route_groups")),
-		MonitorIDs: parseInt64CSV(r.FormValue("route_monitor_ids")),
-		Severities: normalizeRouteSeverities(r.Form["route_severities"]),
-	}
-	if r.FormValue("quiet_hours_enabled") == "on" {
-		rt.QuietHours = &route.QuietHours{
-			TZ:    strings.TrimSpace(r.FormValue("quiet_hours_tz")),
-			Start: strings.TrimSpace(r.FormValue("quiet_hours_start")),
-			End:   strings.TrimSpace(r.FormValue("quiet_hours_end")),
-			Mode:  route.QuietModeSuppress,
-		}
-	}
-	type wrap struct {
-		Route route.Route `json:"route"`
-	}
-	raw, err := json.Marshal(wrap{Route: rt})
-	if err != nil {
-		return rt
-	}
-	parsed, err := route.Parse(raw)
-	if err != nil {
-		return rt
-	}
-	return parsed
-}
-
-func splitCSV(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
-}
-
-func parseInt64CSV(raw string) []int64 {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]int64, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		id, err := strconv.ParseInt(part, 10, 64)
-		if err != nil || id <= 0 {
-			continue
-		}
-		out = append(out, id)
-	}
-	return out
 }
 
 func normalizeRouteSeverities(values []string) []string {
