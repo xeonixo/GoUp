@@ -7,16 +7,24 @@ import (
 // evaluateTransition decides whether the result changes the announced state. announced is the
 // status the notification routes last learned about ("" when none was ever announced). settled is
 // false while a failure is still waiting for its confirmation (confirm_after).
-func (d *Dispatcher) evaluateTransition(ctx context.Context, snapshot Snapshot, result Result, announced Status) (transition Transition, ok bool, settled bool) {
+func (d *Dispatcher) evaluateTransition(ctx context.Context, snapshot Snapshot, result Result, announced Status, resultStored bool) (transition Transition, ok bool, settled bool) {
 	if snapshot.Monitor.ConfirmAfter <= 1 {
 		transition, ok = buildTransition(snapshot, announced, result)
 		return transition, ok, true
 	}
 	statuses, err := d.store.RecentMonitorStatuses(ctx, snapshot.Monitor.ID, snapshot.Monitor.ConfirmAfter+1)
-	if err != nil || len(statuses) == 0 {
-		if err != nil {
-			d.logger.Warn("load recent monitor statuses failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+	if !resultStored {
+		statuses = append([]Status{result.Status}, statuses...)
+	}
+	if err != nil {
+		d.logger.Warn("load recent monitor statuses failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+		if !resultStored {
+			return Transition{}, false, false
 		}
+		transition, ok = buildTransition(snapshot, announced, result)
+		return transition, ok, true
+	}
+	if len(statuses) == 0 {
 		transition, ok = buildTransition(snapshot, announced, result)
 		return transition, ok, true
 	}

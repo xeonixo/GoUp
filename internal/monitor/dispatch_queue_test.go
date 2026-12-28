@@ -183,3 +183,48 @@ func TestDispatchTailSurvivesShutdown(t *testing.T) {
 		t.Fatalf("queued retries = %d, want the alert kept across the shutdown", len(store.enqueued))
 	}
 }
+
+func TestMemoryDispatchStateIsBounded(t *testing.T) {
+	reset := func() {
+		memoryDispatchStates.Lock()
+		memoryDispatchStates.items = make(map[string]memoryDispatchState)
+		memoryDispatchStates.order = nil
+		memoryDispatchStates.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+
+	for i := 0; i < memoryDispatchStateLimit+20; i++ {
+		key := dispatchLockKey("bound", int64(i))
+		updateMemoryDispatchState(key, Snapshot{}, true, func(state *memoryDispatchState) {
+			state.announced = StatusDown
+		})
+	}
+
+	memoryDispatchStates.Lock()
+	items := len(memoryDispatchStates.items)
+	order := len(memoryDispatchStates.order)
+	memoryDispatchStates.Unlock()
+	if items != memoryDispatchStateLimit || order != memoryDispatchStateLimit {
+		t.Fatalf("memory records = %d, order entries = %d, want bound %d", items, order, memoryDispatchStateLimit)
+	}
+}
+
+func TestFlushMemoryDispatchStateDropsRecordAfterSuccessfulWrites(t *testing.T) {
+	store := &runnerTestStore{}
+	d := testDispatcher(store)
+	snapshot := Snapshot{Monitor: Monitor{ID: 9901, AnnouncedStatus: StatusUp}}
+	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
+	updateMemoryDispatchState(key, snapshot, true, func(state *memoryDispatchState) {
+		state.announced = StatusDown
+	})
+	t.Cleanup(func() { deleteMemoryDispatchState(key) })
+
+	flushed := d.flushMemoryDispatchState(context.Background(), snapshot)
+	if flushed.Monitor.AnnouncedStatus != StatusDown {
+		t.Fatalf("flushed announced status = %q, want down", flushed.Monitor.AnnouncedStatus)
+	}
+	if _, ok := loadMemoryDispatchState(key); ok {
+		t.Fatal("memory record survived successful database writes")
+	}
+}
