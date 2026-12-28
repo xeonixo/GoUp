@@ -65,11 +65,17 @@ func (s *Store) SetMonitorAnnouncedStatus(ctx context.Context, monitorID int64, 
 // CurrentOutageStart returns the time of the first result of the ongoing run of down results.
 func (s *Store) CurrentOutageStart(ctx context.Context, monitorID int64) (time.Time, bool, error) {
 	var raw any
+	cutoff := time.Now().Add(latestResultFutureTolerance).UTC()
 	err := s.db.QueryRowContext(ctx, `
 SELECT MIN(checked_at) FROM monitor_results
 WHERE monitor_id = ? AND status = 'down'
-  AND checked_at > COALESCE((SELECT MAX(checked_at) FROM monitor_results WHERE monitor_id = ? AND status != 'down'), '')
-`, monitorID, monitorID).Scan(&raw)
+  AND (checked_at <= ? OR id = (SELECT last_result_id FROM monitors WHERE id = ?))
+  AND checked_at > COALESCE((
+      SELECT MAX(checked_at) FROM monitor_results
+      WHERE monitor_id = ? AND status != 'down'
+        AND (checked_at <= ? OR id = (SELECT last_result_id FROM monitors WHERE id = ?))
+  ), '')
+`, monitorID, cutoff, monitorID, monitorID, cutoff, monitorID).Scan(&raw)
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return time.Time{}, false, nil

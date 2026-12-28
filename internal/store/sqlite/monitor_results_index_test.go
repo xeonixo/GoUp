@@ -85,6 +85,12 @@ func TestLatestResultIndexSeeksInsteadOfSortingHistory(t *testing.T) {
 	statusPlan := explainQueryPlan(t, st, `
 SELECT status FROM monitor_results WHERE monitor_id = ? ORDER BY checked_at DESC, id DESC LIMIT 2`, id)
 	assertLatestResultSeek(t, statusPlan)
+	statusPlan = explainQueryPlan(t, st, `
+SELECT status FROM monitor_results
+WHERE monitor_id = ?
+  AND (checked_at <= ? OR id = (SELECT last_result_id FROM monitors WHERE id = ?))
+ORDER BY checked_at DESC, id DESC LIMIT 2`, id, time.Now().Add(latestResultFutureTolerance).UTC(), id)
+	assertLatestResultSeek(t, statusPlan)
 
 	p95Plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, base), "\n")
 	if !strings.Contains(p95Plan, "COVERING INDEX idx_monitor_results_history") {

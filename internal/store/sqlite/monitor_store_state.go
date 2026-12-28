@@ -108,9 +108,10 @@ func (s *Store) recordMonitorStateTransition(ctx context.Context, monitorID int6
 SELECT status
 FROM monitor_results
 WHERE monitor_id = ?
+  AND (checked_at <= ? OR id = (SELECT last_result_id FROM monitors WHERE id = ?))
 ORDER BY checked_at DESC, id DESC
 LIMIT 2
-`, monitorID)
+`, monitorID, time.Now().Add(latestResultFutureTolerance).UTC(), monitorID)
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return nil
