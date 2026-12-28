@@ -197,7 +197,7 @@ func renderMetrics(snapshots []monitor.Snapshot, rollups []store.MonitorHourlyRo
 			cutoff := now.Add(-window.Duration).Truncate(time.Hour)
 			up, effective := 0, 0
 			for _, item := range items {
-				if item.HourBucket.Before(cutoff) {
+				if item.HourBucket.Before(cutoff) || item.HourBucket.After(now) {
 					continue
 				}
 				up += item.UpChecks
