@@ -153,7 +153,9 @@ Notable UI behavior:
 - “Last updated” timestamps are rendered client-side as compact relative durations such as `10 sec.`, `1 min. 25 sec.`, or `1 h 45 min.`
 - Relative time labels adapt to the browser locale
 - Each monitor shows a cycle indicator for the expected next check time
-- Pausing a monitor closes its open incident at the pause time without sending a recovery notification, so the pause does not count as outage time or inflate MTTR. If the monitor is still down after resuming, its next down result opens a new incident.
+- Pausing a monitor closes its open incident at the later of the incident start and pause time without sending a recovery notification, so the pause does not count as outage time or inflate MTTR. If the monitor is still down after resuming, its next down result opens a new incident.
+
+On upgrade, GoUp also closes legacy open incidents once: an initial-unknown incident is resolved at its start only when retained results, rollups, state events and monitor state contain no known status, and a paused monitor's incident is resolved at the later of its start and pause time. The cleanup never deletes incidents, changes their last state or sends notifications.
 
 ### One-shot checks
 
@@ -212,3 +214,5 @@ status.example.com {
 ```
 
 The page shows an overall banner, each monitor's current status, 90-day daily uptime bars with the percentage (computed from the hourly rollups, so unknown and maintenance checks do not count) and the time of the last update. It never exposes targets, hosts, URLs, error messages or latencies. If a selected monitor belongs to a monitor group, the group name is shown as a heading. The response is cached on the server for 30 seconds and sent with `Cache-Control: public, max-age=30`, so changes appear after at most about 30 seconds. A disabled page or an inactive tenant returns 404. The page and its feed always include every open incident alongside the newest resolved incidents, newest first.
+
+Uptime bars, trends, metrics, SLA reports and aggregated latency history ignore rollup buckets that start in the future. Daily buckets start at midnight UTC, so a future result later today cannot be separated from earlier results in the same daily bucket.

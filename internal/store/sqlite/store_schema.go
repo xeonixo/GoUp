@@ -76,6 +76,9 @@ func (s *Store) initSchema(ctx context.Context) error {
 	if err := s.ensureMonitorResultHistoryIndex(ctx); err != nil {
 		return err
 	}
+	if err := s.ensureLegacyOpenIncidentCleanup(ctx); err != nil {
+		return err
+	}
 	return setSchemaVersion(ctx, s.db, tenantSchemaVersion)
 }
 
@@ -210,12 +213,16 @@ CREATE TABLE IF NOT EXISTS incidents (
     FOREIGN KEY(monitor_id) REFERENCES monitors(id) ON DELETE CASCADE
 );
 
+DROP TRIGGER IF EXISTS close_incident_on_monitor_pause;
 CREATE TRIGGER IF NOT EXISTS close_incident_on_monitor_pause
 AFTER UPDATE OF enabled ON monitors
 WHEN OLD.enabled = 1 AND NEW.enabled = 0
 BEGIN
     UPDATE incidents
-    SET resolved_at = NEW.updated_at
+    SET resolved_at = CASE
+        WHEN NEW.updated_at > incidents.started_at THEN NEW.updated_at
+        ELSE incidents.started_at
+    END
     WHERE monitor_id = NEW.id AND resolved_at IS NULL;
 END;
 

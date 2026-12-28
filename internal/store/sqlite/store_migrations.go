@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ensureMonitorConfigJSONColumn adds the optional HTTPS assertion JSON blob for older databases.
@@ -67,6 +68,111 @@ SET announced_status = last_status
 WHERE announced_status = '' AND COALESCE(last_status, '') != ''
 `); err != nil {
 		return fmt.Errorf("seed monitor announced_status: %w", err)
+	}
+	return nil
+}
+
+const legacyOpenIncidentCleanupSettingKey = "legacy_open_incident_cleanup_v1_completed_at"
+
+// ensureLegacyOpenIncidentCleanup resolves incidents that older versions opened
+// for an initial unknown state or left open when their monitor was paused. The
+// marker prevents later retention from making a legitimate unknown incident
+// look like it never had a known state. Only open incidents drive the cleanup.
+func (s *Store) ensureLegacyOpenIncidentCleanup(ctx context.Context) error {
+	done, err := s.hasSetting(ctx, legacyOpenIncidentCleanupSettingKey)
+	if err != nil {
+		return fmt.Errorf("check legacy incident cleanup setting: %w", err)
+	}
+	if done {
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin legacy incident cleanup: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Resolve paused incidents first so the pause timestamp wins if both rules match.
+	if _, err := tx.ExecContext(ctx, `
+UPDATE incidents AS i
+SET resolved_at = CASE
+    WHEN m.updated_at > i.started_at THEN m.updated_at
+    ELSE i.started_at
+END
+FROM monitors AS m
+WHERE m.id = i.monitor_id
+  AND m.enabled = 0
+  AND i.resolved_at IS NULL
+`); err != nil {
+		return fmt.Errorf("close legacy incidents of paused monitors: %w", err)
+	}
+
+	var hasOpenUnknown bool
+	if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM incidents WHERE resolved_at IS NULL AND last_state = 'unknown'
+)
+`).Scan(&hasOpenUnknown); err != nil {
+		return fmt.Errorf("check open unknown incidents: %w", err)
+	}
+	if hasOpenUnknown {
+		// State events previously had only a checked_at index. Build the monitor
+		// index only when an upgrade actually has open unknown incidents to check.
+		if _, err := tx.ExecContext(ctx, `
+CREATE INDEX IF NOT EXISTS idx_monitor_state_events_monitor_checked
+ON monitor_state_events(monitor_id, checked_at DESC, id DESC)
+`); err != nil {
+			return fmt.Errorf("index state events for legacy incident cleanup: %w", err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+UPDATE incidents AS i
+SET resolved_at = i.started_at
+WHERE i.resolved_at IS NULL
+  AND i.last_state = 'unknown'
+  AND EXISTS (
+      SELECT 1
+      FROM monitors AS m
+      WHERE m.id = i.monitor_id
+        AND COALESCE(m.last_status, '') NOT IN ('up', 'degraded', 'down')
+        AND COALESCE(m.announced_status, '') NOT IN ('up', 'degraded', 'down')
+        AND NOT EXISTS (
+            SELECT 1 FROM monitor_results AS r
+            WHERE r.monitor_id = m.id AND r.status IN ('up', 'degraded', 'down')
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM monitor_hourly_rollups AS h
+            WHERE h.monitor_id = m.id
+              AND h.up_checks + h.down_checks + h.degraded_checks > 0
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM monitor_daily_rollups AS d
+            WHERE d.monitor_id = m.id
+              AND d.up_checks + d.down_checks + d.degraded_checks > 0
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM monitor_state_events AS e
+            WHERE e.monitor_id = m.id
+              AND (e.from_status IN ('up', 'degraded', 'down')
+                   OR e.to_status IN ('up', 'degraded', 'down'))
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM incidents AS other
+            WHERE other.monitor_id = m.id
+              AND other.id <> i.id
+              AND other.last_state IN ('up', 'degraded', 'down')
+        )
+  )
+`); err != nil {
+		return fmt.Errorf("close legacy initial unknown incidents: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit legacy incident cleanup: %w", err)
+	}
+	if err := s.setSetting(ctx, legacyOpenIncidentCleanupSettingKey, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("mark legacy incident cleanup complete: %w", err)
 	}
 	return nil
 }

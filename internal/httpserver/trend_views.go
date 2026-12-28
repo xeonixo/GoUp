@@ -92,6 +92,9 @@ func buildTrendPoints(items []store.MonitorHourlyRollup, now time.Time, selected
 	}
 
 	for _, item := range items {
+		if item.HourBucket.After(now) {
+			continue
+		}
 		bucketStart := bucketStartFor(item.HourBucket.UTC(), start, selectedTrend)
 		if bucketStart.IsZero() {
 			continue

@@ -134,7 +134,7 @@ func TestMonitorDetailUsesDailyRollupsForLongRange(t *testing.T) {
 		t.Fatalf("list hourly rollups: %v", err)
 	}
 	wantTiles := buildUptimeTiles(allHourly, now, map[string]string{})
-	wantChart := buildLatencyChart(aggregateDailyLatency(allHourly))
+	wantChart := buildLatencyChart(aggregateDailyLatency(allHourly, now))
 	if len(wantTiles) != 4 || wantTiles[3].Percent != "75.00%" || wantTiles[3].Checks != 4 || !wantChart.HasData {
 		t.Fatalf("unexpected hourly expectation: tiles=%+v chart=%+v", wantTiles, wantChart)
 	}
