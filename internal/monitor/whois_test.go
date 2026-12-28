@@ -802,6 +802,51 @@ func TestWhoisCheckerDomainBindingAllowsOriginalIDNAndMissingField(t *testing.T)
 	}
 }
 
+func TestWhoisCheckerDomainBindingReadsNextNonEmptyLine(t *testing.T) {
+	tests := []struct {
+		name       string
+		target     string
+		response   string
+		wantStatus Status
+	}{
+		{
+			name: "nominet uk", target: "example.uk", wantStatus: StatusUp,
+			response: "Domain name:\r\n\r\n\tExample.UK\r\nExpiry date: 15-Jan-2035\r\n",
+		},
+		{
+			name: "guernsey", target: "example.gg", wantStatus: StatusUp,
+			response: "Domain:\n\tExample.GG\nExpiry date: 15-Jan-2035\n",
+		},
+		{
+			name: "jersey", target: "example.je", wantStatus: StatusUp,
+			response: "Domain:\n\tExample.JE\nExpiry date: 15-Jan-2035\n",
+		},
+		{
+			name: "different domain remains mismatch", target: "example.uk", wantStatus: StatusDown,
+			response: "Domain name:\n\tother.uk\nExpiry date: 15-Jan-2035\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newWhoisTestServer(t, func(string, int) string { return tc.response })
+			prepareWhoisCheck(t, server.address())
+			result := WhoisChecker{}.Check(context.Background(), Monitor{Target: tc.target, Timeout: 3 * time.Second})
+			if result.Status != tc.wantStatus {
+				t.Fatalf("status = %s, want %s (message %q)", result.Status, tc.wantStatus, result.Message)
+			}
+			if tc.wantStatus == StatusDown {
+				if !strings.Contains(result.Message, "WHOIS response domain mismatch") {
+					t.Fatalf("unexpected message %q", result.Message)
+				}
+				if result.TLSNotAfter != nil || result.TLSDaysRemaining != nil {
+					t.Fatalf("mismatched reply supplied trusted expiry metadata: %+v", result)
+				}
+			}
+		})
+	}
+}
+
 func TestWhoisCheckerDENICStatuses(t *testing.T) {
 	tests := []struct {
 		name        string

@@ -565,8 +565,9 @@ func whoisResponseDomainMismatch(response, domain string) bool {
 
 	foundDomainField := false
 	matchedDomain := false
-	for _, line := range strings.Split(response, "\n") {
-		line = strings.TrimSpace(line)
+	lines := strings.Split(response, "\n")
+	for lineIndex := 0; lineIndex < len(lines); lineIndex++ {
+		line := strings.TrimSpace(lines[lineIndex])
 		lower := strings.ToLower(line)
 		var value string
 		switch {
@@ -576,6 +577,15 @@ func whoisResponseDomainMismatch(response, domain string) bool {
 			value = line[len("domain:"):]
 		default:
 			continue
+		}
+		if strings.TrimSpace(value) == "" {
+			for lineIndex+1 < len(lines) {
+				lineIndex++
+				value = strings.TrimSpace(lines[lineIndex])
+				if value != "" {
+					break
+				}
+			}
 		}
 		foundDomainField = true
 		for _, candidate := range candidates {
