@@ -219,9 +219,14 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 	}
 	lastStatusCode := 0
 	client := &http.Client{
-		Timeout:       attemptTimeout,
-		Transport:     recordHTTPRoundTripStatus(transport, &lastStatusCode),
-		CheckRedirect: checkHTTPSRedirect,
+		Timeout:   attemptTimeout,
+		Transport: recordHTTPRoundTripStatus(transport, &lastStatusCode),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if item.ExpectedStatusCode != nil && *item.ExpectedStatusCode >= 300 && *item.ExpectedStatusCode < 400 {
+				return http.ErrUseLastResponse
+			}
+			return checkHTTPSRedirect(req, via)
+		},
 	}
 
 	resp, err := client.Do(req)
@@ -297,7 +302,7 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 	case item.ExpectedStatusCode != nil && resp.StatusCode != *item.ExpectedStatusCode:
 		status = StatusDown
 		message = fmt.Sprintf("expected HTTP %d, got %d", *item.ExpectedStatusCode, resp.StatusCode)
-	case resp.StatusCode < 200 || resp.StatusCode >= 400:
+	case item.ExpectedStatusCode == nil && (resp.StatusCode < 200 || resp.StatusCode >= 400):
 		status = StatusDown
 		message = fmt.Sprintf("unexpected HTTP status %d", resp.StatusCode)
 	}

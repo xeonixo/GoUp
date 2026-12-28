@@ -104,6 +104,8 @@ If no port is specified, GoUp uses:
 - `443` for HTTPS
 - `80` for HTTP
 
+When an expected HTTP status is set, exactly that response status is required. An expected 3xx response is evaluated without following its `Location` header, and keyword and JSONPath assertions still apply. Without an expected status, redirect and status handling is unchanged.
+
 ### UDP probe modes
 
 Current UDP monitors support the following active probe types in the UI:

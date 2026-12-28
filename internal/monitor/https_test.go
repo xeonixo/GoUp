@@ -240,10 +240,13 @@ func TestHTTPSCheckerRedirectPolicy(t *testing.T) {
 }
 
 func TestHTTPSCheckerFinalResponseStatusSemantics(t *testing.T) {
+	var finalHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/redirect":
 			http.Redirect(w, r, "/final", http.StatusFound)
+		case "/final":
+			finalHits.Add(1)
 		case "/not-modified":
 			w.WriteHeader(http.StatusNotModified)
 		case "/broken-redirect":
@@ -264,8 +267,11 @@ func TestHTTPSCheckerFinalResponseStatusSemantics(t *testing.T) {
 		Target: srv.URL + "/redirect", Timeout: time.Second, TLSMode: TLSModeNone,
 		ExpectedStatusCode: &expected,
 	})
-	if redirected.Status != StatusDown || !strings.Contains(redirected.Message, "expected HTTP 302, got 200") {
-		t.Fatalf("expected status applies to final response: %s %q", redirected.Status, redirected.Message)
+	if redirected.Status != StatusUp || redirected.HTTPStatusCode == nil || *redirected.HTTPStatusCode != http.StatusFound {
+		t.Fatalf("expected redirect status must be returned without following it: %s %q", redirected.Status, redirected.Message)
+	}
+	if finalHits.Load() != 0 {
+		t.Fatal("an explicitly expected redirect must not be followed")
 	}
 
 	notModified := HTTPSChecker{}.Check(context.Background(), Monitor{
@@ -294,6 +300,39 @@ func TestHTTPSCheckerFinalResponseStatusSemantics(t *testing.T) {
 	})
 	if malformedRedirect.Status != StatusDown || !strings.Contains(malformedRedirect.Message, "unexpected redirect status") {
 		t.Fatalf("malformed Location should be an unexpected redirect: %s %q", malformedRedirect.Status, malformedRedirect.Message)
+	}
+}
+
+func TestHTTPSCheckerExpectedErrorStatusStillRunsAssertions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"degraded"}`))
+	}))
+	defer srv.Close()
+
+	expected := http.StatusServiceUnavailable
+	item := Monitor{
+		Target: srv.URL, Timeout: time.Second, TLSMode: TLSModeNone,
+		ExpectedStatusCode: &expected, ExpectedText: "degraded",
+		JSONPath: "$.status", JSONPathExpected: "degraded",
+	}
+	result := HTTPSChecker{}.Check(context.Background(), item)
+	if result.Status != StatusUp {
+		t.Fatalf("an exactly expected 503 with passing assertions must be up: %s %q", result.Status, result.Message)
+	}
+
+	item.ExpectedText = "missing"
+	result = HTTPSChecker{}.Check(context.Background(), item)
+	if result.Status != StatusDown || !strings.Contains(result.Message, "keyword not found") {
+		t.Fatalf("assertions must still run after an expected error status: %s %q", result.Status, result.Message)
+	}
+
+	item.ExpectedStatusCode = nil
+	item.ExpectedText = "degraded"
+	result = HTTPSChecker{}.Check(context.Background(), item)
+	if result.Status != StatusDown || !strings.Contains(result.Message, "unexpected HTTP status 503") {
+		t.Fatalf("status semantics without an expectation must not change: %s %q", result.Status, result.Message)
 	}
 }
 
