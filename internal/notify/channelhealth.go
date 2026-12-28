@@ -18,7 +18,8 @@ import (
 const (
 	// channelFaultAfter undelivered notifications in a row make a channel count as broken.
 	channelFaultAfter = 3
-	// channelRetriesDone is longer than the dispatcher's three retries, five minutes apart.
+	// channelRetriesDone is the grace before a failed notification counts toward channel health.
+	// Current alerts may still be pending; a later success marks the channel as recovered.
 	channelRetriesDone = 20 * time.Minute
 	// channelWarningInterval repeats the warning; channelWarningRetry applies if none got through.
 	channelWarningInterval = 24 * time.Hour

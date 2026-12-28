@@ -200,3 +200,91 @@ func TestProcessResultDoesNotRepeatAlertWhenOnlyRetryEnqueueFails(t *testing.T) 
 		t.Fatalf("delivery attempts with only retry enqueue failing = %d, want one", len(captured))
 	}
 }
+
+func TestProcessResultConfirmsConsecutiveUnsavedFailures(t *testing.T) {
+	ctx, base, id, _, snapshot, started, notifier := newGenerationFixture(t)
+	snapshot.Monitor.ConfirmAfter = 3
+	store := &dispatchWriteFailureStore{Store: base, failWrites: true}
+	dispatcher := monitor.NewDispatcher(nil, store, notifier)
+	dispatcher.SetLockNamespace(t.Name())
+
+	for attempt := 1; attempt <= 4; attempt++ {
+		if ok := dispatcher.ProcessResult(ctx, snapshot, monitor.Result{
+			MonitorID: id, CheckedAt: started.Add(time.Duration(attempt-1) * time.Second), Status: monitor.StatusDown,
+		}); ok {
+			t.Fatalf("unsaved attempt %d reported success", attempt)
+		}
+		want := 0
+		if attempt >= 3 {
+			want = 1
+		}
+		if captured := notifier.captured(); len(captured) != want {
+			t.Fatalf("notifications after unsaved attempt %d = %d, want %d", attempt, len(captured), want)
+		}
+	}
+}
+
+func TestProcessResultUnsavedFailureStreakResetsOnUp(t *testing.T) {
+	ctx, base, id, _, snapshot, started, notifier := newGenerationFixture(t)
+	snapshot.Monitor.ConfirmAfter = 3
+	store := &dispatchWriteFailureStore{Store: base, failWrites: true}
+	dispatcher := monitor.NewDispatcher(nil, store, notifier)
+	dispatcher.SetLockNamespace(t.Name())
+
+	statuses := []monitor.Status{monitor.StatusDown, monitor.StatusDown, monitor.StatusUp, monitor.StatusDown, monitor.StatusDown, monitor.StatusDown}
+	for i, status := range statuses {
+		dispatcher.ProcessResult(ctx, snapshot, monitor.Result{
+			MonitorID: id, CheckedAt: started.Add(time.Duration(i) * time.Second), Status: status,
+		})
+		want := 0
+		if i == len(statuses)-1 {
+			want = 1
+		}
+		if captured := notifier.captured(); len(captured) != want {
+			t.Fatalf("notifications after result %d (%s) = %d, want %d", i+1, status, len(captured), want)
+		}
+	}
+}
+
+func TestProcessResultDropsUnsavedFailureStreakWhenWritesRecover(t *testing.T) {
+	ctx, base, id, _, snapshot, started, notifier := newGenerationFixture(t)
+	snapshot.Monitor.ConfirmAfter = 3
+	store := &dispatchWriteFailureStore{Store: base, failWrites: true}
+	dispatcher := monitor.NewDispatcher(nil, store, notifier)
+	dispatcher.SetLockNamespace(t.Name())
+
+	for i := range 2 {
+		dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started.Add(time.Duration(i) * time.Second), Status: monitor.StatusDown})
+	}
+	store.failWrites = false
+	if ok := dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started.Add(2 * time.Second), Status: monitor.StatusDown}); !ok {
+		t.Fatal("result was not saved after writes recovered")
+	}
+	store.failWrites = true
+	dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started.Add(3 * time.Second), Status: monitor.StatusDown})
+	if captured := notifier.captured(); len(captured) != 0 {
+		t.Fatalf("recovered write left the old unsaved streak active: %+v", captured)
+	}
+	dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started.Add(4 * time.Second), Status: monitor.StatusDown})
+	if captured := notifier.captured(); len(captured) != 1 {
+		t.Fatalf("notifications after a new confirmed unsaved streak = %d, want one", len(captured))
+	}
+}
+
+func TestProcessResultCounterOnlyRecordDoesNotOverwriteNewerAnnouncedStatus(t *testing.T) {
+	ctx, base, id, _, snapshot, started, notifier := newGenerationFixture(t)
+	snapshot.Monitor.ConfirmAfter = 3
+	store := &dispatchWriteFailureStore{Store: base, failWrites: true}
+	dispatcher := monitor.NewDispatcher(nil, store, notifier)
+	dispatcher.SetLockNamespace(t.Name())
+
+	dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started, Status: monitor.StatusDown})
+	if err := base.SetMonitorAnnouncedStatus(ctx, id, monitor.StatusDown); err != nil {
+		t.Fatalf("record newer announced status: %v", err)
+	}
+	store.failWrites = false
+	dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started.Add(time.Second), Status: monitor.StatusUp})
+	if captured := notifier.captured(); len(captured) != 1 || captured[0].Current != monitor.StatusUp {
+		t.Fatalf("recovery after newer announced status = %+v, want one up notification", captured)
+	}
+}

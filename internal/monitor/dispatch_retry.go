@@ -13,12 +13,14 @@ type retryAfterError interface {
 	RetryAfter() time.Duration
 }
 
+const maxNotificationRetryDelay = time.Hour
+
 // retryDelay returns the delay a failed delivery asked for, or the default retry interval.
 func retryDelay(err error, fallback time.Duration) time.Duration {
 	var rateLimited retryAfterError
 	if errors.As(err, &rateLimited) {
 		if wait := rateLimited.RetryAfter(); wait > 0 {
-			return wait
+			return min(wait, maxNotificationRetryDelay)
 		}
 	}
 	return fallback
@@ -225,12 +227,13 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 		return
 	}
 
+	now := d.now().UTC()
 	var rateLimited retryAfterError
 	if err != nil && errors.As(err, &rateLimited) && rateLimited.RetryAfter() > 0 {
-		wait := rateLimited.RetryAfter()
+		wait := min(rateLimited.RetryAfter(), maxNotificationRetryDelay)
 		// The channel asked us to wait: postpone without using up an attempt, so a burst on a
 		// rate-limited channel does not abandon the alerts of the last monitors in it.
-		if reschedErr := d.store.RescheduleNotificationRetry(ctx, retry.ID, err.Error(), time.Now().UTC().Add(wait)); reschedErr != nil {
+		if reschedErr := d.store.RescheduleNotificationRetry(ctx, retry.ID, err.Error(), now.Add(wait)); reschedErr != nil {
 			d.logger.Error("reschedule notification retry failed", "retry_id", retry.ID, "error", reschedErr)
 		}
 		d.logger.Warn("notification retry postponed by channel rate limit", "retry_id", retry.ID, "endpoint_id", retry.EndpointID, "wait_ms", wait.Milliseconds())
@@ -238,8 +241,12 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 	}
 
 	succeeded := err == nil
-	abandoned := !succeeded && (retry.AttemptCount+1) >= retry.MaxAttempts
-	nextAttemptAt := time.Now().UTC().Add(d.notifyRetryInterval)
+	exhausted := !succeeded && (retry.AttemptCount+1) >= retry.MaxAttempts
+	abandoned := exhausted && (retry.Transition.Reminder || (retry.Transition.Current == StatusUp && now.Sub(retry.QueuedAt) >= 24*time.Hour))
+	nextAttemptAt := now.Add(d.notifyRetryInterval)
+	if exhausted && !abandoned {
+		nextAttemptAt = now.Add(time.Hour)
+	}
 
 	errMsg := ""
 	if err != nil {
@@ -251,7 +258,6 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 	}
 
 	if succeeded {
-		now := time.Now().UTC()
 		if recErr := d.store.RecordNotificationEvent(ctx, retry.Transition.Monitor.ID, retry.EndpointID, retry.EventType, &now, ""); recErr != nil {
 			d.logger.Error("record retry success event failed", "retry_id", retry.ID, "error", recErr)
 		}

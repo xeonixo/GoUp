@@ -43,11 +43,11 @@ If three notifications in a row cannot be delivered through a channel, retries i
 - The dashboard shows a warning the whole time.
 - If no other channel can deliver the warning, GoUp logs an error and tries again every hour. Set up at least two channels so that a warning can reach you.
 
-A channel that nobody uses any more, or a disabled webhook, does not cause warnings. Status page subscriptions are not covered. Subscribers of a disabled status page get no incident mail. Notifications that failed are not sent again later.
+A channel that nobody uses any more, or a disabled webhook, does not cause warnings. Status page subscriptions are not covered. Subscribers of a disabled status page get no incident mail. After the initial three attempts, a still-current alert is retried hourly; a still-current recovery is given up after 24 hours. Reminders are abandoned at the attempt limit, and notifications whose transition is no longer current or whose endpoint is gone are not sent later.
 
 A channel whose stored secrets cannot be read (for example after a changed `GOUP_SSO_SECRET_KEY`) counts as broken: nothing can be delivered through it, and the warning says so. The other channels are still checked, and the warning is retried every hour until another channel can carry it.
 
-When a channel answers with HTTP 429 and asks for a wait (`Retry-After` or Matrix `retry_after_ms`), GoUp waits that long before the next attempt instead of using up one of the three retries right away.
+When a channel answers with HTTP 429 and asks for a wait (`Retry-After` or Matrix `retry_after_ms`), GoUp waits that long before the next attempt instead of using up one of the three retries right away. The requested wait is capped at one hour.
 
 ## Webhooks
 

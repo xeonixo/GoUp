@@ -293,7 +293,7 @@ func scanMonitorSnapshotFallbackRows(rows *sql.Rows) ([]monitor.Snapshot, error)
 		if strings.TrimSpace(item.Monitor.ExecutorKind) == "" {
 			item.Monitor.ExecutorKind = "local"
 		}
-		item.Monitor.TLSMode = monitor.TLSMode(tlsModeRaw)
+		item.Monitor.TLSMode = monitor.TLSMode(strings.TrimSpace(tlsModeRaw))
 		item.Monitor.Interval = time.Duration(intervalSeconds) * time.Second
 		item.Monitor.Timeout = time.Duration(timeoutSeconds) * time.Second
 		item.Monitor.Enabled = enabledRaw == 1
