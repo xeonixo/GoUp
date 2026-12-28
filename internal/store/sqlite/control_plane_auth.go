@@ -50,8 +50,11 @@ func burnPasswordCompare(password string) {
 
 // UpsertOIDCUserIdentity resolves a finished SSO login to its user and creates
 // one on the first login. A subject is only unique within its issuer, so the
-// identity is matched by both.
+// identity is matched by both. Profile fields are only filled while empty;
+// identity email follows each non-empty provider claim.
 func (s *ControlPlaneStore) UpsertOIDCUserIdentity(ctx context.Context, providerKey, issuer, subject, email, displayName string, defaultTenantID int64, defaultRole string) (ResolvedUser, error) {
+	email = strings.TrimSpace(email)
+	displayName = strings.TrimSpace(displayName)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ResolvedUser{}, fmt.Errorf("begin control-plane user transaction: %w", err)
@@ -78,16 +81,18 @@ WHERE tenant_id = ? AND provider_key = ? AND issuer = ? AND provider_subject = ?
 		}
 		if _, err := tx.ExecContext(ctx, `
 UPDATE users
-SET email = ?, display_name = ?, updated_at = ?, last_login_at = ?
+SET email = CASE WHEN trim(email) = '' AND ? <> '' THEN ? ELSE email END,
+	display_name = CASE WHEN trim(display_name) = '' AND ? <> '' THEN ? ELSE display_name END,
+	updated_at = ?, last_login_at = ?
 WHERE id = ?
-`, email, displayName, now, now, userID); err != nil {
+`, email, email, displayName, displayName, now, now, userID); err != nil {
 			return ResolvedUser{}, fmt.Errorf("update user from oidc identity: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
 UPDATE user_identities
-SET email = ?, updated_at = ?
+SET email = CASE WHEN ? <> '' THEN ? ELSE email END, updated_at = ?
 WHERE tenant_id = ? AND provider_key = ? AND issuer = ? AND provider_subject = ?
-`, email, now, defaultTenantID, providerKey, issuer, subject); err != nil {
+`, email, email, now, defaultTenantID, providerKey, issuer, subject); err != nil {
 			return ResolvedUser{}, fmt.Errorf("update oidc identity: %w", err)
 		}
 	case sql.ErrNoRows:
