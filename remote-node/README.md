@@ -48,6 +48,7 @@ The agent executes assigned checks locally (checks that neither set a timeout ge
 - Results are collected in memory and flushed once per scheduler tick in batches of at most **100 results per request** (the control-plane limit).
 - If a flush fails (network error, 5xx), results stay in a bounded in-memory pending buffer (capacity 100, FIFO; on overflow the oldest result is dropped with a warning) and are re-sent on the next tick — transient outages no longer leave silent gaps in your SLA history.
 - The agent evaluates the report response (`accepted`/`received`/`rejected`, where provided) and logs a warning — escalating to an error across consecutive cycles — when the control plane accepts none of the sent results.
+- The control plane processes one report per node at a time with bounded, context-aware waiting. A retry whose `monitor_id` and `checked_at` are already stored is acknowledged as accepted, so the agent drops it without another result row or alert.
 
 ### Optional persistent result spool
 

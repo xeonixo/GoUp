@@ -136,6 +136,18 @@ func (s *Store) MonitorResultAdvancesLatest(ctx context.Context, monitorID int64
 	return !last.Time.After(checkedAt.UTC()), nil
 }
 
+func (s *Store) MonitorResultExists(ctx context.Context, monitorID int64, checkedAt time.Time) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS(
+    SELECT 1 FROM monitor_results WHERE monitor_id = ? AND checked_at = ?
+)`, monitorID, checkedAt.UTC()).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check stored monitor result: %w", err)
+	}
+	return exists, nil
+}
+
 func updateMonitorLatestResult(ctx context.Context, execer sqlExecutor, resultID int64, result monitor.Result, checkedAt time.Time) error {
 	_, err := execer.ExecContext(ctx, `
 UPDATE monitors

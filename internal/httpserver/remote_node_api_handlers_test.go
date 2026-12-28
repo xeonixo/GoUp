@@ -13,12 +13,14 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"goup/internal/config"
 	"goup/internal/monitor"
+	"goup/internal/notify"
 	store "goup/internal/store/sqlite"
 )
 
@@ -61,12 +63,12 @@ func newRemoteNodeAPITestEnv(t *testing.T) *remoteNodeAPITestEnv {
 	}
 	tenantStores := store.NewTenantStoreManager(cp, tenant, appStore)
 	s := &Server{
-		logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cfg:                config.Config{BaseURL: "http://127.0.0.1:8080"},
-		controlStore:       cp,
-		tenantStores:       tenantStores,
-		bootstrapAttempts:  make(map[string]localLoginAttempt),
-		localLoginAttempts: make(map[string]localLoginAttempt),
+		logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cfg:                 config.Config{BaseURL: "http://127.0.0.1:8080"},
+		controlStore:        cp,
+		tenantStores:        tenantStores,
+		bootstrapAttempts:   make(map[string]localLoginAttempt),
+		localLoginAttempts:  make(map[string]localLoginAttempt),
 		adminAccessAttempts: make(map[string]localLoginAttempt),
 	}
 	return &remoteNodeAPITestEnv{
@@ -85,15 +87,15 @@ func (e *remoteNodeAPITestEnv) createMonitor(t *testing.T, name, executorRef str
 	t.Helper()
 	ctx := context.Background()
 	params := store.CreateMonitorParams{
-		Name:          name,
-		ExecutorKind:  "remote",
+		Name:         name,
+		ExecutorKind: "remote",
 		ExecutorRef:  executorRef,
-		Kind:          monitor.KindHTTPS,
-		Target:        "https://example.com",
-		Interval:      time.Minute,
-		Timeout:       5 * time.Second,
-		Enabled:       true,
-		TLSMode:       monitor.TLSModeTLS,
+		Kind:         monitor.KindHTTPS,
+		Target:       "https://example.com",
+		Interval:     time.Minute,
+		Timeout:      5 * time.Second,
+		Enabled:      true,
+		TLSMode:      monitor.TLSModeTLS,
 	}
 	if mutate != nil {
 		mutate(&params)
@@ -123,6 +125,26 @@ func (e *remoteNodeAPITestEnv) postReport(t *testing.T, token string, results []
 		_ = json.Unmarshal(rec.Body.Bytes(), &decoded)
 	}
 	return rec, decoded
+}
+
+type remoteReportNotifierSpy struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (s *remoteReportNotifierSpy) Enabled() bool     { return true }
+func (s *remoteReportNotifierSpy) EndpointID() int64 { return 7 }
+func (s *remoteReportNotifierSpy) EventType() string { return "status_transition" }
+func (s *remoteReportNotifierSpy) Notify(context.Context, monitor.Transition) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	return nil
+}
+func (s *remoteReportNotifierSpy) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
 }
 
 func resultPayload(monitorID int64, checkedAt time.Time, status monitor.Status) remoteNodeResultPayload {
@@ -171,9 +193,9 @@ func TestRemoteNodeReportRejectedResponseAndReasons(t *testing.T) {
 
 	results := []remoteNodeResultPayload{
 		resultPayload(assignedID, now.Add(-10*time.Second), monitor.StatusUp),
-		resultPayload(localID, now.Add(-10*time.Second), monitor.StatusUp),                       // not assigned to this node
-		resultPayload(99999999, now.Add(-10*time.Second), monitor.StatusUp),                     // does not exist
-		{MonitorID: assignedID, CheckedAt: now.Format(time.RFC3339), Status: "bogus", LatencyMS: 1}, // invalid
+		resultPayload(localID, now.Add(-10*time.Second), monitor.StatusUp),                              // not assigned to this node
+		resultPayload(99999999, now.Add(-10*time.Second), monitor.StatusUp),                             // does not exist
+		{MonitorID: assignedID, CheckedAt: now.Format(time.RFC3339), Status: "bogus", LatencyMS: 1},     // invalid
 		resultPayload(assignedID, now.Add(remoteNodeReportMaxFutureSkew+time.Minute), monitor.StatusUp), // outside window
 	}
 	rec, decoded := env.postReport(t, env.token, results)
@@ -250,7 +272,7 @@ func TestRemoteNodeReportRejectedResponseAndReasons(t *testing.T) {
 	}
 }
 
-func TestRemoteNodeReportMonotonicityRejectsStaleResults(t *testing.T) {
+func TestRemoteNodeReportMonotonicityAcknowledgesDuplicatesAndRejectsStaleResults(t *testing.T) {
 	env := newRemoteNodeAPITestEnv(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -262,17 +284,18 @@ func TestRemoteNodeReportMonotonicityRejectsStaleResults(t *testing.T) {
 		t.Fatalf("first report: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Equal and older checked_at must be rejected as stale.
+	// An exactly stored result is acknowledged as delivered; an older,
+	// different result is rejected as stale.
 	rec, decoded = env.postReport(t, env.token, []remoteNodeResultPayload{
 		resultPayload(assignedID, now.Add(-time.Minute), monitor.StatusDown),
 		resultPayload(assignedID, now.Add(-90*time.Minute), monitor.StatusDown),
 	})
-	if rec.Code != http.StatusOK || decoded["accepted"].(float64) != 0 {
-		t.Fatalf("stale report: status=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || decoded["accepted"].(float64) != 1 {
+		t.Fatalf("duplicate report: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	rejected := decoded["rejected"].([]any)
-	if len(rejected) != 2 {
-		t.Fatalf("expected 2 stale rejections, got %#v", decoded["rejected"])
+	if len(rejected) != 1 {
+		t.Fatalf("expected 1 stale rejection, got %#v", decoded["rejected"])
 	}
 	for _, item := range rejected {
 		if item.(map[string]any)["reason"] != remoteNodeRejectStale {
@@ -291,6 +314,179 @@ func TestRemoteNodeReportMonotonicityRejectsStaleResults(t *testing.T) {
 	stored, err := env.appStore.ListMonitorResults(ctx, assignedID, 10)
 	if err != nil || len(stored) != 2 {
 		t.Fatalf("expected exactly 2 stored results, got %d (err %v)", len(stored), err)
+	}
+}
+
+func TestRemoteNodeReportAcknowledgesStoredDuplicateBehindLatest(t *testing.T) {
+	env := newRemoteNodeAPITestEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	assignedID := env.createMonitor(t, "assigned", env.node.NodeID, nil)
+	firstAt := now.Add(-2 * time.Minute)
+
+	for _, item := range []remoteNodeResultPayload{
+		resultPayload(assignedID, firstAt, monitor.StatusUp),
+		resultPayload(assignedID, now.Add(-time.Minute), monitor.StatusUp),
+	} {
+		rec, decoded := env.postReport(t, env.token, []remoteNodeResultPayload{item})
+		if rec.Code != http.StatusOK || decoded["accepted"].(float64) != 1 {
+			t.Fatalf("seed report: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	rec, decoded := env.postReport(t, env.token, []remoteNodeResultPayload{
+		resultPayload(assignedID, firstAt, monitor.StatusDown),
+	})
+	if rec.Code != http.StatusOK || decoded["accepted"].(float64) != 1 {
+		t.Fatalf("stored duplicate: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rejected := decoded["rejected"].([]any); len(rejected) != 0 {
+		t.Fatalf("stored duplicate was rejected: %#v", rejected)
+	}
+	stored, err := env.appStore.ListMonitorResults(ctx, assignedID, 10)
+	if err != nil || len(stored) != 2 {
+		t.Fatalf("stored results = %d, want 2 (err %v)", len(stored), err)
+	}
+}
+
+func TestRemoteNodeReportSerializesNodeAndAcknowledgesRetry(t *testing.T) {
+	env := newRemoteNodeAPITestEnv(t)
+	assignedID := env.createMonitor(t, "assigned", env.node.NodeID, nil)
+	spy := &remoteReportNotifierSpy{}
+	originalBuilder := heartbeatNotifierBuilder
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var builderMu sync.Mutex
+	builderCalls := 0
+	heartbeatNotifierBuilder = func(context.Context, *store.ControlPlaneStore, *store.Store, notify.Options) ([]monitor.Notifier, error) {
+		builderMu.Lock()
+		builderCalls++
+		call := builderCalls
+		builderMu.Unlock()
+		if call == 1 {
+			close(firstEntered)
+			<-releaseFirst
+		}
+		return []monitor.Notifier{spy}, nil
+	}
+	t.Cleanup(func() { heartbeatNotifierBuilder = originalBuilder })
+
+	body, err := json.Marshal(remoteNodeReportRequest{Results: []remoteNodeResultPayload{
+		resultPayload(assignedID, time.Now().UTC().Add(-time.Second), monitor.StatusDown),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/node/report", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+env.token)
+		rec := httptest.NewRecorder()
+		env.s.handleRemoteNodeReport(rec, req)
+		return rec
+	}
+	receive := func(ch <-chan *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+		t.Helper()
+		select {
+		case rec := <-ch:
+			return rec
+		case <-time.After(2 * time.Second):
+			t.Fatal("report did not finish")
+			return nil
+		}
+	}
+
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { firstDone <- send() }()
+	select {
+	case <-firstEntered:
+	case <-time.After(time.Second):
+		t.Fatal("first report did not reach the notifier builder")
+	}
+	secondDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { secondDone <- send() }()
+
+	var secondRec *httptest.ResponseRecorder
+	early := false
+	select {
+	case secondRec = <-secondDone:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(releaseFirst)
+	firstRec := receive(firstDone)
+	if secondRec == nil {
+		secondRec = receive(secondDone)
+	}
+	if early {
+		t.Error("second report finished while the first report was still running")
+	}
+	for _, rec := range []*httptest.ResponseRecorder{firstRec, secondRec} {
+		if rec.Code != http.StatusOK {
+			t.Errorf("report status = %d, body %s", rec.Code, rec.Body.String())
+			continue
+		}
+		var response struct {
+			Accepted int `json:"accepted"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.Accepted != 1 {
+			t.Errorf("report response = %s, err %v; want one accepted result", rec.Body.String(), err)
+		}
+	}
+	stored, err := env.appStore.ListMonitorResults(context.Background(), assignedID, 10)
+	if err != nil || len(stored) != 1 {
+		t.Errorf("stored results = %d, want 1 (err %v)", len(stored), err)
+	}
+	if got := spy.count(); got != 1 {
+		t.Errorf("notifications = %d, want 1", got)
+	}
+}
+
+func TestRemoteNodeReportGateCanceledWaiter(t *testing.T) {
+	gate := newRemoteNodeReportGate()
+	release, ok := gate.acquire(context.Background())
+	if !ok {
+		t.Fatal("active report did not acquire the gate")
+	}
+	defer release()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan func(), 1)
+	go func() {
+		waiterRelease, _ := gate.acquire(ctx)
+		done <- waiterRelease
+	}()
+	deadline := time.Now().Add(time.Second)
+	for len(gate.slots) != 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if len(gate.slots) != 2 {
+		t.Fatal("waiter did not join the gate")
+	}
+	cancel()
+	select {
+	case waiterRelease := <-done:
+		if waiterRelease != nil {
+			waiterRelease()
+			t.Fatal("canceled waiter acquired the gate")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled waiter did not leave the gate")
+	}
+}
+
+func TestRemoteNodeReportGateBoundsWaiters(t *testing.T) {
+	gate := newRemoteNodeReportGate()
+	release, ok := gate.acquire(context.Background())
+	if !ok {
+		t.Fatal("active report did not acquire the gate")
+	}
+	defer release()
+	for len(gate.slots) < cap(gate.slots) {
+		gate.slots <- struct{}{}
+	}
+	if waiterRelease, acquired := gate.acquire(context.Background()); acquired {
+		waiterRelease()
+		t.Fatal("report acquired the gate beyond its waiting bound")
 	}
 }
 
@@ -448,7 +644,7 @@ func TestRemoteNodePollIncludesRetryAndCertFields(t *testing.T) {
 		t.Fatalf("poll status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
 	}
 	var decoded struct {
-		OK                bool `json:"ok"`
+		OK               bool `json:"ok"`
 		AssignedMonitors []struct {
 			ID                   int64 `json:"id"`
 			RetryCount           int   `json:"retry_count"`
@@ -477,7 +673,7 @@ func TestTruncateAtRune(t *testing.T) {
 		{"", 10, ""},
 		{"abc", 10, "abc"},
 		{"abcdefghij", 5, "abcde"},
-		{"aébc", 2, "a"},       // would cut inside the 2-byte rune
+		{"aébc", 2, "a"}, // would cut inside the 2-byte rune
 		{"aébc", 3, "aé"},
 		{"日本語", 9, "日本語"},
 		{"日本語", 8, "日本"},

@@ -72,6 +72,7 @@ type Server struct {
 	resetLimitMu        sync.Mutex
 	resetAttempts       map[string][]time.Time
 	statusCache         statusPageCache
+	nodeReportGates     sync.Map // map[int64]*remoteNodeReportGate
 	startedAt           time.Time
 	runnerFor           func(tenantID int64) *monitor.Runner
 	readyCheck          func(ctx context.Context) []string
