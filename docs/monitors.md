@@ -159,7 +159,7 @@ Permission behavior:
 Tenant admins and operators manage windows under **Settings → Maintenance windows** (`/{slug}/settings/maintenance`).
 
 - A window has a title, optional internal description, start and end, an IANA **timezone** (default UTC), a repetition (**one time**, **daily**, **weekly**, **monthly**) and a scope: all monitors, selected groups, or selected monitors.
-- Recurring windows keep the same local wall-clock time in the window's timezone (calendar day / week / month). A recurring window must not be longer than its period (24 h / 7 d / 31 d).
+- Recurring windows keep the same local wall-clock time in the window's timezone (calendar day / week / month). Monthly windows starting on the 29th, 30th or 31st use the last day of shorter months; the `.ics` export encodes the same rule. A recurring window must not be longer than its period (24 h / 7 d / 31 d).
 - **Time zone:** start and end are wall-clock times in the selected IANA timezone and are stored as UTC instants. Operators can download an `.ics` calendar of all windows from the settings page.
 - While a window covers a monitor, checks keep running and are stored with `in_maintenance = 1`. They count towards `total_checks` and `maintenance_checks` of the hourly rollup but not towards up/down/degraded, so they do not lower uptime. No notifications are sent, no incident or state-change event is created for downtime inside the window, and no reminders are sent.
 - A window is judged by the check time, not by the arrival time: a result a remote node buffered inside the window is still maintenance even when it arrives after the window ended.
