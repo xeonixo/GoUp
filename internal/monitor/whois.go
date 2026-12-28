@@ -50,6 +50,7 @@ var whoisExpiryPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(registry\s+)?expir(?:y|ation)\s+date:\s*(.+)`),
 	regexp.MustCompile(`(?i)record\s+expires\s+on:\s*(.+)`),
 	regexp.MustCompile(`(?i)domain\s+expir(?:y|ation)\s+date:\s*(.+)`),
+	regexp.MustCompile(`(?i)\bexpire\s+date:\s*(.+)`),
 	regexp.MustCompile(`(?i)expiration\s+time:\s*(.+)`),
 	regexp.MustCompile(`(?i)paid-till:\s*(.+)`),
 	regexp.MustCompile(`(?i)valid-date:\s*(.+)`),
@@ -68,6 +69,7 @@ var whoisExpiryDateFormats = []string{
 	"2006-01-02 15:04:05Z07:00",
 	"2006-01-02 15:04:05-0700",
 	"2006-01-02",
+	"20060102",
 	"2006/01/02",
 	"02-Jan-2006 15:04:05",
 	"02-Jan-2006",
@@ -80,6 +82,7 @@ var whoisExpiryDateFormats = []string{
 	// replies; it stays documented as a limitation.
 	"02/01/2006",
 	"2006.01.02",
+	"2006.01.02 15:04:05",
 	"02.01.2006",
 	time.RFC1123Z,
 	time.RFC1123,

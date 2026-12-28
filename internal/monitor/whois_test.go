@@ -402,6 +402,41 @@ func TestParseWhoisExpiry(t *testing.T) {
 			want:     time.Date(2027, 1, 2, 14, 4, 5, 0, time.UTC),
 		},
 		{
+			name:     "brazil compact expiry date",
+			response: "expires: 20300518\n",
+			want:     time.Date(2030, 5, 18, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:     "italy expire date",
+			response: "Expire Date: 2030-04-21\n",
+			want:     time.Date(2030, 4, 21, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:     "poland renewal date with dotted time",
+			response: "renewal date: 2030.09.18 13:00:00\n",
+			want:     time.Date(2030, 9, 18, 13, 0, 0, 0, time.UTC),
+		},
+		{
+			name:     "compact date rejects impossible day",
+			response: "expires: 20300230\n",
+			wantErr:  true,
+		},
+		{
+			name:     "compact date rejects impossible month",
+			response: "expires: 20301318\n",
+			wantErr:  true,
+		},
+		{
+			name:     "compact date rejects non-date digits",
+			response: "expires: 12345678\n",
+			wantErr:  true,
+		},
+		{
+			name:     "compact date rejects trailing digits",
+			response: "expires: 203005180\n",
+			wantErr:  true,
+		},
+		{
 			name:     "no expiry field",
 			response: "Domain Name: example.com\nRegistrar: Example\n",
 			wantErr:  true,

@@ -134,7 +134,7 @@ Suggested default ports:
 
 WHOIS resolves the authoritative server through IANA and caches the referral per TLD for 24 hours. Concurrent cold-cache lookups for the same TLD share one IANA query. If a reply contains a `Domain:` or `Domain Name:` field, it must name the queried domain in punycode or original IDN form; a mismatch is down and its expiry is not trusted. When the field value is empty, the next non-empty line is used as the value, as in Nominet `.uk` and `.gg`/`.je` replies.
 
-An IANA transport or referral failure remains down, but its message starts with `WHOIS IANA referral lookup failed` so operators can distinguish check infrastructure from domain state. Ambiguous numeric slash dates are interpreted as DD/MM/YYYY; a registrar using MM/DD/YYYY can therefore produce a wrong expiry.
+An IANA transport or referral failure remains down, but its message starts with `WHOIS IANA referral lookup failed` so operators can distinguish check infrastructure from domain state. Registry variants such as `.br` compact `YYYYMMDD` expiry values, `.it` `Expire Date` fields and `.pl` dotted dates with a time are recognized; compact values must be valid calendar dates. Ambiguous numeric slash dates are interpreted as DD/MM/YYYY; a registrar using MM/DD/YYYY can therefore produce a wrong expiry.
 
 ## Dashboard behavior
 
