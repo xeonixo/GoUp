@@ -88,6 +88,49 @@ func TestRemoteNodeReportDiscardsResultFromOldCheckHash(t *testing.T) {
 	}
 }
 
+func TestRemoteNodePollReportRoundTripStoresCurrentSettings(t *testing.T) {
+	env := newRemoteNodeAPITestEnv(t)
+	notifier := withTransitionNotifier(t)
+	ctx := context.Background()
+	status := 201
+	monitorID := env.createMonitor(t, "complete", env.node.NodeID, func(params *store.CreateMonitorParams) {
+		params.TLSMode = monitor.TLSMode(" TLS ")
+		params.ExpectedStatusCode = &status
+		params.ExpectedText = "ok"
+		params.HTTPMethod = "POST"
+		params.RequestHeaders = "X-Test: value"
+		params.RequestBody = `{"ping":true}`
+		params.JSONPath = "$.status"
+		params.JSONPathExpected = "ok"
+		params.CheckMode = monitor.CheckModeHTTP
+		params.NotifyOnRecovery = true
+		params.RetryCount = 2
+		params.RetryInterval = 3 * time.Second
+		params.CertWarningDays = 30
+	})
+	code, poll := env.postPollJSON(t, `{}`, nil)
+	if code != http.StatusOK || len(poll.AssignedMonitors) != 1 {
+		t.Fatalf("poll: status=%d monitors=%d", code, len(poll.AssignedMonitors))
+	}
+	checkHash, _ := poll.AssignedMonitors[0]["check_hash"].(string)
+	if checkHash == "" {
+		t.Fatal("poll assignment has no check hash")
+	}
+	result := resultPayload(monitorID, time.Now().UTC(), monitor.StatusUp)
+	result.CheckHash = checkHash
+	rec, decoded := env.postReport(t, env.token, []remoteNodeResultPayload{result})
+	if rec.Code != http.StatusOK || decoded["accepted"].(float64) != 1 {
+		t.Fatalf("report: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	stored, err := env.appStore.ListMonitorResults(ctx, monitorID, 10)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored results after complete poll/report round trip = %d, want one (err %v)", len(stored), err)
+	}
+	if notifier.calls != 0 {
+		t.Fatalf("first healthy result sent %d notifications", notifier.calls)
+	}
+}
+
 // TestRemoteNodeReportRemindsMonitorsWithReminders covers reminders for monitors checked by a
 // remote node: the report path used a config without the reminder columns.
 func TestRemoteNodeReportRemindsMonitorsWithReminders(t *testing.T) {

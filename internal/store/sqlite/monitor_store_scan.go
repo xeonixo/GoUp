@@ -256,7 +256,7 @@ func scanMonitorSnapshot(scanner interface{ Scan(dest ...any) error }) (monitor.
 	item.Monitor.Interval = time.Duration(intervalSeconds) * time.Second
 	item.Monitor.Timeout = time.Duration(timeoutSeconds) * time.Second
 	item.Monitor.Enabled = enabled == 1
-	item.Monitor.TLSMode = monitor.TLSMode(tlsMode)
+	item.Monitor.TLSMode = monitor.TLSMode(strings.TrimSpace(tlsMode))
 	item.Monitor.ExpectedText = expectedText
 	item.Monitor.NotifyOnRecovery = notifyOnRecovery == 1
 	item.Monitor.RetryCount = retryCount
