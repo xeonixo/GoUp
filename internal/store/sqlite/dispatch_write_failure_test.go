@@ -10,12 +10,28 @@ import (
 )
 
 var errDispatchWriteFailure = errors.New("database refuses writes")
+var errDispatchReadFailure = errors.New("database refuses reads")
 
 type dispatchWriteFailureStore struct {
 	*Store
 	failWrites   bool
+	failReads    bool
 	announcedErr error
 	enqueueErr   error
+}
+
+func (s *dispatchWriteFailureStore) GetMonitorSnapshot(ctx context.Context, monitorID int64) (monitor.Snapshot, error) {
+	if s.failReads {
+		return monitor.Snapshot{}, errDispatchReadFailure
+	}
+	return s.Store.GetMonitorSnapshot(ctx, monitorID)
+}
+
+func (s *dispatchWriteFailureStore) RecentMonitorStatuses(ctx context.Context, monitorID int64, limit int) ([]monitor.Status, error) {
+	if s.failReads {
+		return nil, errDispatchReadFailure
+	}
+	return s.Store.RecentMonitorStatuses(ctx, monitorID, limit)
 }
 
 func (s *dispatchWriteFailureStore) SaveMonitorResult(ctx context.Context, result monitor.Result) error {
@@ -268,6 +284,54 @@ func TestProcessResultDropsUnsavedFailureStreakWhenWritesRecover(t *testing.T) {
 	dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started.Add(4 * time.Second), Status: monitor.StatusDown})
 	if captured := notifier.captured(); len(captured) != 1 {
 		t.Fatalf("notifications after a new confirmed unsaved streak = %d, want one", len(captured))
+	}
+}
+
+func TestProcessResultConfirmsUnsavedFailuresWhenHistoryReadFails(t *testing.T) {
+	ctx, base, id, _, snapshot, started, notifier := newGenerationFixture(t)
+	snapshot.Monitor.ConfirmAfter = 3
+	store := &dispatchWriteFailureStore{Store: base, failWrites: true, failReads: true}
+	dispatcher := monitor.NewDispatcher(nil, store, notifier)
+	dispatcher.SetLockNamespace(t.Name())
+
+	for attempt := 1; attempt <= 4; attempt++ {
+		if ok := dispatcher.ProcessResult(ctx, snapshot, monitor.Result{
+			MonitorID: id, CheckedAt: started.Add(time.Duration(attempt-1) * time.Second), Status: monitor.StatusDown,
+		}); ok {
+			t.Fatalf("unsaved attempt %d reported success", attempt)
+		}
+		want := 0
+		if attempt >= 3 {
+			want = 1
+		}
+		if captured := notifier.captured(); len(captured) != want {
+			t.Fatalf("notifications after unsaved attempt %d = %d, want %d: %+v", attempt, len(captured), want, captured)
+		}
+	}
+}
+
+func TestProcessResultUnsavedFailureStreakResetsOnUpWhenHistoryReadFails(t *testing.T) {
+	ctx, base, id, _, snapshot, started, notifier := newGenerationFixture(t)
+	snapshot.Monitor.ConfirmAfter = 3
+	store := &dispatchWriteFailureStore{Store: base, failWrites: true, failReads: true}
+	dispatcher := monitor.NewDispatcher(nil, store, notifier)
+	dispatcher.SetLockNamespace(t.Name())
+
+	statuses := []monitor.Status{
+		monitor.StatusDown, monitor.StatusDown, monitor.StatusUp,
+		monitor.StatusDown, monitor.StatusDown, monitor.StatusDown, monitor.StatusDown,
+	}
+	for i, status := range statuses {
+		dispatcher.ProcessResult(ctx, snapshot, monitor.Result{
+			MonitorID: id, CheckedAt: started.Add(time.Duration(i) * time.Second), Status: status,
+		})
+		want := 0
+		if i >= 5 {
+			want = 1
+		}
+		if captured := notifier.captured(); len(captured) != want {
+			t.Fatalf("notifications after result %d (%s) = %d, want %d: %+v", i+1, status, len(captured), want, captured)
+		}
 	}
 }
 
