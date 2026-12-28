@@ -15,7 +15,7 @@ type ChannelDelivery struct {
 	EndpointID int64
 	Kind       string
 	Name       string
-	// Failures counts undelivered notifications whose retries are over.
+	// Failures counts undelivered notifications old enough to count toward channel health.
 	Failures       int
 	FirstFailureID int64
 	Since          time.Time
@@ -38,9 +38,9 @@ type ChannelFault struct {
 	NextWarning time.Time `json:"next_warning"`
 }
 
-// ListChannelDeliveries returns every enabled channel. Failures after retriesDoneBefore are left
-// out because a retry can still deliver them. Status page subscriptions are left out as well: one
-// bad subscriber address fails every time and says nothing about the channel.
+// ListChannelDeliveries returns every enabled channel. Recent failures are left out during the
+// retry grace; older ones still count while a current alert remains pending. Status page
+// subscriptions are left out as well: one bad subscriber address says nothing about the channel.
 func (s *Store) ListChannelDeliveries(ctx context.Context, retriesDoneBefore time.Time) ([]ChannelDelivery, error) {
 	rows, err := s.db.QueryContext(ctx, `
 WITH ok AS (

@@ -48,6 +48,28 @@ type retryAfterTestError struct{ wait time.Duration }
 func (e retryAfterTestError) Error() string             { return "rate limited" }
 func (e retryAfterTestError) RetryAfter() time.Duration { return e.wait }
 
+type capturedRetryUpdate struct {
+	id          int64
+	nextAttempt time.Time
+	abandoned   bool
+}
+
+type retryCaptureStore struct {
+	*runnerTestStore
+	updates       []capturedRetryUpdate
+	rescheduledAt []time.Time
+}
+
+func (s *retryCaptureStore) UpdateNotificationRetry(_ context.Context, id int64, _ bool, _ string, nextAttemptAt time.Time, abandoned bool) error {
+	s.updates = append(s.updates, capturedRetryUpdate{id: id, nextAttempt: nextAttemptAt, abandoned: abandoned})
+	return nil
+}
+
+func (s *retryCaptureStore) RescheduleNotificationRetry(_ context.Context, _ int64, _ string, nextAttemptAt time.Time) error {
+	s.rescheduledAt = append(s.rescheduledAt, nextAttemptAt)
+	return nil
+}
+
 const quietHoursRoute = `{"route":{"quiet_hours":{"tz":"UTC","start":"22:00","end":"07:00","mode":"suppress"}}}`
 
 // TestQuietHoursAlertIsQueuedForTheirEnd covers an outage that starts at night: the alert must not
@@ -136,6 +158,79 @@ func TestRateLimitedRetryDoesNotUseUpAnAttempt(t *testing.T) {
 	}
 	if len(store.superseded) != 0 {
 		t.Fatalf("rate limited retry superseded: %v", store.superseded)
+	}
+}
+
+func TestRateLimitedDeliveryCapsRetryAfterAtOneHour(t *testing.T) {
+	now := time.Now().UTC()
+	store := &runnerTestStore{}
+	notifier := &kindNotifier{eventType: "status_transition", err: retryAfterTestError{wait: 2 * time.Hour}}
+	d := testDispatcher(store, notifier)
+	d.now = func() time.Time { return now }
+
+	d.ProcessResult(context.Background(), Snapshot{Monitor: Monitor{ID: 27, AnnouncedStatus: StatusUp}}, Result{MonitorID: 27, Status: StatusDown, CheckedAt: now})
+	if len(store.enqueued) != 1 {
+		t.Fatalf("queued retries = %d, want one", len(store.enqueued))
+	}
+	if wait := store.enqueued[0].NextAttemptAt.Sub(now); wait != time.Hour {
+		t.Fatalf("retry scheduled in %s, want the capped 1h", wait)
+	}
+}
+
+func TestRateLimitedRetryCapsRetryAfterAtOneHour(t *testing.T) {
+	now := time.Now().UTC()
+	store := &retryCaptureStore{runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{
+		28: {Monitor: Monitor{ID: 28, AnnouncedStatus: StatusDown}},
+	}}}
+	notifier := &kindNotifier{eventType: "status_transition", err: retryAfterTestError{wait: 2 * time.Hour}}
+	d := testDispatcher(store, notifier)
+	d.now = func() time.Time { return now }
+	d.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 42, EndpointID: 4, EventType: "status_transition", MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 28}, Previous: StatusUp, Current: StatusDown},
+	})
+	if len(store.rescheduledAt) != 1 || store.rescheduledAt[0].Sub(now) != time.Hour {
+		t.Fatalf("rescheduled attempts = %v, want one attempt in 1h", store.rescheduledAt)
+	}
+}
+
+func TestExhaustedRetryLifetime(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name          string
+		current       Status
+		reminder      bool
+		queuedAt      time.Time
+		wantAbandoned bool
+	}{
+		{name: "current down alert stays pending", current: StatusDown, queuedAt: now.Add(-25 * time.Hour)},
+		{name: "current recovery stays pending for 24 hours", current: StatusUp, queuedAt: now.Add(-time.Hour)},
+		{name: "recovery expires after 24 hours", current: StatusUp, queuedAt: now.Add(-25 * time.Hour), wantAbandoned: true},
+		{name: "reminder is abandoned at the attempt limit", current: StatusDown, reminder: true, queuedAt: now, wantAbandoned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const monitorID = 29
+			store := &retryCaptureStore{runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{
+				monitorID: {Monitor: Monitor{ID: monitorID, AnnouncedStatus: tc.current, RemindEveryMinutes: 15}},
+			}}}
+			notifier := &kindNotifier{eventType: "status_transition", err: errors.New("channel unavailable")}
+			d := testDispatcher(store, notifier)
+			d.now = func() time.Time { return now }
+			d.dispatchRetry(context.Background(), NotificationRetry{
+				ID: 43, EndpointID: 4, EventType: "status_transition", AttemptCount: 2, MaxAttempts: 3, QueuedAt: tc.queuedAt,
+				Transition: Transition{Monitor: Monitor{ID: monitorID}, Previous: StatusUp, Current: tc.current, Reminder: tc.reminder},
+			})
+			if len(store.updates) != 1 {
+				t.Fatalf("retry updates = %d, want one", len(store.updates))
+			}
+			update := store.updates[0]
+			if update.abandoned != tc.wantAbandoned {
+				t.Fatalf("abandoned = %v, want %v", update.abandoned, tc.wantAbandoned)
+			}
+			if !tc.wantAbandoned && update.nextAttempt.Sub(now) != time.Hour {
+				t.Fatalf("next attempt = %s, want one hour", update.nextAttempt.Sub(now))
+			}
+		})
 	}
 }
 
