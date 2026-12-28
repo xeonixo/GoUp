@@ -207,9 +207,9 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePushUnsubscribe removes one of the caller's devices by endpoint or id. Other users'
-// subscriptions are never touched; unknown or foreign entries answer the same 404. The response
-// reports whether another tenant still uses the endpoint, so the browser only unsubscribes
-// when its last server-side registration was removed.
+// subscriptions are never touched; unknown or foreign entries answer the same 404. When the
+// endpoint is known, even a 404 reports whether another tenant still uses it, so the browser
+// can treat an already-removed registration as idempotent without unsubscribing shared devices.
 func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	tenantID, userID, ok := s.pushUser(w, r, http.MethodPost)
 	if !ok {
@@ -255,7 +255,7 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 		writePushError(w, http.StatusInternalServerError, "internal")
 		return
 	}
-	if !removed {
+	if !removed && endpoint == "" {
 		writePushError(w, http.StatusNotFound, "not_found")
 		return
 	}
@@ -263,6 +263,10 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Error("push: check remaining subscriptions failed", "error", err)
 		writePushError(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	if !removed {
+		writePushJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "remaining": remaining})
 		return
 	}
 	s.writeAudit(r, "tenant.push.unsubscribe", "tenant", tenantID, fmt.Sprintf("user_id=%d", userID))

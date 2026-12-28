@@ -181,6 +181,34 @@
     return out;
   };
 
+  const applicationServerKeyBytes = (value) => {
+    if (!value || value.byteLength === 0) {
+      return null;
+    }
+    if (value instanceof ArrayBuffer || Object.prototype.toString.call(value) === '[object ArrayBuffer]') {
+      return new Uint8Array(value);
+    }
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    return null;
+  };
+
+  const sameApplicationServerKey = (subscription, wanted) => {
+    const existing = subscription && subscription.options && subscription.options.applicationServerKey;
+    const left = applicationServerKeyBytes(existing);
+    const right = applicationServerKeyBytes(wanted);
+    if (!left || !right || left.length !== right.length) {
+      return false;
+    }
+    for (let i = 0; i < left.length; i += 1) {
+      if (left[i] !== right[i]) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const deviceItems = () => Array.from(panel.querySelectorAll('[data-push-device]'));
 
   // The service worker needs every tenant's subscribe URL to re-register after the
@@ -214,6 +242,28 @@
       const configs = (Array.isArray(saved) ? saved : [saved])
         .filter((config) => config && config.subscribeUrl !== data.pushSubscribeUrl);
       await cache.put('/__push-config', new Response(JSON.stringify(configs), { headers: { 'Content-Type': 'application/json' } }));
+    } catch (_) {
+    }
+  };
+
+  // Keep the other tenants in sync after a manual key replacement. This is
+  // best-effort, just like the service worker's subscription-change handler.
+  const syncOtherTenants = async (body) => {
+    try {
+      const cache = await caches.open('push-config');
+      const stored = await cache.match('/__push-config');
+      if (!stored) {
+        return;
+      }
+      const saved = await stored.json();
+      const configs = (Array.isArray(saved) ? saved : [saved])
+        .filter((config) => config && config.subscribeUrl && config.subscribeUrl !== data.pushSubscribeUrl);
+      for (const config of configs) {
+        try {
+          await postJSON(config.subscribeUrl, body);
+        } catch (_) {
+        }
+      }
     } catch (_) {
     }
   };
@@ -258,7 +308,7 @@
       enableBtn.disabled = busy;
     }
     if (disableBtn) {
-      disableBtn.hidden = !subscription;
+      disableBtn.hidden = !known;
       disableBtn.disabled = busy;
     }
     if (testBtn) {
@@ -310,15 +360,27 @@
       const options = { userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) };
       const previous = await reg.pushManager.getSubscription();
       let sub;
+      let replacedEndpoint = '';
+      let keyReplaced = false;
       try {
         sub = await reg.pushManager.subscribe(options);
       } catch (err) {
-        // Replacing a key requires unsubscribing the old browser subscription.
-        // Never do that implicitly: it may still be registered in another tenant.
-        // The explicit Disable action is the safe way to replace it.
-        throw err;
+        const old = previous || await reg.pushManager.getSubscription();
+        // The VAPID key is global: a different or missing old key is dead for
+        // every tenant. With the same key, never unsubscribe implicitly.
+        if (!old || sameApplicationServerKey(old, options.applicationServerKey)) {
+          throw err;
+        }
+        replacedEndpoint = old.endpoint;
+        keyReplaced = true;
+        await old.unsubscribe();
+        sub = await reg.pushManager.subscribe(options);
       }
-      const result = await postJSON(data.pushSubscribeUrl, sub.toJSON());
+      if (previous && previous.endpoint !== sub.endpoint) {
+        replacedEndpoint = previous.endpoint;
+      }
+      const body = Object.assign({}, sub.toJSON(), { oldEndpoint: replacedEndpoint });
+      const result = await postJSON(data.pushSubscribeUrl, body);
       if (!result.ok) {
         // Clean up only a subscription created by this attempt. An existing
         // subscription may be the other tenant's only delivery path.
@@ -332,6 +394,9 @@
         return;
       }
       await storeWorkerConfig();
+      if (keyReplaced || (replacedEndpoint && replacedEndpoint !== sub.endpoint)) {
+        await syncOtherTenants(body);
+      }
       rememberMessage(data.msgEnabled, 'active');
       setStatus(data.msgEnabled, 'active');
       reloadSoon();
@@ -343,7 +408,8 @@
     if (sub) {
       const endpoint = sub.endpoint;
       const result = await postJSON(data.pushUnsubscribeUrl, { endpoint });
-      if (!result.ok) {
+      const missing = result.status === 404 && result.payload && result.payload.error === 'not_found';
+      if (!result.ok && !missing) {
         setStatus(errorText(result), 'error');
         return;
       }

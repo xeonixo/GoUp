@@ -243,6 +243,41 @@ func TestPushUnsubscribeReportsRemainingEndpointRows(t *testing.T) {
 	}
 }
 
+func TestPushUnsubscribeMissingRowReportsRemainingEndpoint(t *testing.T) {
+	e := newPushHandlerEnv(t)
+	ctx := context.Background()
+	endpoint := "https://web.push.apple.com/missing-handler"
+
+	code, body := e.call(e.alice, e.s.handlePushUnsubscribe, http.MethodPost, map[string]any{"endpoint": endpoint})
+	remaining, present := body["remaining"].(bool)
+	if code != http.StatusNotFound || !present || remaining {
+		t.Fatalf("missing endpoint = %d %v, want 404 with remaining=false", code, body)
+	}
+
+	otherTenant, err := e.cp.CreateTenant(ctx, "other-missing", "Other Missing", filepath.Join(t.TempDir(), "other.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherUser, err := e.cp.CreateLocalUserForTenant(ctx, otherTenant.ID, "other", "a-long-password-123", "other@example.com", "Other", "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscription := validSubscription(t, endpoint)
+	keys := subscription["keys"].(map[string]string)
+	if _, err := e.cp.UpsertPushSubscription(ctx, store.PushSubscription{
+		TenantID: otherTenant.ID, UserID: otherUser.UserID, Endpoint: endpoint,
+		P256dh: keys["p256dh"], Auth: keys["auth"], NotifyDown: true, NotifyRecovery: true, NotifyDegraded: true, NotifyReminder: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body = e.call(e.alice, e.s.handlePushUnsubscribe, http.MethodPost, map[string]any{"endpoint": endpoint})
+	remaining, present = body["remaining"].(bool)
+	if code != http.StatusNotFound || !present || !remaining {
+		t.Fatalf("missing local row with another tenant = %d %v, want 404 with remaining=true", code, body)
+	}
+}
+
 func TestPushSubscribeLimitAndOldEndpointInheritance(t *testing.T) {
 	e := newPushHandlerEnv(t)
 	for i := 0; i < store.MaxPushSubscriptionsPerUser; i++ {

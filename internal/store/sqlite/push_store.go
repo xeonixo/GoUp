@@ -184,7 +184,7 @@ INSERT INTO push_subscriptions (tenant_id, user_id, endpoint, p256dh_ciphertext,
 	notify_down, notify_recovery, notify_degraded, notify_reminder, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(tenant_id, endpoint) DO UPDATE SET
-user_id = excluded.user_id,
+	user_id = excluded.user_id,
 	p256dh_ciphertext = excluded.p256dh_ciphertext,
 	auth_ciphertext = excluded.auth_ciphertext,
 	user_agent = excluded.user_agent,
