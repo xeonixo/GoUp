@@ -149,6 +149,23 @@ func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetr
 	return false, "", snapshot
 }
 
+func (d *Dispatcher) shouldRestoreAnnouncedStatus(ctx context.Context, retry NotificationRetry) bool {
+	checker, ok := d.store.(DeliveredNotificationChecker)
+	if !ok {
+		return true
+	}
+	since := retry.QueuedAt.Add(-dispatchTailTimeout)
+	if retry.Transition.CheckedAt.After(since) {
+		since = retry.Transition.CheckedAt
+	}
+	delivered, err := checker.HasDeliveredNotificationSince(ctx, retry.Transition.Monitor.ID, 0, "", since)
+	if err != nil {
+		d.logger.Warn("check delivered notifications before restoring announced status failed", "retry_id", retry.ID, "error", err)
+		return false
+	}
+	return !delivered
+}
+
 func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry) {
 	// Keep the currency check, delivery and retry state writes in the same
 	// per-monitor critical section as result processing.
@@ -185,14 +202,23 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 			now := d.now()
 			if snapshot.Monitor.IsMuted(now) || d.inMaintenance(ctx, snapshot.Monitor, now) {
 				droppedForSuppression := reason == "superseded: monitor is muted" || reason == "superseded: monitor is in maintenance"
+				restorePrevious := true
 				if droppedForSuppression && !retry.Transition.Reminder {
-					snapshot.Monitor.AnnouncedStatus = retry.Transition.Previous
+					restorePrevious = d.shouldRestoreAnnouncedStatus(ctx, retry)
+					if restorePrevious {
+						snapshot.Monitor.AnnouncedStatus = retry.Transition.Previous
+						d.setAnnouncedStatus(ctx, snapshot, retry.Transition.Previous)
+					}
+				}
+				marker := retry.Transition.Previous
+				if droppedForSuppression && !retry.Transition.Reminder && !restorePrevious {
+					marker = snapshot.announcedStatus()
+				}
+				d.markSuppressed(ctx, snapshot, marker)
+			} else if reason == retryDroppedPaused && !retry.Transition.Reminder {
+				if d.shouldRestoreAnnouncedStatus(ctx, retry) {
 					d.setAnnouncedStatus(ctx, snapshot, retry.Transition.Previous)
 				}
-				d.markSuppressed(ctx, snapshot, retry.Transition.Previous)
-			} else if reason == retryDroppedPaused && !retry.Transition.Reminder {
-				// Nobody heard of this change, so an outage that outlasts the pause is announced again.
-				d.setAnnouncedStatus(ctx, snapshot, retry.Transition.Previous)
 			}
 		}
 		if err := d.store.SupersedeNotificationRetry(ctx, retry.ID, reason); err != nil {

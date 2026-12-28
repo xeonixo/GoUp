@@ -393,3 +393,34 @@ func TestNotificationRetryRoundTripIncludesQueuedAt(t *testing.T) {
 		t.Fatalf("queued_at = %s, want the persistence time after checked_at %s", due[0].QueuedAt, checkedAt)
 	}
 }
+
+func TestHasDeliveredNotificationSinceWildcardExcludesSuppressed(t *testing.T) {
+	ctx := context.Background()
+	st, monitorID := openDataQualityStore(t)
+	firstEndpoint := insertMaintenanceNotificationEndpoint(t, ctx, st)
+	secondEndpoint, err := st.EnsureSystemNotificationEndpoint(ctx, "other", "other", `{}`, true)
+	if err != nil {
+		t.Fatalf("create second endpoint: %v", err)
+	}
+	delivered := time.Now().UTC().Add(-time.Hour)
+	older := delivered.Add(-time.Minute)
+	if _, err := st.db.ExecContext(ctx, `
+INSERT INTO notification_events (
+    monitor_id, endpoint_id, event_type, created_at, delivered_at, error_message, suppressed
+) VALUES (?, ?, ?, ?, ?, '', 1)
+`, monitorID, firstEndpoint, "suppressed_event", delivered, delivered); err != nil {
+		t.Fatalf("record suppressed event: %v", err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, 0, "", older); err != nil || ok {
+		t.Fatalf("suppressed event counted as delivery: ok=%v err=%v", ok, err)
+	}
+	if err := st.RecordNotificationEvent(ctx, monitorID, secondEndpoint, "another_event", &delivered, ""); err != nil {
+		t.Fatalf("record delivered event: %v", err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, 0, "", older); err != nil || !ok {
+		t.Fatalf("wildcard delivery query missed another endpoint/event: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.HasDeliveredNotificationSince(ctx, monitorID, firstEndpoint, "status_transition", older); err != nil || ok {
+		t.Fatalf("specific delivery query crossed endpoint/event filters: ok=%v err=%v", ok, err)
+	}
+}

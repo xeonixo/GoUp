@@ -372,3 +372,59 @@ func TestSuccessfulStateWriteKeepsCounterOnlyRecord(t *testing.T) {
 		t.Fatalf("counter-only flush changed announced status to %q", flushed.Monitor.AnnouncedStatus)
 	}
 }
+
+type deliveredQueryCall struct {
+	endpointID int64
+	eventType  string
+	after      time.Time
+}
+
+type failingDeliveredQueryStore struct {
+	*runnerTestStore
+	calls []deliveredQueryCall
+}
+
+func (s *failingDeliveredQueryStore) HasDeliveredNotificationSince(_ context.Context, _ int64, endpointID int64, eventType string, after time.Time) (bool, error) {
+	s.calls = append(s.calls, deliveredQueryCall{endpointID: endpointID, eventType: eventType, after: after})
+	return false, errors.New("delivery query failed")
+}
+
+func TestDroppedRetryDeliveryQueryFailureKeepsAnnouncedStatus(t *testing.T) {
+	queuedAt := time.Date(2026, 5, 12, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		checkedAt time.Time
+		wantSince time.Time
+	}{
+		{name: "queue tail bound", checkedAt: queuedAt.Add(-time.Minute), wantSince: queuedAt.Add(-dispatchTailTimeout)},
+		{name: "checked at bound", checkedAt: queuedAt.Add(-10 * time.Second), wantSince: queuedAt.Add(-10 * time.Second)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			until := queuedAt.Add(time.Hour)
+			store := &failingDeliveredQueryStore{runnerTestStore: &runnerTestStore{
+				snapshots: map[int64]Snapshot{77: {
+					Monitor:    Monitor{ID: 77, Enabled: true, MutedUntil: &until, AnnouncedStatus: StatusDown},
+					LastResult: &Result{Status: StatusDown},
+				}},
+				announced: map[int64]Status{77: StatusDown},
+			}}
+			d := testDispatcher(store, &countingNotifier{})
+			d.SetLockNamespace(t.Name())
+			d.now = func() time.Time { return queuedAt }
+			d.dispatchRetry(context.Background(), NotificationRetry{
+				ID: 78, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3, QueuedAt: queuedAt,
+				Transition: Transition{Monitor: Monitor{ID: 77}, Previous: StatusUp, Current: StatusDown, CheckedAt: tc.checkedAt},
+			})
+			if got := store.announced[77]; got != StatusDown {
+				t.Fatalf("announced status = %q, want unchanged down", got)
+			}
+			if len(store.calls) != 2 {
+				t.Fatalf("delivery queries = %d, want retry guard and baseline guard", len(store.calls))
+			}
+			call := store.calls[1]
+			if call.endpointID != 0 || call.eventType != "" || !call.after.Equal(tc.wantSince) {
+				t.Fatalf("baseline query = %+v, want any endpoint/event since %s", call, tc.wantSince)
+			}
+		})
+	}
+}
