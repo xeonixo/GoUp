@@ -164,6 +164,9 @@ func TestMutedMonitorDropsQueuedAlert(t *testing.T) {
 	if marker := store.markers[25]; marker != StatusUp {
 		t.Fatalf("catch-up marker = %q, want the status before the dropped alert", marker)
 	}
+	if announced := store.announced[25]; announced != StatusUp {
+		t.Fatalf("announced status = %q, want the status before the dropped alert", announced)
+	}
 }
 
 // TestDispatchTailSurvivesShutdown covers a stop while an alert is being sent: the result is

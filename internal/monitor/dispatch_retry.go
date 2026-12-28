@@ -175,6 +175,12 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 		if snapshot.Monitor.ID > 0 {
 			now := d.now()
 			if snapshot.Monitor.IsMuted(now) || d.inMaintenance(ctx, snapshot.Monitor, now) {
+				droppedForSuppression := reason == "superseded: monitor is muted" || reason == "superseded: monitor is in maintenance"
+				if droppedForSuppression && !retry.Transition.Reminder {
+					if err := d.store.SetMonitorAnnouncedStatus(ctx, snapshot.Monitor.ID, retry.Transition.Previous); err != nil {
+						d.logger.Error("restore announced status after dropped retry failed", "retry_id", retry.ID, "monitor_id", snapshot.Monitor.ID, "error", err)
+					}
+				}
 				d.markSuppressed(ctx, snapshot, retry.Transition.Previous)
 			}
 		}
