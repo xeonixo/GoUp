@@ -818,6 +818,28 @@ func TestDrainTimeoutFlushesAnyway(t *testing.T) {
 	}
 }
 
+func TestRunCheckCarriesCheckSettingsHash(t *testing.T) {
+	for _, retries := range []int{0, 1} {
+		t.Run(fmt.Sprintf("retries_%d", retries), func(t *testing.T) {
+			agent := newTestAgent(t, "")
+			checker := &stubChecker{fn: func(_ int64, _ context.Context, mon monitor.Monitor) monitor.Result {
+				return monitor.Result{MonitorID: mon.ID, Status: monitor.StatusDown}
+			}}
+			overrideChecker(t, monitor.KindTCP, checker)
+			result, ok := agent.runCheck(context.Background(), assignedMonitorSpec{
+				ID: 5, Kind: string(monitor.KindTCP), IntervalSeconds: 60, TimeoutSeconds: 2,
+				RetryCount: retries, CheckHash: "old-check-hash",
+			}, time.Now().UTC())
+			if !ok {
+				t.Fatal("expected result")
+			}
+			if result.CheckHash != "old-check-hash" {
+				t.Fatalf("check hash = %q, want old-check-hash", result.CheckHash)
+			}
+		})
+	}
+}
+
 // --- helpers ---
 
 func TestParseRetryAfter(t *testing.T) {

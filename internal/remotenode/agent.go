@@ -665,6 +665,7 @@ func (a *Agent) runCheck(ctx context.Context, item assignedMonitorSpec, schedule
 		return reportResult{}, false
 	}
 	result.CheckedAt = scheduledAt.UTC()
+	result.CheckHash = item.CheckHash
 
 	if result.Status != monitor.StatusUp && item.RetryCount > 0 {
 		for attempt := 0; attempt < item.RetryCount; attempt++ {
@@ -680,6 +681,7 @@ func (a *Agent) runCheck(ctx context.Context, item assignedMonitorSpec, schedule
 				return reportResult{}, false
 			}
 			retryResult.CheckedAt = scheduledAt.UTC()
+			retryResult.CheckHash = item.CheckHash
 			result = retryResult
 			if result.Status == monitor.StatusUp {
 				break
@@ -800,6 +802,7 @@ func toReportResult(res monitor.Result) reportResult {
 		HTTPStatusCode:   res.HTTPStatusCode,
 		TLSValid:         res.TLSValid,
 		TLSDaysRemaining: res.TLSDaysRemaining,
+		CheckHash:        res.CheckHash,
 	}
 	if res.TLSNotAfter != nil {
 		value := res.TLSNotAfter.UTC().Format(time.RFC3339)

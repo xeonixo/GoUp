@@ -162,6 +162,7 @@ func TestFailedReminderIsQueuedAndStaleOnesDropped(t *testing.T) {
 	}
 
 	// Retry for a monitor that is now muted / has reminders off / recovered is dropped.
+	store.announced = map[int64]Status{7: StatusDown}
 	until := now.Add(time.Hour)
 	for i, snap := range []Snapshot{
 		{Monitor: Monitor{ID: 7, RemindEveryMinutes: 60, MutedUntil: &until, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
@@ -178,6 +179,9 @@ func TestFailedReminderIsQueuedAndStaleOnesDropped(t *testing.T) {
 		})
 		if notifier.calls != 0 {
 			t.Fatalf("case %d: stale reminder was sent", i)
+		}
+		if announced := store.announced[7]; announced != StatusDown {
+			t.Fatalf("case %d: dropped reminder changed announced status to %q", i, announced)
 		}
 	}
 	if len(store.superseded) != 3 {

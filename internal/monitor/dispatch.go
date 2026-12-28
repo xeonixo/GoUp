@@ -71,6 +71,10 @@ type HeartbeatResultStore interface {
 	SaveHeartbeatResult(ctx context.Context, result Result, token string) (bool, error)
 }
 
+type MonitorResultGenerationStore interface {
+	SaveMonitorResultIfCurrent(ctx context.Context, result Result, checkHash string) (bool, error)
+}
+
 // monitorDispatchLocks serializes the state-changing tail of result processing per monitor. Every
 // Dispatcher in the process (runner, heartbeat handler, remote-node report path) shares it. The
 // store's state writes (RecordMonitorState, incidents, notifications) carry no checked_at
@@ -110,6 +114,107 @@ func LockMonitorDispatch(namespace string, monitorID int64) func() {
 	return lockMonitorDispatch(namespace, monitorID)
 }
 
+const memoryDispatchStateLimit = 256
+
+type memoryDispatchState struct {
+	announced   Status
+	lastAlertAt *time.Time
+}
+
+var memoryDispatchStates = struct {
+	sync.Mutex
+	items map[string]memoryDispatchState
+	order []string
+}{items: make(map[string]memoryDispatchState)}
+
+func loadMemoryDispatchState(key string) (memoryDispatchState, bool) {
+	memoryDispatchStates.Lock()
+	defer memoryDispatchStates.Unlock()
+	state, ok := memoryDispatchStates.items[key]
+	return state, ok
+}
+
+func updateMemoryDispatchState(key string, base Snapshot, create bool, update func(*memoryDispatchState)) {
+	memoryDispatchStates.Lock()
+	defer memoryDispatchStates.Unlock()
+	state, ok := memoryDispatchStates.items[key]
+	if !ok {
+		if !create {
+			return
+		}
+		state = memoryDispatchState{announced: base.Monitor.AnnouncedStatus, lastAlertAt: base.Monitor.LastAlertAt}
+		if len(memoryDispatchStates.order) >= memoryDispatchStateLimit {
+			oldest := memoryDispatchStates.order[0]
+			delete(memoryDispatchStates.items, oldest)
+			memoryDispatchStates.order = memoryDispatchStates.order[1:]
+		}
+		memoryDispatchStates.order = append(memoryDispatchStates.order, key)
+	}
+	update(&state)
+	memoryDispatchStates.items[key] = state
+}
+
+func deleteMemoryDispatchState(key string) {
+	memoryDispatchStates.Lock()
+	defer memoryDispatchStates.Unlock()
+	delete(memoryDispatchStates.items, key)
+	for i, candidate := range memoryDispatchStates.order {
+		if candidate == key {
+			memoryDispatchStates.order = append(memoryDispatchStates.order[:i], memoryDispatchStates.order[i+1:]...)
+			break
+		}
+	}
+}
+
+func (d *Dispatcher) setAnnouncedStatus(ctx context.Context, snapshot Snapshot, status Status) {
+	err := d.store.SetMonitorAnnouncedStatus(ctx, snapshot.Monitor.ID, status)
+	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
+	updateMemoryDispatchState(key, snapshot, err != nil, func(state *memoryDispatchState) {
+		state.announced = status
+	})
+	if err != nil {
+		d.logger.Error("record announced status failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+	}
+}
+
+func (d *Dispatcher) setLastAlert(ctx context.Context, snapshot Snapshot, at *time.Time) {
+	err := d.store.SetMonitorLastAlert(ctx, snapshot.Monitor.ID, at)
+	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
+	updateMemoryDispatchState(key, snapshot, err != nil, func(state *memoryDispatchState) {
+		state.lastAlertAt = at
+	})
+	if err != nil {
+		d.logger.Error("record last alert failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+	}
+}
+
+func (d *Dispatcher) flushMemoryDispatchState(ctx context.Context, snapshot Snapshot) Snapshot {
+	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
+	state, ok := loadMemoryDispatchState(key)
+	if !ok {
+		return snapshot
+	}
+	snapshot.Monitor.AnnouncedStatus = state.announced
+	snapshot.Monitor.LastAlertAt = state.lastAlertAt
+	announcedErr := d.store.SetMonitorAnnouncedStatus(ctx, snapshot.Monitor.ID, state.announced)
+	lastAlertErr := d.store.SetMonitorLastAlert(ctx, snapshot.Monitor.ID, state.lastAlertAt)
+	if announcedErr == nil && lastAlertErr == nil {
+		deleteMemoryDispatchState(key)
+		return snapshot
+	}
+	updateMemoryDispatchState(key, snapshot, true, func(state *memoryDispatchState) {
+		state.announced = snapshot.Monitor.AnnouncedStatus
+		state.lastAlertAt = snapshot.Monitor.LastAlertAt
+	})
+	if announcedErr != nil {
+		d.logger.Error("flush memory announced status failed", "monitor_id", snapshot.Monitor.ID, "error", announcedErr)
+	}
+	if lastAlertErr != nil {
+		d.logger.Error("flush memory last alert failed", "monitor_id", snapshot.Monitor.ID, "error", lastAlertErr)
+	}
+	return snapshot
+}
+
 // resultHandling selects the optional parts of result processing.
 type resultHandling struct {
 	// save persists the result first; stored results were already persisted by their writer.
@@ -141,7 +246,13 @@ func (d *Dispatcher) ProcessHeartbeatResult(ctx context.Context, snapshot Snapsh
 	return d.processResult(ctx, snapshot, result, resultHandling{save: true, gate: true, heartbeatToken: token})
 }
 
-func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, result Result, handling resultHandling) bool {
+func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, result Result, handling resultHandling) (ok bool) {
+	saveFailed := false
+	defer func() {
+		if saveFailed {
+			ok = false
+		}
+	}()
 	now := d.now()
 	// Maintenance belongs to the check time, not to the arrival time: a buffered result from a
 	// remote node that arrives after the window ended still belongs to the window.
@@ -164,10 +275,33 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 			saved, err := saver.SaveHeartbeatResult(ctx, result, handling.heartbeatToken)
 			if err != nil {
 				d.logger.Error("save monitor result failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-				return false
+				if ctx.Err() != nil {
+					return false
+				}
+				saveFailed = true
 			}
-			if !saved {
+			if err == nil && !saved {
 				d.logger.Info("heartbeat result generation changed: state and notifications skipped",
+					"monitor_id", snapshot.Monitor.ID,
+					"checked_at", result.CheckedAt.UTC().Format(time.RFC3339Nano),
+				)
+				return true
+			}
+		} else if saver, ok := d.store.(MonitorResultGenerationStore); ok {
+			checkHash := result.CheckHash
+			if checkHash == "" {
+				checkHash = snapshot.Monitor.CheckSettingsHash()
+			}
+			saved, err := saver.SaveMonitorResultIfCurrent(ctx, result, checkHash)
+			if err != nil {
+				d.logger.Error("save monitor result failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+				if ctx.Err() != nil {
+					return false
+				}
+				saveFailed = true
+			}
+			if err == nil && !saved {
+				d.logger.Info("monitor generation changed: result and notifications skipped",
 					"monitor_id", snapshot.Monitor.ID,
 					"checked_at", result.CheckedAt.UTC().Format(time.RFC3339Nano),
 				)
@@ -175,7 +309,10 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 			}
 		} else if err := d.store.SaveMonitorResult(ctx, result); err != nil {
 			d.logger.Error("save monitor result failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-			return false
+			if ctx.Err() != nil {
+				return false
+			}
+			saveFailed = true
 		}
 	}
 
@@ -211,6 +348,16 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 		return true
 	}
 
+	if fresh, err := d.store.GetMonitorSnapshot(ctx, snapshot.Monitor.ID); err != nil {
+		d.logger.Warn("refresh monitor dispatch state failed; using check snapshot", "monitor_id", snapshot.Monitor.ID, "error", err)
+	} else {
+		snapshot.Monitor.AnnouncedStatus = fresh.Monitor.AnnouncedStatus
+		snapshot.Monitor.MuteStartStatus = fresh.Monitor.MuteStartStatus
+		snapshot.Monitor.MutedUntil = fresh.Monitor.MutedUntil
+		snapshot.Monitor.LastAlertAt = fresh.Monitor.LastAlertAt
+	}
+	snapshot = d.flushMemoryDispatchState(ctx, snapshot)
+
 	// Downtime inside a maintenance window must not open incidents or state events; a recovery
 	// still closes an incident that was already open.
 	if !inMaintenance || result.Status == StatusUp {
@@ -220,7 +367,7 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 	}
 
 	announced := snapshot.announcedStatus()
-	transition, hasTransition, settled := d.evaluateTransition(ctx, snapshot, result, announced)
+	transition, hasTransition, settled := d.evaluateTransition(ctx, snapshot, result, announced, !saveFailed)
 
 	// Inside a maintenance window nothing is announced. The announced status from before the
 	// window is kept as the catch-up marker (shared with mute), so one summary follows afterwards
@@ -303,11 +450,10 @@ func (s Snapshot) announcedStatus() Status {
 // markAnnounced records that the notification routes now know about this status change and keeps
 // the reminder series in step: an announced down starts it, any other announced status ends it.
 func (d *Dispatcher) markAnnounced(ctx context.Context, snapshot Snapshot, transition Transition, at time.Time) {
-	if err := d.store.SetMonitorAnnouncedStatus(ctx, snapshot.Monitor.ID, transition.Current); err != nil {
-		d.logger.Error("record announced status failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-	}
+	snapshot.Monitor.AnnouncedStatus = transition.Current
+	d.setAnnouncedStatus(ctx, snapshot, transition.Current)
 	if transition.Current == StatusDown {
-		d.markAlerted(ctx, snapshot.Monitor.ID, at)
+		d.markAlerted(ctx, snapshot, at)
 		return
 	}
 	d.clearLastAlert(ctx, snapshot)
@@ -316,9 +462,8 @@ func (d *Dispatcher) markAnnounced(ctx context.Context, snapshot Snapshot, trans
 // adoptStatus records a status change no route wanted. It starts no reminder series, because
 // nothing was announced that could be reminded of.
 func (d *Dispatcher) adoptStatus(ctx context.Context, snapshot Snapshot, status Status) {
-	if err := d.store.SetMonitorAnnouncedStatus(ctx, snapshot.Monitor.ID, status); err != nil {
-		d.logger.Error("record announced status failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-	}
+	snapshot.Monitor.AnnouncedStatus = status
+	d.setAnnouncedStatus(ctx, snapshot, status)
 	if status != StatusDown {
 		d.clearLastAlert(ctx, snapshot)
 	}
@@ -326,11 +471,12 @@ func (d *Dispatcher) adoptStatus(ctx context.Context, snapshot Snapshot, status 
 
 func (d *Dispatcher) clearLastAlert(ctx context.Context, snapshot Snapshot) {
 	if snapshot.Monitor.LastAlertAt == nil {
-		return
+		state, ok := loadMemoryDispatchState(dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID))
+		if !ok || state.lastAlertAt == nil {
+			return
+		}
 	}
-	if err := d.store.SetMonitorLastAlert(ctx, snapshot.Monitor.ID, nil); err != nil {
-		d.logger.Error("clear last alert failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-	}
+	d.setLastAlert(ctx, snapshot, nil)
 }
 
 // markSuppressed arms the catch-up marker with the status that was announced before a mute or a
@@ -364,11 +510,10 @@ func (d *Dispatcher) resultIsStale(ctx context.Context, result Result) bool {
 	return !advanced
 }
 
-func (d *Dispatcher) markAlerted(ctx context.Context, monitorID int64, at time.Time) {
+func (d *Dispatcher) markAlerted(ctx context.Context, snapshot Snapshot, at time.Time) {
 	at = at.UTC()
-	if err := d.store.SetMonitorLastAlert(ctx, monitorID, &at); err != nil {
-		d.logger.Error("record last alert failed", "monitor_id", monitorID, "error", err)
-	}
+	snapshot.Monitor.LastAlertAt = &at
+	d.setLastAlert(ctx, snapshot, &at)
 }
 
 // maybeRemind repeats the down alert of an ongoing, already announced outage once the
@@ -399,7 +544,7 @@ func (d *Dispatcher) maybeRemind(ctx context.Context, snapshot Snapshot, result 
 		duration = 0
 	}
 
-	d.markAlerted(ctx, snapshot.Monitor.ID, now)
+	d.markAlerted(ctx, snapshot, now)
 	d.dispatchTransition(ctx, Transition{
 		Monitor:        snapshot.Monitor,
 		Previous:       StatusDown,

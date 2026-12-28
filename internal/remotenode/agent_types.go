@@ -68,9 +68,10 @@ type assignedMonitorSpec struct {
 	// added by newer control planes. When absent (older server), their zero
 	// values preserve the previous behavior: no retries and the default
 	// certificate warning threshold.
-	RetryCount           int `json:"retry_count,omitempty"`
-	RetryIntervalSeconds int `json:"retry_interval_seconds,omitempty"`
-	CertWarningDays      int `json:"cert_warning_days,omitempty"`
+	RetryCount           int    `json:"retry_count,omitempty"`
+	RetryIntervalSeconds int    `json:"retry_interval_seconds,omitempty"`
+	CertWarningDays      int    `json:"cert_warning_days,omitempty"`
+	CheckHash            string `json:"check_hash,omitempty"`
 }
 
 type reportRequest struct {
@@ -101,6 +102,7 @@ type reportResult struct {
 	TLSValid         *bool   `json:"tls_valid,omitempty"`
 	TLSNotAfter      *string `json:"tls_not_after,omitempty"`
 	TLSDaysRemaining *int    `json:"tls_days_remaining,omitempty"`
+	CheckHash        string  `json:"check_hash,omitempty"`
 }
 
 type remoteScheduleState struct {

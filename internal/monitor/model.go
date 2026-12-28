@@ -1,6 +1,11 @@
 package monitor
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+)
 
 type Kind string
 
@@ -115,6 +120,46 @@ type Monitor struct {
 	UpdatedAt           time.Time
 }
 
+func (m Monitor) CheckSettingsHash() string {
+	settings := struct {
+		ExecutorKind       string        `json:"executor_kind"`
+		ExecutorRef        string        `json:"executor_ref"`
+		Kind               Kind          `json:"kind"`
+		Target             string        `json:"target"`
+		Interval           time.Duration `json:"interval"`
+		Timeout            time.Duration `json:"timeout"`
+		Enabled            bool          `json:"enabled"`
+		TLSMode            TLSMode       `json:"tls_mode"`
+		ExpectedStatusCode *int          `json:"expected_status_code"`
+		ExpectedText       string        `json:"expected_text"`
+		RetryCount         int           `json:"retry_count"`
+		RetryInterval      time.Duration `json:"retry_interval"`
+		CertWarningDays    int           `json:"cert_warning_days"`
+		HTTPMethod         string        `json:"http_method"`
+		RequestHeaders     string        `json:"request_headers"`
+		RequestBody        string        `json:"request_body"`
+		JSONPath           string        `json:"json_path"`
+		JSONPathExpected   string        `json:"json_path_expected"`
+		CheckMode          string        `json:"check_mode"`
+		PromQuery          string        `json:"prom_query"`
+		PromExpectedValue  string        `json:"prom_expected_value"`
+		PromComparison     string        `json:"prom_comparison"`
+		GRPCService        string        `json:"grpc_service"`
+	}{
+		ExecutorKind: m.ExecutorKind, ExecutorRef: m.ExecutorRef, Kind: m.Kind, Target: m.Target,
+		Interval: m.Interval, Timeout: m.Timeout, Enabled: m.Enabled, TLSMode: m.TLSMode,
+		ExpectedStatusCode: m.ExpectedStatusCode, ExpectedText: m.ExpectedText,
+		RetryCount: m.RetryCount, RetryInterval: m.RetryInterval, CertWarningDays: m.CertWarningDays,
+		HTTPMethod: m.HTTPMethod, RequestHeaders: m.RequestHeaders, RequestBody: m.RequestBody,
+		JSONPath: m.JSONPath, JSONPathExpected: m.JSONPathExpected, CheckMode: m.CheckMode,
+		PromQuery: m.PromQuery, PromExpectedValue: m.PromExpectedValue, PromComparison: m.PromComparison,
+		GRPCService: m.GRPCService,
+	}
+	encoded, _ := json.Marshal(settings)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
 // ValidRemindEveryMinutes lists the reminder intervals the UI offers (0 = off).
 var ValidRemindEveryMinutes = []int{0, 15, 30, 60, 120, 240, 720, 1440}
 
@@ -163,6 +208,7 @@ type Result struct {
 	TLSValid         *bool
 	TLSNotAfter      *time.Time
 	TLSDaysRemaining *int
+	CheckHash        string
 	// InMaintenance marks a result recorded inside a maintenance window; it is excluded from
 	// uptime and never triggers notifications.
 	InMaintenance bool
