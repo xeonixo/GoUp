@@ -196,7 +196,7 @@ func buildUptimeTiles(rollups []store.MonitorHourlyRollup, now time.Time, transl
 	for _, window := range windows {
 		effective, up, latencyChecks, latencySum := 0, 0, 0, 0
 		for _, rollup := range rollups {
-			if rollup.HourBucket.Before(window.since.Truncate(time.Hour)) {
+			if rollup.HourBucket.Before(window.since.Truncate(time.Hour)) || rollup.HourBucket.After(now) {
 				continue
 			}
 			effective += rollup.EffectiveChecks()

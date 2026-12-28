@@ -251,6 +251,51 @@ func TestHeartbeatLatePingStoresMissedWindow(t *testing.T) {
 	}
 }
 
+func TestHeartbeatMissedWindowUsesMaintenanceAtCheckTime(t *testing.T) {
+	ctx := context.Background()
+	st := openHeartbeatTestStore(t)
+	params := heartbeatParams("late-maintenance")
+	params.Group = "jobs"
+	params.Interval, params.Timeout = time.Minute, 0
+	id, err := st.CreateMonitor(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := heartbeatTokenOf(t, st, id)
+	now := time.Now().UTC()
+	oldPing := now.Add(-2 * time.Hour)
+	recordHeartbeatPing(t, st, id, token, oldPing, true)
+	missedAt := oldPing.Add(time.Minute)
+	if _, err := st.CreateMaintenanceWindow(ctx, monitor.MaintenanceWindow{
+		Title: "job maintenance", StartsAt: missedAt.Add(-time.Minute), EndsAt: missedAt.Add(time.Minute),
+		Scope: monitor.MaintenanceScopeGroups, Groups: []string{"jobs"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outcome := recordHeartbeatPing(t, st, id, token, now, true)
+	if outcome.MissedWindow == nil {
+		t.Fatal("late ping did not store a missed window")
+	}
+	if !outcome.MissedWindow.CheckedAt.Equal(missedAt) || !outcome.MissedWindow.InMaintenance {
+		t.Fatalf("missed window = %+v, want maintenance at %v", *outcome.MissedWindow, missedAt)
+	}
+	results, err := st.ListMonitorResults(ctx, id, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || !results[0].InMaintenance {
+		t.Fatalf("stored results = %+v, want one maintenance result", results)
+	}
+	rollups, err := st.ListMonitorHourlyRollupsForMonitorSince(ctx, id, oldPing.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rollups) != 1 || rollups[0].TotalChecks != 1 || rollups[0].MaintenanceChecks != 1 || rollups[0].DownChecks != 0 || rollups[0].EffectiveChecks() != 0 {
+		t.Fatalf("rollups = %+v, want only a maintenance check", rollups)
+	}
+}
+
 func TestHeartbeatFirstPingAfterInitialDeadline(t *testing.T) {
 	ctx := context.Background()
 	st := openHeartbeatTestStore(t)

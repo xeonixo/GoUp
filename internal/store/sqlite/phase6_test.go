@@ -48,6 +48,39 @@ func TestMaintenanceChecksStayOutOfUptimeCounts(t *testing.T) {
 	}
 }
 
+func TestListLatenciesSinceExcludesMaintenance(t *testing.T) {
+	ctx := context.Background()
+	st, monitorID := openDataQualityStore(t)
+	now := time.Now().UTC()
+	for _, result := range []monitor.Result{
+		{MonitorID: monitorID, CheckedAt: now.Add(-4 * time.Minute), Status: monitor.StatusUp, Latency: 10 * time.Millisecond},
+		{MonitorID: monitorID, CheckedAt: now.Add(-3 * time.Minute), Status: monitor.StatusUp, Latency: time.Second, InMaintenance: true},
+		{MonitorID: monitorID, CheckedAt: now.Add(-2 * time.Minute), Status: monitor.StatusDegraded, Latency: 20 * time.Millisecond},
+		{MonitorID: monitorID, CheckedAt: now.Add(-time.Minute), Status: monitor.StatusDown, Latency: 30 * time.Millisecond},
+	} {
+		if err := st.SaveMonitorResult(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	values, err := st.ListLatenciesSince(ctx, monitorID, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]bool{10: true, 20: true}
+	if len(values) != len(want) {
+		t.Fatalf("latencies = %v, want [10 20]", values)
+	}
+	for _, value := range values {
+		if !want[value] {
+			t.Fatalf("latencies = %v, want [10 20]", values)
+		}
+		delete(want, value)
+	}
+	if len(want) != 0 {
+		t.Fatalf("latencies = %v, missing %v", values, want)
+	}
+}
+
 func TestRollupBackfillRespectsMaintenanceFlag(t *testing.T) {
 	ctx := context.Background()
 	st, monitorID := openDataQualityStore(t)

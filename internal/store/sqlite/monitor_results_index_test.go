@@ -85,6 +85,12 @@ func TestLatestResultIndexSeeksInsteadOfSortingHistory(t *testing.T) {
 	statusPlan := explainQueryPlan(t, st, `
 SELECT status FROM monitor_results WHERE monitor_id = ? ORDER BY checked_at DESC, id DESC LIMIT 2`, id)
 	assertLatestResultSeek(t, statusPlan)
+	statusPlan = explainQueryPlan(t, st, `
+SELECT status FROM monitor_results
+WHERE monitor_id = ?
+  AND (checked_at <= ? OR id = (SELECT last_result_id FROM monitors WHERE id = ?))
+ORDER BY checked_at DESC, id DESC LIMIT 2`, id, time.Now().Add(latestResultFutureTolerance).UTC(), id)
+	assertLatestResultSeek(t, statusPlan)
 
 	p95Plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, base), "\n")
 	if !strings.Contains(p95Plan, "COVERING INDEX idx_monitor_results_history") {
@@ -175,6 +181,74 @@ SELECT status FROM monitor_results WHERE monitor_id = ? ORDER BY checked_at DESC
 		if strings.Contains(detail, "TEMP B-TREE") {
 			t.Fatalf("migrated database still sorts history: %s", detail)
 		}
+	}
+}
+
+func TestLatestResultIndexAddsMaintenanceCoverage(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "tenant.db")
+	st, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.CreateMonitor(ctx, CreateMonitorParams{
+		Name: "Web", Kind: monitor.KindTCP, Target: "example.com:443",
+		Interval: time.Minute, Timeout: 5 * time.Second, Enabled: true, TLSMode: monitor.TLSModeNone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: time.Now().UTC(), Status: monitor.StatusUp, Latency: 10 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`
+DROP INDEX idx_monitor_results_history;
+CREATE INDEX idx_monitor_results_history
+ON monitor_results(monitor_id, checked_at DESC, id DESC, status, latency_ms);
+`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err = Open(ctx, path)
+	if err != nil {
+		t.Fatalf("migrate existing index: %v", err)
+	}
+	indexes := monitorResultIndexes(t, st)
+	if !strings.Contains(indexes["idx_monitor_results_history"], "in_maintenance") {
+		st.Close()
+		t.Fatalf("index was not extended: %s", indexes["idx_monitor_results_history"])
+	}
+	var count int
+	if err := st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_results WHERE monitor_id = ?`, id).Scan(&count); err != nil || count != 1 {
+		st.Close()
+		t.Fatalf("rows after migration = %d, err=%v", count, err)
+	}
+	plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, time.Now().Add(-time.Hour)), "\n")
+	if !strings.Contains(plan, "COVERING INDEX idx_monitor_results_history") {
+		st.Close()
+		t.Fatalf("latency query is not covering:\n%s", plan)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Open(ctx, path)
+	if err != nil {
+		t.Fatalf("repeat migration: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -38,7 +38,7 @@ curl -X POST -H "Authorization: Bearer $GOUP_TOKEN" -H "Content-Type: applicatio
 
 Good to know:
 
-- `PUT` replaces the whole monitor. Read it first, change the fields and send everything back; leaving out `enabled` pauses the monitor. `id` may stay in the body and is ignored.
+- `PUT` replaces the whole monitor. Read it first, change the fields and send everything back; leaving out `enabled` pauses the monitor. `id` may stay in the body and is ignored. Pausing closes an open incident at the update time without sending a recovery notification.
 - `cert_warning_days` (1 to 365, default 7) is the one exception: a `PUT` without it keeps the stored value.
 - `executor_ref` must name an existing remote node when `executor_kind` is `remote`; otherwise the answer is `400`. The import page instead lets such monitors run locally and says how many.
 - Unknown fields are rejected with `400` and named in the error, so typos do not go unnoticed. New response fields may be added at any time; clients should ignore fields they do not know.

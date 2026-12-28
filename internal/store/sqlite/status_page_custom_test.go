@@ -108,3 +108,46 @@ func TestStatusPageSettingsCustomCSSAndDomainPersist(t *testing.T) {
 		t.Fatalf("unexpected custom_css: %q", got.CustomCSS)
 	}
 }
+
+func TestStatusPageIncidentsKeepOpenBeyondLimit(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id, err := st.CreateMonitor(ctx, CreateMonitorParams{
+		Name: "Web", Kind: monitor.KindTCP, Target: "example.com:443",
+		Interval: time.Minute, Timeout: 5 * time.Second, Enabled: true, TLSMode: monitor.TLSModeNone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveStatusPageSettings(ctx, StatusPageSettings{Enabled: true}, []StatusPageMonitor{{MonitorID: id, DisplayName: "Web"}}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
+	if _, err := st.db.ExecContext(ctx, `
+INSERT INTO incidents (monitor_id, started_at, resolved_at, cause, last_state)
+VALUES (?, ?, NULL, 'open', 'down'),
+       (?, ?, ?, 'resolved', 'up'),
+       (?, ?, ?, 'resolved', 'up'),
+       (?, ?, ?, 'resolved', 'up')
+`, id, base, id, base.Add(time.Hour), base.Add(90*time.Minute),
+		id, base.Add(2*time.Hour), base.Add(150*time.Minute), id, base.Add(3*time.Hour), base.Add(210*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.ListStatusPageIncidents(ctx, []int64{id}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("incidents = %+v, want two resolved and the open incident", items)
+	}
+	if !items[0].StartedAt.Equal(base.Add(3*time.Hour)) || !items[1].StartedAt.Equal(base.Add(2*time.Hour)) {
+		t.Fatalf("resolved incident order = %+v", items)
+	}
+	if !items[2].StartedAt.Equal(base) || items[2].ResolvedAt != nil {
+		t.Fatalf("open incident was not retained last in stable order: %+v", items[2])
+	}
+}

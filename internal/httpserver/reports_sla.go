@@ -49,8 +49,11 @@ func buildReportPeriodOptions(selected reportPeriod) []trendRangeOptionView {
 }
 
 // sumRollupUptime totals up and effective checks from hourly rollups (unknown/maintenance excluded).
-func sumRollupUptime(rollups []store.MonitorHourlyRollup) (up, effective int) {
+func sumRollupUptime(rollups []store.MonitorHourlyRollup, now time.Time) (up, effective int) {
 	for _, item := range rollups {
+		if item.HourBucket.After(now) {
+			continue
+		}
 		up += item.UpChecks
 		effective += item.EffectiveChecks()
 	}
@@ -228,7 +231,7 @@ func buildSLAReportView(
 	var overallDurations []incidentDuration
 
 	for _, meta := range monitors {
-		up, effective := sumRollupUptime(rollupsByMonitor[meta.ID])
+		up, effective := sumRollupUptime(rollupsByMonitor[meta.ID], now)
 		durs := incidentsByMonitor[meta.ID]
 		mttr, hasMTTR := averageMTTR(durs)
 		groupName := meta.Group

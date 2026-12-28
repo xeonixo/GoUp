@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -13,13 +14,43 @@ func TestSumRollupUptimeExcludesUnknownAndMaintenance(t *testing.T) {
 		{UpChecks: 90, DownChecks: 5, UnknownChecks: 3, MaintenanceChecks: 2, TotalChecks: 100},
 		{UpChecks: 10, DownChecks: 0, UnknownChecks: 0, MaintenanceChecks: 0, TotalChecks: 10},
 	}
-	up, effective := sumRollupUptime(rollups)
+	up, effective := sumRollupUptime(rollups, time.Now())
 	if up != 100 {
 		t.Fatalf("up = %d, want 100", up)
 	}
 	if effective != 105 {
 		t.Fatalf("effective = %d, want 105", effective)
 	}
+}
+
+func TestUptimeWindowsExcludeFutureBuckets(t *testing.T) {
+	now := time.Date(2026, 3, 10, 12, 30, 0, 0, time.UTC)
+	rollups := []store.MonitorHourlyRollup{
+		{MonitorID: 1, HourBucket: now.Add(-time.Hour), TotalChecks: 1, UpChecks: 1},
+		{MonitorID: 1, HourBucket: now.Add(time.Hour), TotalChecks: 1, DownChecks: 1},
+	}
+	snapshots := []monitor.Snapshot{{Monitor: monitor.Monitor{ID: 1, Name: "api", Enabled: true}}}
+
+	t.Run("detail", func(t *testing.T) {
+		tiles := buildUptimeTiles(rollups, now, map[string]string{})
+		if tiles[0].Checks != 1 || tiles[0].Percent != "100.00%" {
+			t.Fatalf("24h tile = %+v, want only the current bucket", tiles[0])
+		}
+	})
+
+	t.Run("metrics", func(t *testing.T) {
+		text := renderMetrics(snapshots, rollups, now, "test", monitor.MaintenanceSet{})
+		if !strings.Contains(text, `window="24h"} 1`) || strings.Contains(text, `window="24h"} 0.5`) {
+			t.Fatalf("future bucket changed the 24h ratio:\n%s", text)
+		}
+	})
+
+	t.Run("sla", func(t *testing.T) {
+		view := buildSLAReportView(snapshots, rollups, nil, parseReportPeriod("7d"), now, "/export", "(ungrouped)")
+		if view.Overall.UpChecks != 1 || view.Overall.Effective != 1 || view.Overall.UptimePercent != "100.00%" {
+			t.Fatalf("overall uptime = %+v, want only the current bucket", view.Overall)
+		}
+	})
 }
 
 func TestAverageMTTRIgnoresOpenAndUsesResolvedOnly(t *testing.T) {

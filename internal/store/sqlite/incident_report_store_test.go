@@ -64,6 +64,47 @@ VALUES (?, ?, ?, 'x', 'down'),
 	}
 }
 
+func TestUnknownIncidentRequiresKnownStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		previous monitor.Status
+		wantOpen int
+	}{
+		{name: "first unknown", wantOpen: 0},
+		{name: "after up", previous: monitor.StatusUp, wantOpen: 1},
+		{name: "after degraded", previous: monitor.StatusDegraded, wantOpen: 1},
+		{name: "after down", previous: monitor.StatusDown, wantOpen: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := openHeartbeatTestStore(t)
+			id, err := st.CreateMonitor(ctx, heartbeatParams("unknown"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			if tc.previous != "" {
+				if err := st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: now.Add(-time.Minute), Status: tc.previous}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: now, Status: monitor.StatusUnknown}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.RecordMonitorState(ctx, id, monitor.StatusUnknown, "no verdict", now); err != nil {
+				t.Fatal(err)
+			}
+			open, err := st.CountOpenIncidents(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if open != tc.wantOpen {
+				t.Fatalf("open incidents = %d, want %d", open, tc.wantOpen)
+			}
+		})
+	}
+}
+
 func TestListOpenIncidentStarts(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))

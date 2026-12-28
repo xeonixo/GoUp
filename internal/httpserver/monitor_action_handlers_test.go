@@ -137,6 +137,123 @@ func TestBulkMonitorAction(t *testing.T) {
 	}
 }
 
+func TestPauseClosesIncidentAcrossActions(t *testing.T) {
+	for _, action := range []string{"single", "bulk", "edit", "api"} {
+		t.Run(action, func(t *testing.T) {
+			env := newStatusTestEnv(t)
+			ctx := context.Background()
+			id, err := env.st.CreateMonitor(ctx, store.CreateMonitorParams{
+				Name: "pause", Kind: monitor.KindTCP, Target: "127.0.0.1:1", Interval: time.Minute,
+				Timeout: 5 * time.Second, Enabled: true, TLSMode: monitor.TLSModeNone, NotifyOnRecovery: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			started := time.Now().UTC().Add(-time.Hour)
+			if err := env.st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: started, Status: monitor.StatusDown}); err != nil {
+				t.Fatal(err)
+			}
+			if err := env.st.RecordMonitorState(ctx, id, monitor.StatusDown, "down", started); err != nil {
+				t.Fatal(err)
+			}
+			if err := env.st.SetMonitorAnnouncedStatus(ctx, id, monitor.StatusDown); err != nil {
+				t.Fatal(err)
+			}
+
+			idText := strconv.FormatInt(id, 10)
+			beforePause := time.Now().UTC()
+			var rec *httptest.ResponseRecorder
+			switch action {
+			case "single":
+				form := url.Values{"id": {idText}, "enabled": {"0"}}
+				req := httptest.NewRequest(http.MethodPost, "/acme/monitors/enabled", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("Accept", "application/json")
+				rec = httptest.NewRecorder()
+				env.s.handleSetMonitorEnabled(rec, req)
+			case "bulk":
+				form := url.Values{"id": {idText}, "action": {"pause"}}
+				req := httptest.NewRequest(http.MethodPost, "/acme/monitors/bulk", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("Accept", "application/json")
+				rec = httptest.NewRecorder()
+				env.s.handleBulkMonitorAction(rec, req)
+			case "edit":
+				form := monitorForm("id", idText, "kind", "tcp", "tcp_host", "127.0.0.1", "tcp_port", "1", "tls_mode", "none")
+				form.Del("enabled")
+				req := httptest.NewRequest(http.MethodPost, "/acme/monitors/save", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("Accept", "application/json")
+				rec = httptest.NewRecorder()
+				env.s.handleSaveMonitor(rec, req)
+			case "api":
+				token, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload, err := json.Marshal(monitorExportRecord{
+					Name: "pause", Kind: string(monitor.KindTCP), Target: "127.0.0.1:1", IntervalSeconds: 60,
+					TimeoutSeconds: 5, Enabled: false, TLSMode: string(monitor.TLSModeNone), NotifyOnRecovery: true,
+					ConfirmAfter: 1, ExecutorKind: "local",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(http.MethodPut, "/acme/api/v1/monitors/"+idText, strings.NewReader(string(payload)))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+token)
+				rec = httptest.NewRecorder()
+				env.s.handleRoot(rec, req)
+			}
+			afterPause := time.Now().UTC()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("pause status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+
+			incidents, err := env.st.ListMonitorIncidents(ctx, id, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(incidents) != 1 || incidents[0].ResolvedAt == nil {
+				t.Fatalf("incidents after pause = %+v, want one resolved incident", incidents)
+			}
+			resolved := *incidents[0].ResolvedAt
+			if resolved.Before(beforePause) || resolved.After(afterPause) {
+				t.Fatalf("resolved at %v, want pause between %v and %v", resolved, beforePause, afterPause)
+			}
+			snap, err := env.st.GetMonitorSnapshot(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.Monitor.Enabled || snap.Monitor.AnnouncedStatus != monitor.StatusDown {
+				t.Fatalf("pause changed monitor/announced state: %+v", snap.Monitor)
+			}
+			notifications, err := env.st.CountNotificationEvents(ctx)
+			if err != nil || notifications != 0 {
+				t.Fatalf("notification events = %d, err=%v, want none", notifications, err)
+			}
+
+			if err := env.st.SetMonitorEnabled(ctx, id, true); err != nil {
+				t.Fatal(err)
+			}
+			resumed := time.Now().UTC()
+			if err := env.st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: resumed, Status: monitor.StatusDown}); err != nil {
+				t.Fatal(err)
+			}
+			if err := env.st.RecordMonitorState(ctx, id, monitor.StatusDown, "still down", resumed); err != nil {
+				t.Fatal(err)
+			}
+			incidents, err = env.st.ListMonitorIncidents(ctx, id, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(incidents) != 2 || incidents[0].ResolvedAt != nil || incidents[1].ResolvedAt == nil {
+				t.Fatalf("incidents after resume = %+v, want a new open incident", incidents)
+			}
+		})
+	}
+}
+
 // The quick maintenance action must not stack a second window over a running one and
 // must not report monitors that no longer exist as updated.
 func TestBulkMaintenanceQuickActionSkipsCoveredAndMissing(t *testing.T) {

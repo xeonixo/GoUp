@@ -39,6 +39,8 @@ curl -fsS https://goup.example.com/hb/{tenantSlug}/{token}/fail
 
 `GET`, `POST` and `HEAD` are accepted. Treat the URL as a password; it can be regenerated in the UI.
 
+A heartbeat that has never produced an up, degraded or down result stays unknown without opening an incident. Unknown after a known result keeps the normal incident behavior, including when a remote node is offline or a monitor becomes stale.
+
 ### IPv4, IPv6, and dual-stack
 
 For `https`, `tcp`, `grpc`, `icmp`, `smtp`, `imap`, `udp`, and secure DNS (`sdns`), the UI can select the IP family when a hostname is used:
@@ -145,6 +147,7 @@ Notable UI behavior:
 - “Last updated” timestamps are rendered client-side as compact relative durations such as `10 sec.`, `1 min. 25 sec.`, or `1 h 45 min.`
 - Relative time labels adapt to the browser locale
 - Each monitor shows a cycle indicator for the expected next check time
+- Pausing a monitor closes its open incident at the pause time without sending a recovery notification, so the pause does not count as outage time or inflate MTTR. If the monitor is still down after resuming, its next down result opens a new incident.
 
 ### One-shot checks
 
@@ -169,6 +172,7 @@ Tenant admins and operators manage windows under **Settings → Maintenance wind
 - **Time zone:** start and end are wall-clock times in the selected IANA timezone and are stored as UTC instants. Operators can download an `.ics` calendar of all windows from the settings page.
 - While a window covers a monitor, checks keep running and are stored with `in_maintenance = 1`. They count towards `total_checks` and `maintenance_checks` of the hourly rollup but not towards up/down/degraded, so they do not lower uptime. No notifications are sent, no incident or state-change event is created for downtime inside the window, and no reminders are sent.
 - A window is judged by the check time, not by the arrival time: a result a remote node buffered inside the window is still maintenance even when it arrives after the window ended.
+- Average and P95 latency on the monitor detail page use only up/degraded results outside maintenance windows.
 - Renaming a group also renames it in maintenance windows and webhook filters. Deleting a group removes it there; a window or webhook filter that has no target left matches nothing.
 - When the window ends, one summary notification is sent if the monitor's status differs from the last status the notification channels were told about (same mechanism as the mute catch-up; the marker is `monitors.mute_start_status`, the comparison uses `monitors.announced_status`).
 - The dashboard card, group header and detail page show a "Maintenance" status; the monitor menu has a quick action **Start maintenance (1 h)**.
@@ -200,4 +204,4 @@ status.example.com {
 }
 ```
 
-The page shows an overall banner, each monitor's current status, 90-day daily uptime bars with the percentage (computed from the hourly rollups, so unknown and maintenance checks do not count) and the time of the last update. It never exposes targets, hosts, URLs, error messages or latencies. If a selected monitor belongs to a monitor group, the group name is shown as a heading. The response is cached on the server for 30 seconds and sent with `Cache-Control: public, max-age=30`, so changes appear after at most about 30 seconds. A disabled page or an inactive tenant returns 404.
+The page shows an overall banner, each monitor's current status, 90-day daily uptime bars with the percentage (computed from the hourly rollups, so unknown and maintenance checks do not count) and the time of the last update. It never exposes targets, hosts, URLs, error messages or latencies. If a selected monitor belongs to a monitor group, the group name is shown as a heading. The response is cached on the server for 30 seconds and sent with `Cache-Control: public, max-age=30`, so changes appear after at most about 30 seconds. A disabled page or an inactive tenant returns 404. The page and its feed always include every open incident alongside the newest resolved incidents, newest first.

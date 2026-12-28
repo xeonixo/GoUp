@@ -77,6 +77,19 @@ LIMIT 1
 `, monitorID).Scan(&incidentID)
 	if err != nil {
 		if err == sql.ErrNoRows {
+			if status == monitor.StatusUnknown {
+				var known int
+				if err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM monitor_results
+    WHERE monitor_id = ? AND status IN ('up', 'degraded', 'down') AND checked_at <= ?
+)`, monitorID, checkedAt.UTC()).Scan(&known); err != nil {
+					return fmt.Errorf("lookup previous known monitor state: %w", err)
+				}
+				if known == 0 {
+					return nil
+				}
+			}
 			_, insertErr := s.db.ExecContext(ctx, `
 INSERT INTO incidents (monitor_id, started_at, resolved_at, cause, last_state)
 VALUES (?, ?, NULL, ?, ?)
@@ -108,9 +121,10 @@ func (s *Store) recordMonitorStateTransition(ctx context.Context, monitorID int6
 SELECT status
 FROM monitor_results
 WHERE monitor_id = ?
+  AND (checked_at <= ? OR id = (SELECT last_result_id FROM monitors WHERE id = ?))
 ORDER BY checked_at DESC, id DESC
 LIMIT 2
-`, monitorID)
+`, monitorID, time.Now().Add(latestResultFutureTolerance).UTC(), monitorID)
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return nil
