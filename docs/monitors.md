@@ -141,6 +141,7 @@ Notable UI behavior:
 - “Last updated” timestamps are rendered client-side as compact relative durations such as `10 sec.`, `1 min. 25 sec.`, or `1 h 45 min.`
 - Relative time labels adapt to the browser locale
 - Each monitor shows a cycle indicator for the expected next check time
+- Pausing a monitor closes its open incident at the pause time without sending a recovery notification, so the pause does not count as outage time or inflate MTTR. If the monitor is still down after resuming, its next down result opens a new incident.
 
 ### One-shot checks
 

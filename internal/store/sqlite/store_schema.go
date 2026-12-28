@@ -207,6 +207,15 @@ CREATE TABLE IF NOT EXISTS incidents (
     FOREIGN KEY(monitor_id) REFERENCES monitors(id) ON DELETE CASCADE
 );
 
+CREATE TRIGGER IF NOT EXISTS close_incident_on_monitor_pause
+AFTER UPDATE OF enabled ON monitors
+WHEN OLD.enabled = 1 AND NEW.enabled = 0
+BEGIN
+    UPDATE incidents
+    SET resolved_at = NEW.updated_at
+    WHERE monitor_id = NEW.id AND resolved_at IS NULL;
+END;
+
 CREATE TABLE IF NOT EXISTS monitor_state_events (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	monitor_id INTEGER NOT NULL,
