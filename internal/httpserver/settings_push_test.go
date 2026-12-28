@@ -192,6 +192,57 @@ func TestPushUnsubscribeAndPrefsOnlyAffectOwnDevices(t *testing.T) {
 	}
 }
 
+func TestPushUnsubscribeReportsRemainingEndpointRows(t *testing.T) {
+	e := newPushHandlerEnv(t)
+	ctx := context.Background()
+	endpoint := "https://web.push.apple.com/shared-handler"
+	subscription := validSubscription(t, endpoint)
+	code, body := e.call(e.alice, e.s.handlePushSubscribe, http.MethodPost, subscription)
+	if code != http.StatusOK {
+		t.Fatalf("subscribe Alice: %d %v", code, body)
+	}
+
+	otherTenant, err := e.cp.CreateTenant(ctx, "other-push", "Other Push", filepath.Join(t.TempDir(), "other.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherUser, err := e.cp.CreateLocalUserForTenant(ctx, otherTenant.ID, "other", "a-long-password-123", "other@example.com", "Other", "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := subscription["keys"].(map[string]string)
+	if _, err := e.cp.UpsertPushSubscription(ctx, store.PushSubscription{
+		TenantID: otherTenant.ID, UserID: otherUser.UserID, Endpoint: endpoint,
+		P256dh: keys["p256dh"], Auth: keys["auth"], NotifyDown: true, NotifyRecovery: true, NotifyDegraded: true, NotifyReminder: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body = e.call(e.alice, e.s.handlePushUnsubscribe, http.MethodPost, map[string]any{"endpoint": endpoint})
+	remaining, present := body["remaining"].(bool)
+	if code != http.StatusOK || !present || !remaining {
+		t.Fatalf("unsubscribe with another tenant row = %d %v, want remaining=true", code, body)
+	}
+	if inUse, err := e.cp.PushEndpointInUse(ctx, endpoint); err != nil || !inUse {
+		t.Fatalf("other tenant row was removed: inUse=%v err=%v", inUse, err)
+	}
+
+	// The ID form must return the same information for the service worker and UI.
+	code, body = e.call(e.alice, e.s.handlePushSubscribe, http.MethodPost, subscription)
+	if code != http.StatusOK {
+		t.Fatalf("resubscribe Alice: %d %v", code, body)
+	}
+	id := int64(body["id"].(float64))
+	if removed, err := e.cp.DeleteUserPushSubscriptionByEndpoint(ctx, otherTenant.ID, otherUser.UserID, endpoint); err != nil || !removed {
+		t.Fatalf("remove other tenant row: removed=%v err=%v", removed, err)
+	}
+	code, body = e.call(e.alice, e.s.handlePushUnsubscribe, http.MethodPost, map[string]any{"id": id})
+	remaining, present = body["remaining"].(bool)
+	if code != http.StatusOK || !present || remaining {
+		t.Fatalf("last unsubscribe by id = %d %v, want remaining=false", code, body)
+	}
+}
+
 func TestPushSubscribeLimitAndOldEndpointInheritance(t *testing.T) {
 	e := newPushHandlerEnv(t)
 	for i := 0; i < store.MaxPushSubscriptionsPerUser; i++ {

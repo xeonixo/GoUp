@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -147,6 +148,190 @@ func TestPushTargetsSkipBlockedMembersAndFilterAdmins(t *testing.T) {
 	all, _ = cp.ListTenantPushTargets(ctx, tenant.ID, false)
 	if len(all) != 1 || all[0].UserID != admin.UserID {
 		t.Fatalf("blocked member must not receive pushes, got %#v", all)
+	}
+}
+
+func TestPushSubscriptionsAreIndependentAcrossTenants(t *testing.T) {
+	ctx := context.Background()
+	cp, tenantA, adminA, viewerA := newPushTestStore(t)
+	dir := t.TempDir()
+	tenantB, err := cp.CreateTenant(ctx, "push-b", "Push B", filepath.Join(dir, "b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	userB, err := cp.CreateLocalUserForTenant(ctx, tenantB.ID, "user-b", "password-123456", "b@example.com", "User B", "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	endpoint := "https://web.push.apple.com/shared"
+	first, err := cp.UpsertPushSubscription(ctx, pushSub(tenantA.ID, adminA.UserID, endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := cp.UpsertPushSubscription(ctx, pushSub(tenantB.ID, userB.UserID, endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID {
+		t.Fatalf("tenants share one row: %#v and %#v", first, second)
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, tenantA.ID, adminA.UserID); len(items) != 1 || items[0].ID != first.ID {
+		t.Fatalf("tenant A lost its subscription: %#v", items)
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, tenantB.ID, userB.UserID); len(items) != 1 || items[0].ID != second.ID {
+		t.Fatalf("tenant B subscription missing: %#v", items)
+	}
+
+	// A different user in the same tenant takes over only that tenant's row.
+	moved, err := cp.UpsertPushSubscription(ctx, pushSub(tenantA.ID, viewerA.UserID, endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.ID != first.ID || moved.UserID != viewerA.UserID {
+		t.Fatalf("same-tenant takeover did not preserve the row: %#v", moved)
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, tenantA.ID, adminA.UserID); len(items) != 0 {
+		t.Fatalf("previous same-tenant user still has the device: %#v", items)
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, tenantB.ID, userB.UserID); len(items) != 1 || items[0].ID != second.ID {
+		t.Fatalf("same-tenant takeover touched tenant B: %#v", items)
+	}
+
+	// Replacing an endpoint is scoped to the caller's tenant as well.
+	replacement := pushSub(tenantA.ID, viewerA.UserID, "https://web.push.apple.com/replacement")
+	replacement.ReplacesEndpoint = endpoint
+	if _, err := cp.UpsertPushSubscription(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, tenantB.ID, userB.UserID); len(items) != 1 || items[0].Endpoint != endpoint {
+		t.Fatalf("replacement removed tenant B's old endpoint: %#v", items)
+	}
+
+	// A push service 404/410 makes the endpoint unusable for every tenant,
+	// while the replacement endpoint remains registered.
+	if _, err := cp.UpsertPushSubscription(ctx, pushSub(tenantA.ID, viewerA.UserID, endpoint)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cp.DeletePushSubscriptionByID(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, tenantB.ID, userB.UserID); len(items) != 0 {
+		t.Fatalf("gone endpoint remains in tenant B: %#v", items)
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, tenantA.ID, viewerA.UserID); len(items) != 1 || items[0].Endpoint != replacement.Endpoint {
+		t.Fatalf("gone cleanup touched the replacement endpoint: %#v", items)
+	}
+}
+
+func TestPushSubscriptionLegacySchemaMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "controlplane.db")
+	legacy, err := sql.Open("sqlite", sqliteDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statements := []string{
+		controlPlaneSchema,
+		`CREATE TABLE push_subscriptions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL,
+	user_id INTEGER NOT NULL,
+	endpoint TEXT NOT NULL UNIQUE,
+	p256dh_ciphertext TEXT NOT NULL,
+	auth_ciphertext TEXT NOT NULL,
+	user_agent TEXT NOT NULL DEFAULT '',
+	device_label TEXT NOT NULL DEFAULT '',
+	notify_down INTEGER NOT NULL DEFAULT 1,
+	notify_recovery INTEGER NOT NULL DEFAULT 1,
+	notify_degraded INTEGER NOT NULL DEFAULT 1,
+	notify_reminder INTEGER NOT NULL DEFAULT 1,
+	created_at DATETIME NOT NULL,
+	last_success_at DATETIME,
+	last_error TEXT NOT NULL DEFAULT '',
+	last_error_at DATETIME,
+	FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+)`,
+		`INSERT INTO tenants (id, slug, name, db_path, created_at, updated_at) VALUES
+	(1, 'one', 'One', 'one.db', datetime('now'), datetime('now')),
+	(2, 'two', 'Two', 'two.db', datetime('now'), datetime('now'))`,
+		`INSERT INTO users (id, email, display_name, created_at, updated_at) VALUES
+	(1, 'one@example.com', 'One', datetime('now'), datetime('now')),
+	(2, 'two@example.com', 'Two', datetime('now'), datetime('now'))`,
+		`INSERT INTO push_subscriptions (id, tenant_id, user_id, endpoint, p256dh_ciphertext, auth_ciphertext, created_at) VALUES
+	(7, 1, 1, 'https://web.push.apple.com/shared', 'old-p256', 'old-auth', datetime('now')),
+	(8, 2, 2, 'https://web.push.apple.com/other', 'other-p256', 'other-auth', datetime('now'))`,
+		`PRAGMA user_version = 2`,
+	}
+	for _, statement := range statements {
+		if _, err := legacy.ExecContext(ctx, statement); err != nil {
+			legacy.Close()
+			t.Fatalf("legacy setup: %v", err)
+		}
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cp, err := OpenControlPlane(ctx, path)
+	if err != nil {
+		t.Fatalf("open legacy store: %v", err)
+	}
+	if err := cp.ConfigureSecretKey("test-secret-key-for-push-migration"); err != nil {
+		cp.Close()
+		t.Fatal(err)
+	}
+	var id, tenantID, userID int64
+	var endpoint, deviceLabel string
+	if err := cp.db.QueryRowContext(ctx, `SELECT id, tenant_id, user_id, endpoint, device_label FROM push_subscriptions WHERE id = 7`).Scan(&id, &tenantID, &userID, &endpoint, &deviceLabel); err != nil {
+		cp.Close()
+		t.Fatalf("preserved row: %v", err)
+	}
+	if id != 7 || tenantID != 1 || userID != 1 || endpoint != "https://web.push.apple.com/shared" || deviceLabel != "" {
+		cp.Close()
+		t.Fatalf("legacy row changed: id=%d tenant=%d user=%d endpoint=%q label=%q", id, tenantID, userID, endpoint, deviceLabel)
+	}
+
+	second, err := cp.UpsertPushSubscription(ctx, pushSub(2, 2, "https://web.push.apple.com/shared"))
+	if err != nil {
+		cp.Close()
+		t.Fatalf("cross-tenant upsert after migration: %v", err)
+	}
+	if second.ID == 7 {
+		cp.Close()
+		t.Fatal("migration retained the global endpoint uniqueness constraint")
+	}
+	if items, _ := cp.ListUserPushSubscriptions(ctx, 1, 1); len(items) != 1 || items[0].ID != 7 {
+		cp.Close()
+		t.Fatalf("migration/upsert lost original row: %#v", items)
+	}
+	if err := cp.ensurePushTables(ctx); err != nil {
+		cp.Close()
+		t.Fatalf("repeat migration: %v", err)
+	}
+	if err := cp.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := OpenControlPlane(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen migrated store: %v", err)
+	}
+	defer reopened.Close()
+	var count, distinctIDs int
+	if err := reopened.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(DISTINCT id) FROM push_subscriptions`).Scan(&count, &distinctIDs); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 || distinctIDs != 3 {
+		t.Fatalf("rows after repeated migration = %d/%d, want 3/3", count, distinctIDs)
+	}
+	var preserved int
+	if err := reopened.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM push_subscriptions WHERE id IN (7, 8)`).Scan(&preserved); err != nil {
+		t.Fatal(err)
+	}
+	if preserved != 2 {
+		t.Fatalf("legacy ids preserved = %d, want 2", preserved)
 	}
 }
 

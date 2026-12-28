@@ -183,15 +183,37 @@
 
   const deviceItems = () => Array.from(panel.querySelectorAll('[data-push-device]'));
 
-  // The service worker needs the (tenant specific) subscribe URL to re-register after the
-  // push service rotated the subscription ("pushsubscriptionchange").
+  // The service worker needs every tenant's subscribe URL to re-register after the
+  // push service rotated the subscription ("pushsubscriptionchange"). Keep the
+  // configurations separate: one browser subscription can serve several tenants.
   const storeWorkerConfig = async () => {
     try {
       const cache = await caches.open('push-config');
-      await cache.put('/__push-config', new Response(JSON.stringify({
-        subscribeUrl: data.pushSubscribeUrl,
-        keyUrl: data.pushKeyUrl
-      }), { headers: { 'Content-Type': 'application/json' } }));
+      const stored = await cache.match('/__push-config');
+      let configs = [];
+      if (stored) {
+        const saved = await stored.json();
+        configs = Array.isArray(saved) ? saved : [saved];
+      }
+      const current = { subscribeUrl: data.pushSubscribeUrl, keyUrl: data.pushKeyUrl };
+      configs = configs.filter((config) => config && config.subscribeUrl !== current.subscribeUrl);
+      configs.push(current);
+      await cache.put('/__push-config', new Response(JSON.stringify(configs), { headers: { 'Content-Type': 'application/json' } }));
+    } catch (_) {
+    }
+  };
+
+  const removeWorkerConfig = async () => {
+    try {
+      const cache = await caches.open('push-config');
+      const stored = await cache.match('/__push-config');
+      if (!stored) {
+        return;
+      }
+      const saved = await stored.json();
+      const configs = (Array.isArray(saved) ? saved : [saved])
+        .filter((config) => config && config.subscribeUrl !== data.pushSubscribeUrl);
+      await cache.put('/__push-config', new Response(JSON.stringify(configs), { headers: { 'Content-Type': 'application/json' } }));
     } catch (_) {
     }
   };
@@ -286,23 +308,25 @@
       }
       const { publicKey } = await keyResponse.json();
       const options = { userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) };
+      const previous = await reg.pushManager.getSubscription();
       let sub;
       try {
         sub = await reg.pushManager.subscribe(options);
       } catch (err) {
-        // A subscription made with another application server key blocks subscribe().
-        const old = await reg.pushManager.getSubscription();
-        if (!old) {
-          throw err;
-        }
-        await old.unsubscribe();
-        sub = await reg.pushManager.subscribe(options);
+        // Replacing a key requires unsubscribing the old browser subscription.
+        // Never do that implicitly: it may still be registered in another tenant.
+        // The explicit Disable action is the safe way to replace it.
+        throw err;
       }
       const result = await postJSON(data.pushSubscribeUrl, sub.toJSON());
       if (!result.ok) {
-        try {
-          await sub.unsubscribe();
-        } catch (_) {
+        // Clean up only a subscription created by this attempt. An existing
+        // subscription may be the other tenant's only delivery path.
+        if (!previous) {
+          try {
+            await sub.unsubscribe();
+          } catch (_) {
+          }
         }
         setStatus(errorText(result), 'error');
         return;
@@ -318,11 +342,18 @@
     const sub = subscription || (registration ? await registration.pushManager.getSubscription() : null);
     if (sub) {
       const endpoint = sub.endpoint;
-      try {
-        await sub.unsubscribe();
-      } catch (_) {
+      const result = await postJSON(data.pushUnsubscribeUrl, { endpoint });
+      if (!result.ok) {
+        setStatus(errorText(result), 'error');
+        return;
       }
-      await postJSON(data.pushUnsubscribeUrl, { endpoint });
+      if (result.payload.remaining === false) {
+        try {
+          await sub.unsubscribe();
+        } catch (_) {
+        }
+      }
+      await removeWorkerConfig();
     }
     rememberMessage(data.msgDisabled, '');
     setStatus(data.msgDisabled, '');
@@ -347,11 +378,14 @@
       setStatus(errorText(result), 'error');
       return;
     }
-    if (subscription && item.dataset.endpoint === subscription.endpoint) {
-      try {
-        await subscription.unsubscribe();
-      } catch (_) {
+    if (!subscription || item.dataset.endpoint === subscription.endpoint) {
+      if (subscription && result.payload.remaining === false) {
+        try {
+          await subscription.unsubscribe();
+        } catch (_) {
+        }
       }
+      await removeWorkerConfig();
     }
     rememberMessage(data.msgRemoved, '');
     reloadSoon();
@@ -417,7 +451,7 @@
     try {
       const reg = await getRegistration();
       subscription = await reg.pushManager.getSubscription();
-      if (subscription) {
+      if (subscription && deviceItems().some((item) => item.dataset.endpoint === subscription.endpoint)) {
         await storeWorkerConfig();
       }
     } catch (_) {
