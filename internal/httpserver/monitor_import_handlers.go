@@ -140,6 +140,22 @@ func (s *Server) handleMonitorImportConfirm(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Ungültige Importdaten"), http.StatusSeeOther)
 		return
 	}
+	if rawPayload := strings.TrimSpace(r.FormValue("payload")); rawPayload != "" {
+		var rows []map[string]string
+		if err := json.Unmarshal([]byte(rawPayload), &rows); err != nil || len(rows) != count {
+			http.Redirect(w, r, s.tenantAppBase(r)+"?error="+url.QueryEscape("Ungültige Importdaten"), http.StatusSeeOther)
+			return
+		}
+		values := make(url.Values)
+		values.Set("count", strconv.Itoa(count))
+		for i, row := range rows {
+			for key, value := range row {
+				values.Set(key+"_"+strconv.Itoa(i), value)
+			}
+		}
+		r.Form = values
+		r.PostForm = values
+	}
 
 	created, localFallback := 0, 0
 	var firstErr error

@@ -12,6 +12,7 @@ import (
 	"crypto/sha1"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -530,6 +531,42 @@ func TestSmoke(t *testing.T) {
 		u.clickNav(submit) // the preview is a table of fields; opening it checks their names
 		u.checkContrast()
 		u.wait("service worker", `navigator.serviceWorker.controller ? "" : "no active service worker"`)
+	})
+
+	u.step(t, "import 500 edited monitors", func() {
+		records := make([]map[string]any, 500)
+		for i := range records {
+			records[i] = map[string]any{
+				"name": fmt.Sprintf("Imported %03d", i), "group": "Bulk Import", "kind": "https",
+				"target": fmt.Sprintf("http://127.0.0.1:1/%d", i), "interval_seconds": 60, "timeout_seconds": 10,
+				"enabled": i == 0 || i == 499, "tls_mode": "none", "expected_status_code": 200, "expected_text": "ok",
+				"http_method": "POST", "request_headers": "X-Test: value", "request_body": `{"ok":true}`,
+				"json_path": "$.status", "json_path_expected": "ok", "check_mode": "http",
+				"prom_query": "", "prom_expected_value": "", "prom_comparison": "", "grpc_service": "",
+				"notify_on_recovery": true, "retry_count": 2, "retry_interval_seconds": 30,
+				"confirm_after": 1, "remind_every_minutes": 60, "cert_warning_days": 21,
+				"executor_kind": "local", "executor_ref": "",
+			}
+		}
+		raw, err := json.Marshal(map[string]any{"version": 1, "monitors": records})
+		if err != nil {
+			u.t.Fatal(err)
+		}
+		u.open("/smoke/monitors/import")
+		u.fill("#import-paste", string(raw))
+		u.clickNav(submit)
+		u.fill("input[name=name_0]", "Imported 000 edited")
+		u.fill("input[name=group_0]", "Bulk Edited")
+		u.fill("input[name=target_0]", "http://127.0.0.1:1/edited")
+		u.fill("input[name=interval_seconds_0]", "120")
+		u.fill("input[name=timeout_seconds_0]", "20")
+		u.fill("input[name=name_499]", "Imported 499 edited")
+		u.clickNav(`document.querySelector('form[action$="monitors/import/confirm"] button[type=submit]')`)
+		u.waitFor(`document.querySelector(".notice.success")?.textContent.includes("500 monitor(s) imported")`)
+		u.waitFor(card("Imported 000 edited") + ` && ` + card("Imported 499 edited"))
+		detailURL := eval[string](u, card("Imported 000 edited")+`.querySelector(".monitor-detail-link").href`)
+		u.open(detailURL)
+		u.waitFor(`document.body.innerText.includes("Bulk Edited") && document.body.innerText.includes("http://127.0.0.1:1/edited")`)
 	})
 
 	// The browser only sees status codes; errors the server swallows are in its log.
