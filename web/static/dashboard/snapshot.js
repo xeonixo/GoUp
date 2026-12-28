@@ -124,6 +124,9 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
       boardReplaced = boardReplaced || groupReplaced;
       if (groupReplaced) {
         liveSnapshotHashes.boardGroups[group] = hash;
+        // The page no longer matches the last whole board: the next one must be applied even if
+        // it is identical to that one (the group changed back while the connection was down).
+        liveSnapshotHashes.board = '';
       }
     });
   }

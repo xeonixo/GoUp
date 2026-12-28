@@ -6,45 +6,37 @@
     }
 
     form.addEventListener('submit', (event) => {
-      if (event.defaultPrevented || form.dataset.compacted === 'true') {
-        return;
-      }
       const count = Number(form.querySelector('input[name="count"]')?.value || 0);
-      if (!Number.isInteger(count) || count <= 0 || count > 500) {
+      if (event.defaultPrevented || !Number.isInteger(count) || count <= 0 || count > 500) {
         return;
       }
       event.preventDefault();
 
       const rows = Array.from({ length: count }, () => ({}));
-      const compactedNames = new Set();
       for (const [name, value] of new FormData(form).entries()) {
         const match = /^(.+)_(\d+)$/.exec(name);
-        if (!match) {
-          continue;
+        const row = match && rows[Number(match[2])];
+        if (row && !(match[1] in row)) {
+          row[match[1]] = String(value);
         }
-        const index = Number(match[2]);
-        if (index < 0 || index >= count) {
-          continue;
-        }
-        const key = match[1];
-        if (!(key in rows[index])) {
-          rows[index][key] = String(value);
-        }
-        compactedNames.add(name);
       }
 
-      Array.from(form.elements).forEach((field) => {
-        if (field instanceof Element && compactedNames.has(field.getAttribute('name'))) {
-          field.removeAttribute('name');
-        }
+      // Send a separate form: the preview keeps its fields, so going back and submitting again
+      // sends the edits made then.
+      const compact = document.createElement('form');
+      compact.method = 'post';
+      compact.action = form.action;
+      compact.hidden = true;
+      Object.entries({ count, payload: JSON.stringify(rows) }).forEach(([name, value]) => {
+        const field = document.createElement('input');
+        field.type = 'hidden';
+        field.name = name;
+        field.value = String(value);
+        compact.append(field);
       });
-      const payload = document.createElement('input');
-      payload.type = 'hidden';
-      payload.name = 'payload';
-      payload.value = JSON.stringify(rows);
-      form.appendChild(payload);
-      form.dataset.compacted = 'true';
-      HTMLFormElement.prototype.submit.call(form);
+      document.body.append(compact);
+      compact.submit();
+      compact.remove();
     });
   });
 })();
