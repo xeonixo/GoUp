@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -296,6 +297,12 @@ func TestCheckSettingsHashAcrossMonitorLoadingPaths(t *testing.T) {
 				id, err := st.CreateMonitor(ctx, params)
 				if err != nil {
 					t.Fatalf("create monitor: %v", err)
+				}
+				if strings.HasPrefix(params.Name, "https-whitespace") {
+					// Older versions stored the kind as it was sent.
+					if _, err := st.db.ExecContext(ctx, `UPDATE monitors SET kind = ' https ' WHERE id = ?`, id); err != nil {
+						t.Fatal(err)
+					}
 				}
 				assigned, err := st.ListMonitorsByExecutor(ctx, params.ExecutorKind, params.ExecutorRef)
 				if err != nil {

@@ -103,7 +103,7 @@
           <span class="monitor-latency" title="{{.LastLatency}}">{{.LastLatency}}</span>
           <span class="monitor-uptime">{{.UptimeShort}}</span>
           <div class="monitor-header-right">
-            {{if and $.CanWrite (ne .ExecutorKind "remote")}}
+            {{if and $.CanWrite .Enabled (ne .ExecutorKind "remote")}}
             <button
               class="monitor-cycle-indicator monitor-cycle-trigger"
               type="button"
@@ -118,7 +118,7 @@
             <details class="action-menu">
               <summary class="action-menu-trigger" aria-label="{{printf (index $.Translations "dashboard.monitor.actions_aria") .Name}}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary>
               <div class="action-menu-list">
-                {{if ne .ExecutorKind "remote"}}
+                {{if and .Enabled (ne .ExecutorKind "remote")}}
                 <form method="post" action="{{$.AppBase}}monitors/check-now" class="action-menu-form js-async-action monitor-check-now-menu">
                   <input type="hidden" name="id" value="{{.ID}}">
                   <button class="action-menu-item" type="submit">{{template "icon_refresh"}}<span>{{index $.Translations "dashboard.monitor.check_now"}}</span></button>

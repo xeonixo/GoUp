@@ -26,7 +26,7 @@ curl -H "Authorization: Bearer $GOUP_TOKEN" \
 | `DELETE /monitors/{id}` | Delete a monitor (`204`) |
 | `GET /monitors/{id}/incidents?limit=50&before={incidentID}` | Incidents, newest first (default 50, at most 500). For the next page, pass the `id` of the last incident as `before`; an empty list is the end. |
 | `GET /monitors/{id}/results?limit=100` | Latest results, newest first (at most 500) |
-| `POST /monitors/{id}/check-now` | Run one check now and store the result (not for remote-node monitors) |
+| `POST /monitors/{id}/check-now` | Run one check now and store the result (`409` for remote-node and paused monitors) |
 
 Create a monitor:
 

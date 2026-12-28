@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -91,5 +92,13 @@ func TestCheckNowAnnouncesTheOutage(t *testing.T) {
 	}
 	if snapshot.Monitor.AnnouncedStatus != monitor.StatusDown {
 		t.Fatalf("announced status = %q, want down", snapshot.Monitor.AnnouncedStatus)
+	}
+
+	// Results of a paused monitor are not stored, so the check must not claim success.
+	if err := st.SetMonitorEnabled(ctx, id, false); err != nil {
+		t.Fatalf("pause monitor: %v", err)
+	}
+	if _, err := s.runMonitorCheckNow(ctx, st, tenant.ID, id); !errors.Is(err, errMonitorPaused) {
+		t.Fatalf("check now on a paused monitor: err = %v, want errMonitorPaused", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -121,6 +122,11 @@ type Monitor struct {
 }
 
 func (m Monitor) CheckSettingsHash() string {
+	// The loading paths trim these fields differently; stray spaces must not make the hashes differ.
+	m.ExecutorKind = strings.TrimSpace(m.ExecutorKind)
+	m.ExecutorRef = strings.TrimSpace(m.ExecutorRef)
+	m.Kind = Kind(strings.TrimSpace(string(m.Kind)))
+	m.TLSMode = TLSMode(strings.TrimSpace(string(m.TLSMode)))
 	settings := struct {
 		ExecutorKind       string        `json:"executor_kind"`
 		ExecutorRef        string        `json:"executor_ref"`

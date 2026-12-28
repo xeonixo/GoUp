@@ -296,7 +296,7 @@ func (s *Server) handleCheckMonitorNow(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			http.Error(w, "monitor not found", http.StatusNotFound)
-		case errors.Is(err, errRemoteCheckDisabled):
+		case errors.Is(err, errRemoteCheckDisabled), errors.Is(err, errMonitorPaused):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, errUnsupportedMonitorKind):
 			http.Error(w, err.Error(), http.StatusBadRequest)

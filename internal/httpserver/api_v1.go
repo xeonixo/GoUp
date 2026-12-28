@@ -536,7 +536,7 @@ func (s *Server) handleAPIV1CheckMonitorNow(w http.ResponseWriter, r *http.Reque
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			writeAPIError(w, http.StatusNotFound, "monitor not found")
-		case errors.Is(err, errRemoteCheckDisabled):
+		case errors.Is(err, errRemoteCheckDisabled), errors.Is(err, errMonitorPaused):
 			writeAPIError(w, http.StatusConflict, err.Error())
 		case errors.Is(err, errUnsupportedMonitorKind):
 			writeAPIError(w, http.StatusBadRequest, err.Error())
@@ -567,6 +567,7 @@ func (s *Server) monitorCheckTenantID(r *http.Request) int64 {
 
 var (
 	errRemoteCheckDisabled    = errors.New("manual checks are disabled for remote-node monitors")
+	errMonitorPaused          = errors.New("monitor is paused")
 	errUnsupportedMonitorKind = errors.New("monitor kind is not supported")
 )
 
@@ -577,6 +578,9 @@ func (s *Server) runMonitorCheckNow(ctx context.Context, appStore *store.Store, 
 	}
 	if strings.EqualFold(strings.TrimSpace(snap.Monitor.ExecutorKind), "remote") {
 		return monitor.Result{}, errRemoteCheckDisabled
+	}
+	if !snap.Monitor.Enabled {
+		return monitor.Result{}, errMonitorPaused // its results are not stored
 	}
 	checker, ok := checkerForMonitorKind(snap.Monitor.Kind)
 	if !ok {
