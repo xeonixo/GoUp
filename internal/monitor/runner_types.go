@@ -48,7 +48,8 @@ type MaintenanceChecker interface {
 }
 
 // DeliveredNotificationChecker is optionally implemented by stores that can tell whether a
-// notification for a monitor and endpoint was already delivered after a given time. The
+// notification for a monitor and endpoint was already delivered after a given time. Zero
+// endpointID and an empty eventType together match every endpoint and event type. The
 // dispatcher uses it to keep the retry queue in order: a stale transition is never delivered
 // after a newer message has already reached the channel (e.g. a recovery that went out while
 // the original DOWN alert was still queued for retry).

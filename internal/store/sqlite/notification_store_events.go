@@ -57,19 +57,24 @@ INSERT INTO notification_events (
 }
 
 // HasDeliveredNotificationSince reports whether a notification for the given monitor and
-// endpoint was delivered after the given time. It backs the retry ordering guard: a queued
-// transition must not be sent after a newer message has already reached the channel.
+// endpoint was delivered after the given time. Zero endpointID and an empty eventType together
+// match every endpoint and event type. Suppressed events are not deliveries.
 func (s *Store) HasDeliveredNotificationSince(ctx context.Context, monitorID, endpointID int64, eventType string, after time.Time) (bool, error) {
 	eventType = strings.TrimSpace(eventType)
-	if monitorID <= 0 || endpointID <= 0 || eventType == "" {
+	if monitorID <= 0 || endpointID < 0 || (endpointID == 0) != (eventType == "") {
 		return false, fmt.Errorf("invalid delivered-notification query")
 	}
-	var count int
-	err := s.db.QueryRowContext(ctx, `
+	query := `
 SELECT COUNT(1) FROM notification_events
-WHERE monitor_id = ? AND endpoint_id = ? AND event_type = ?
-  AND delivered_at IS NOT NULL AND delivered_at > ?
-`, monitorID, endpointID, eventType, after.UTC()).Scan(&count)
+WHERE monitor_id = ? AND delivered_at IS NOT NULL AND delivered_at > ? AND suppressed = 0
+`
+	args := []any{monitorID, after.UTC()}
+	if endpointID > 0 {
+		query += " AND endpoint_id = ? AND event_type = ?"
+		args = append(args, endpointID, eventType)
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&count)
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return false, nil

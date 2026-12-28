@@ -321,3 +321,189 @@ WHERE status = 'pending'`, time.Now().UTC().Add(-time.Minute)); err != nil {
 		t.Fatalf("deliveries after channel recovery = %d, want three", len(captured))
 	}
 }
+
+type multiChannelRetryNotifier struct {
+	*retryIntegrationNotifier
+	eventType string
+}
+
+func (n *multiChannelRetryNotifier) EventType() string { return n.eventType }
+
+func TestDroppedQueuedAlertPreservesDeliveryToAnotherChannel(t *testing.T) {
+	for _, suppression := range []string{"mute", "maintenance", "pause"} {
+		for _, recovered := range []bool{false, true} {
+			name := suppression + "/still-down"
+			if recovered {
+				name = suppression + "/recovered"
+			}
+			t.Run(name, func(t *testing.T) {
+				ctx := context.Background()
+				st, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))
+				if err != nil {
+					t.Fatalf("open store: %v", err)
+				}
+				t.Cleanup(func() { st.Close() })
+
+				matrixEndpoint, err := st.EnsureSystemNotificationEndpoint(ctx, "matrix", "multi-channel-matrix", `{}`, true)
+				if err != nil {
+					t.Fatalf("create matrix endpoint: %v", err)
+				}
+				emailEndpoint, err := st.EnsureSystemNotificationEndpoint(ctx, "email", "multi-channel-email", `{}`, true)
+				if err != nil {
+					t.Fatalf("create email endpoint: %v", err)
+				}
+				matrix := &multiChannelRetryNotifier{
+					retryIntegrationNotifier: &retryIntegrationNotifier{endpointID: matrixEndpoint},
+					eventType:                "status_transition",
+				}
+				email := &multiChannelRetryNotifier{
+					retryIntegrationNotifier: &retryIntegrationNotifier{endpointID: emailEndpoint, fail: true},
+					eventType:                "status_transition_email",
+				}
+				dispatcher := monitor.NewDispatcher(nil, st, matrix, email)
+				dispatcher.SetLockNamespace(t.Name())
+
+				id, err := st.CreateMonitor(ctx, CreateMonitorParams{
+					Name: "multi-channel", Kind: monitor.KindTCP, Target: "127.0.0.1:1",
+					Interval: time.Minute, Timeout: time.Second, Enabled: true, NotifyOnRecovery: true,
+				})
+				if err != nil {
+					t.Fatalf("create monitor: %v", err)
+				}
+				started := time.Now().UTC()
+				if err := st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, CheckedAt: started.Add(-time.Minute), Status: monitor.StatusUp}); err != nil {
+					t.Fatalf("save baseline: %v", err)
+				}
+				if err := st.SetMonitorAnnouncedStatus(ctx, id, monitor.StatusUp); err != nil {
+					t.Fatalf("announce baseline: %v", err)
+				}
+				snapshot, err := st.GetMonitorSnapshot(ctx, id)
+				if err != nil {
+					t.Fatalf("load baseline: %v", err)
+				}
+				if !dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started, Status: monitor.StatusDown}) {
+					t.Fatal("process initial down")
+				}
+				if captured := matrix.captured(); len(captured) != 1 || captured[0].Current != monitor.StatusDown {
+					t.Fatalf("initial matrix deliveries = %+v, want one down", captured)
+				}
+				if captured := email.captured(); len(captured) != 1 {
+					t.Fatalf("initial email attempts = %d, want one", len(captured))
+				}
+
+				now := time.Now().UTC()
+				var windowID int64
+				switch suppression {
+				case "mute":
+					until := now.Add(time.Hour)
+					if _, err := st.SetMonitorsMutedUntil(ctx, []int64{id}, &until); err != nil {
+						t.Fatalf("mute monitor: %v", err)
+					}
+				case "maintenance":
+					windowID, err = st.CreateMaintenanceWindow(ctx, monitor.MaintenanceWindow{
+						Title: "multi-channel retry", StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour),
+						Scope: monitor.MaintenanceScopeMonitors, MonitorIDs: []int64{id},
+					})
+					if err != nil {
+						t.Fatalf("create maintenance window: %v", err)
+					}
+				case "pause":
+					if err := st.SetMonitorEnabled(ctx, id, false); err != nil {
+						t.Fatalf("pause monitor: %v", err)
+					}
+				}
+				if _, err := st.db.ExecContext(ctx, `UPDATE notification_retries SET next_attempt_at = ? WHERE status = 'pending'`, now.Add(-time.Minute)); err != nil {
+					t.Fatalf("make retry due: %v", err)
+				}
+				runMultiChannelRetryUntilDropped(t, ctx, st, dispatcher)
+
+				if recovered && suppression != "pause" {
+					snapshot, err = st.GetMonitorSnapshot(ctx, id)
+					if err != nil {
+						t.Fatalf("load suppressed recovery: %v", err)
+					}
+					if !dispatcher.ProcessResult(ctx, snapshot, monitor.Result{MonitorID: id, CheckedAt: started.Add(time.Minute), Status: monitor.StatusUp}) {
+						t.Fatal("process recovery during suppression")
+					}
+				}
+
+				switch suppression {
+				case "mute":
+					if _, err := st.SetMonitorsMutedUntil(ctx, []int64{id}, nil); err != nil {
+						t.Fatalf("unmute monitor: %v", err)
+					}
+				case "maintenance":
+					if err := st.DeleteMaintenanceWindow(ctx, windowID); err != nil {
+						t.Fatalf("end maintenance window: %v", err)
+					}
+				case "pause":
+					if err := st.SetMonitorEnabled(ctx, id, true); err != nil {
+						t.Fatalf("resume monitor: %v", err)
+					}
+				}
+
+				finalStatus := monitor.StatusDown
+				if recovered {
+					finalStatus = monitor.StatusUp
+				}
+				for attempt := 2; attempt <= 3; attempt++ {
+					snapshot, err = st.GetMonitorSnapshot(ctx, id)
+					if err != nil {
+						t.Fatalf("load final result: %v", err)
+					}
+					if !dispatcher.ProcessResult(ctx, snapshot, monitor.Result{
+						MonitorID: id, CheckedAt: started.Add(time.Duration(attempt) * time.Minute), Status: finalStatus,
+					}) {
+						t.Fatal("process final result")
+					}
+				}
+
+				want := 1
+				if recovered {
+					want = 2
+				}
+				captured := matrix.captured()
+				if len(captured) != want {
+					t.Fatalf("matrix deliveries = %+v, want %d (initial down and no duplicate outage/recovery)", captured, want)
+				}
+				if recovered {
+					if captured[1].Previous != monitor.StatusDown || captured[1].Current != monitor.StatusUp {
+						t.Fatalf("recovery delivery = %+v, want down to up", captured[1])
+					}
+					if suppression != "pause" && !captured[1].CatchUp {
+						t.Fatalf("recovery after %s was not a catch-up: %+v", suppression, captured[1])
+					}
+				}
+			})
+		}
+	}
+}
+
+func runMultiChannelRetryUntilDropped(t *testing.T, ctx context.Context, st *Store, dispatcher *monitor.Dispatcher) {
+	t.Helper()
+	retryCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		dispatcher.RunRetries(retryCtx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var status string
+		if err := st.db.QueryRowContext(ctx, `SELECT status FROM notification_retries ORDER BY id DESC LIMIT 1`).Scan(&status); err != nil {
+			t.Fatalf("load retry status: %v", err)
+		}
+		if status == "superseded" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("retry status = %q, want superseded", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

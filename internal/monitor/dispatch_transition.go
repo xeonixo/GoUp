@@ -13,18 +13,16 @@ func (d *Dispatcher) evaluateTransition(ctx context.Context, snapshot Snapshot, 
 		return transition, ok, true
 	}
 	statuses, err := d.store.RecentMonitorStatuses(ctx, snapshot.Monitor.ID, snapshot.Monitor.ConfirmAfter+1)
-	if !resultStored {
-		statuses = append([]Status{result.Status}, statuses...)
-	}
 	if err != nil {
 		d.logger.Warn("load recent monitor statuses failed", "monitor_id", snapshot.Monitor.ID, "error", err)
-		if !resultStored {
-			return Transition{}, false, false
+		if resultStored {
+			transition, ok = buildTransition(snapshot, announced, result)
+			return transition, ok, true
 		}
-		transition, ok = buildTransition(snapshot, announced, result)
-		return transition, ok, true
+		statuses = nil
 	}
 	if !resultStored {
+		statuses = append([]Status{result.Status}, statuses...)
 		streak := 0
 		if isFailureStatus(result.Status) {
 			streak = consecutiveFailures(statuses)
