@@ -247,11 +247,7 @@ func lookupDNSRawRR(ctx context.Context, host string, qtype uint16, preferredSer
 		attemptsPerServer = 2
 		totalAttempts = 2
 	}
-	// Divide the absolute check budget across all tries so a blackholed server
-	// cannot starve the others; one server gets a retransmission for a lost packet.
-	// Equal shares avoid an arbitrary short cap that could fail a slow but working
-	// resolver, while the absolute deadline still bounds the whole lookup.
-	perTry := timeout / time.Duration(totalAttempts)
+	attemptsLeft := totalAttempts
 
 	var lastErr error
 	var empty *dnsRawAnswer
@@ -261,6 +257,15 @@ serverLoop:
 		question.SetQuestion(qname, qtype)
 		question.RecursionDesired = true
 		for attempt := 0; attempt < attemptsPerServer; attempt++ {
+			// Give every remaining try an equal share of the time left. Fast
+			// failures roll their unused budget forward instead of making a slow
+			// but working server fail, and no try can starve the remaining servers.
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return dnsRawAnswer{}, context.DeadlineExceeded
+			}
+			perTry := remaining / time.Duration(attemptsLeft)
+			attemptsLeft--
 			response, exchangeErr := dnsExchange(ctx, server, question, perTry)
 			if exchangeErr != nil {
 				lastErr = exchangeErr

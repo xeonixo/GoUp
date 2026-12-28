@@ -805,3 +805,30 @@ func TestLookupDNSRawRRAllowsSlowAnswerWithinAttemptBudget(t *testing.T) {
 		t.Fatalf("slow answer inside the per-try budget failed: %v", err)
 	}
 }
+
+func TestLookupDNSRawRRUsesUnusedBudgetForSlowServer(t *testing.T) {
+	failureAddr, stopFailure := startDNSWireServer(t, func(w mdns.ResponseWriter, r *mdns.Msg) {
+		response := new(mdns.Msg)
+		response.SetReply(r)
+		response.Rcode = mdns.RcodeServerFailure
+		_ = w.WriteMsg(response)
+	})
+	defer stopFailure()
+	slowAddr, stopSlow := startDNSWireServer(t, func(w mdns.ResponseWriter, r *mdns.Msg) {
+		time.Sleep(700 * time.Millisecond)
+		writeDNSRawTestAnswer(w, r)
+	})
+	defer stopSlow()
+
+	originalResolvers := dnsResolverServersFn
+	dnsResolverServersFn = func(string) ([]string, error) {
+		return []string{failureAddr, slowAddr}, nil
+	}
+	defer func() { dnsResolverServersFn = originalResolvers }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, _, err := lookupDNSCAA(ctx, "service.example.test", "", time.Second); err != nil {
+		t.Fatalf("unused budget from the fast failure was not available to the slow server: %v", err)
+	}
+}
