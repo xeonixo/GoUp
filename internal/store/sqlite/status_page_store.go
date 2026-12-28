@@ -355,8 +355,8 @@ ORDER BY sp.sort_order ASC, sp.monitor_id ASC
 	return items, nil
 }
 
-// ListStatusPageIncidents returns recent incidents for the selected status-page monitors.
-// Cause and target fields are never included.
+// ListStatusPageIncidents returns open incidents and recent resolved incidents for the selected
+// status-page monitors. Cause and target fields are never included.
 func (s *Store) ListStatusPageIncidents(ctx context.Context, monitorIDs []int64, limit int) ([]StatusPageIncident, error) {
 	if limit <= 0 {
 		limit = statusPageIncidentDefaultLimit
@@ -365,9 +365,14 @@ func (s *Store) ListStatusPageIncidents(ctx context.Context, monitorIDs []int64,
 		return []StatusPageIncident{}, nil
 	}
 	placeholders := make([]string, len(monitorIDs))
-	args := make([]any, 0, len(monitorIDs)+1)
-	for i, id := range monitorIDs {
+	args := make([]any, 0, 2*len(monitorIDs)+1)
+	for i := range monitorIDs {
 		placeholders[i] = "?"
+	}
+	for _, id := range monitorIDs {
+		args = append(args, id)
+	}
+	for _, id := range monitorIDs {
 		args = append(args, id)
 	}
 	args = append(args, limit)
@@ -380,8 +385,18 @@ FROM incidents i
 JOIN monitors m ON m.id = i.monitor_id
 LEFT JOIN status_page_monitors sp ON sp.monitor_id = i.monitor_id
 WHERE i.monitor_id IN (`+strings.Join(placeholders, ",")+`)
+  AND (
+      i.resolved_at IS NULL
+      OR i.id IN (
+          SELECT recent.id
+          FROM incidents recent
+          WHERE recent.monitor_id IN (`+strings.Join(placeholders, ",")+`)
+            AND recent.resolved_at IS NOT NULL
+          ORDER BY recent.started_at DESC, recent.id DESC
+          LIMIT ?
+      )
+  )
 ORDER BY i.started_at DESC, i.id DESC
-LIMIT ?
 `, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list status page incidents: %w", err)
