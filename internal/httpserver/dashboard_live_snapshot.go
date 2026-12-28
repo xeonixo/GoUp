@@ -38,14 +38,11 @@ func parseDashboardLiveRequestedParts(raw string) map[string]struct{} {
 	return parts
 }
 
-func parseDashboardLiveRequestedBoardGroups(raw string) []string {
-	if raw == "" {
-		return nil
-	}
-	groups := make([]string, 0, 8)
+func parseDashboardLiveRequestedBoardGroups(rawValues ...string) []string {
+	groups := make([]string, 0, len(rawValues))
 	seen := make(map[string]struct{})
-	for _, item := range strings.Split(raw, ",") {
-		group := strings.TrimSpace(item)
+	for _, raw := range rawValues {
+		group := strings.TrimSpace(raw)
 		if group == "" {
 			continue
 		}
@@ -54,9 +51,6 @@ func parseDashboardLiveRequestedBoardGroups(raw string) []string {
 		}
 		seen[group] = struct{}{}
 		groups = append(groups, group)
-		if len(groups) >= 64 {
-			break
-		}
 	}
 	if len(groups) == 0 {
 		return nil
@@ -96,7 +90,8 @@ func filterDashboardLiveSnapshotParts(snapshot dashboardLiveSnapshotResponse, pa
 }
 
 func filterDashboardLiveSnapshotBoardGroups(snapshot dashboardLiveSnapshotResponse, groups []string) dashboardLiveSnapshotResponse {
-	if len(groups) == 0 {
+	const groupLimit = 64
+	if len(groups) == 0 || len(groups) > groupLimit {
 		return snapshot
 	}
 	if len(snapshot.BoardGroupsHTML) == 0 {
@@ -118,7 +113,11 @@ func filterDashboardLiveSnapshotBoardGroups(snapshot dashboardLiveSnapshotRespon
 		filteredHashes[group] = hash
 	}
 
+	if len(filteredHTML) != len(groups) {
+		return snapshot
+	}
 	snapshot.BoardHTML = ""
+	snapshot.BoardHash = ""
 	snapshot.BoardGroupsHTML = filteredHTML
 	snapshot.BoardGroupsHash = filteredHashes
 	return snapshot

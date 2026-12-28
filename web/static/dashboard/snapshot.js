@@ -12,6 +12,7 @@ import {
 const liveSnapshotHashes = {
   stats: '',
   board: '',
+  boardGroups: {},
   stateEvents: '',
   notificationEvents: '',
   groupOptions: ''
@@ -68,7 +69,7 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
     snapshotURL.searchParams.set('parts', uniqueParts.join(','));
   }
   if (uniqueParts.includes('board') && uniqueBoardGroups.length > 0) {
-    snapshotURL.searchParams.set('board_groups', uniqueBoardGroups.join(','));
+    uniqueBoardGroups.forEach((group) => snapshotURL.searchParams.append('board_groups', group));
   }
 
   const response = await fetch(snapshotURL.toString(), {
@@ -102,15 +103,29 @@ export async function applyLiveSnapshot(requestedParts = [], requestedBoardGroup
     updates.push(replaceSectionByID('dashboard-live-stats', payload.stats_html));
     liveSnapshotHashes.stats = payload.stats_hash;
   }
-  if (typeof payload.board_hash === 'string' && payload.board_hash !== liveSnapshotHashes.board) {
+  if (typeof payload.board_hash === 'string' && payload.board_html) {
     // Only the whole board says in which order the groups are and which ones are gone.
-    if (payload.board_html) {
+    if (payload.board_hash !== liveSnapshotHashes.board) {
       boardReplaced = patchBoardSection(payload.board_html);
-    } else {
-      boardReplaced = patchBoardGroups(payload.board_groups_html);
+      updates.push(boardReplaced);
+      if (boardReplaced) {
+        liveSnapshotHashes.board = payload.board_hash;
+        liveSnapshotHashes.boardGroups = { ...payload.board_groups_hash };
+      }
     }
-    updates.push(boardReplaced);
-    liveSnapshotHashes.board = payload.board_hash;
+  } else if (payload.board_groups_html && typeof payload.board_groups_html === 'object' && payload.board_groups_hash && typeof payload.board_groups_hash === 'object') {
+    Object.entries(payload.board_groups_html).forEach(([group, html]) => {
+      const hash = payload.board_groups_hash[group];
+      if (typeof hash !== 'string' || hash === liveSnapshotHashes.boardGroups[group]) {
+        return;
+      }
+      const groupReplaced = patchBoardGroups({ [group]: html });
+      updates.push(groupReplaced);
+      boardReplaced = boardReplaced || groupReplaced;
+      if (groupReplaced) {
+        liveSnapshotHashes.boardGroups[group] = hash;
+      }
+    });
   }
   if (typeof payload.state_events_hash === 'string' && payload.state_events_hash !== liveSnapshotHashes.stateEvents) {
     updates.push(replaceSectionByID('dashboard-live-state-events', payload.state_events_html));

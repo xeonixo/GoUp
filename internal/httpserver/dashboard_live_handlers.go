@@ -35,7 +35,7 @@ func (s *Server) handleDashboardLiveSnapshot(w http.ResponseWriter, r *http.Requ
 	}
 
 	parts := parseDashboardLiveRequestedParts(strings.TrimSpace(r.URL.Query().Get("parts")))
-	boardGroups := parseDashboardLiveRequestedBoardGroups(strings.TrimSpace(r.URL.Query().Get("board_groups")))
+	boardGroups := parseDashboardLiveRequestedBoardGroups(r.URL.Query()["board_groups"]...)
 	if len(parts) > 0 {
 		snapshot = filterDashboardLiveSnapshotParts(snapshot, parts)
 	}

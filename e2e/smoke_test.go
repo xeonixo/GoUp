@@ -161,6 +161,7 @@ func TestSmoke(t *testing.T) {
 		u.fill("#monitor-http-port", targetURL.Port())
 		u.fill("#monitor-http-path", "/health")
 		u.fill("#monitor-name", "Smoke HTTP")
+		u.fill("#monitor-group", "Web, Production")
 
 		down.Store(true)
 		u.click(`document.getElementById("monitor-test")`)
@@ -315,6 +316,7 @@ func TestSmoke(t *testing.T) {
 		u.click(`document.getElementById("open-create-monitor")`)
 		u.click(`document.querySelector("#monitor-kind-rail input[value=heartbeat]").closest("label")`)
 		u.fill("#monitor-name", "Smoke Job")
+		u.fill("#monitor-group", "Web, Production")
 		u.clickNav(`document.getElementById("monitor-submit")`)
 		u.noError()
 		ping := eval[string](u, `document.getElementById("heartbeat-url")?.value || ""`)
