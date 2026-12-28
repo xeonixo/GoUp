@@ -898,6 +898,97 @@ func TestHTTPSRedirectPolicyViolationKeepsTLSMetadata(t *testing.T) {
 	})
 }
 
+func TestHTTPSCheckerRedirectUsesEarliestCertificate(t *testing.T) {
+	earlyCert, earlyExpiry := mailTestCertificateExpiringIn(t, 5*24*time.Hour)
+	lateCert, _ := mailTestCertificateExpiringIn(t, 30*24*time.Hour)
+	start := func(cert tls.Certificate, handler http.Handler) *httptest.Server {
+		t.Helper()
+		srv := httptest.NewUnstartedServer(handler)
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	final := start(lateCert, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	initial := start(earlyCert, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, final.URL, http.StatusFound)
+	}))
+
+	result := HTTPSChecker{}.Check(context.Background(), Monitor{
+		Target: initial.URL, Timeout: 2 * time.Second, TLSMode: TLSModeTLSInsecure,
+		CertWarningDays: 7,
+	})
+	if result.Status != StatusDegraded || !strings.Contains(result.Message, "certificate expires") {
+		t.Fatalf("the earliest redirect certificate must control the warning: %s %q", result.Status, result.Message)
+	}
+	if result.TLSNotAfter == nil || !result.TLSNotAfter.Equal(earlyExpiry) {
+		t.Fatalf("TLSNotAfter = %v, want initial hop expiry %s", result.TLSNotAfter, earlyExpiry)
+	}
+}
+
+func TestHTTPSTLSOnlyDoesNotFollowRedirects(t *testing.T) {
+	start := func(cert tls.Certificate, handler http.Handler) *httptest.Server {
+		t.Helper()
+		srv := httptest.NewUnstartedServer(handler)
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	t.Run("HTTPS redirect", func(t *testing.T) {
+		initialCert, initialExpiry := mailTestCertificateExpiringIn(t, 30*24*time.Hour)
+		finalCert, _ := mailTestCertificateExpiringIn(t, 60*24*time.Hour)
+		var finalHits atomic.Int32
+		final := start(finalCert, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			finalHits.Add(1)
+			_, _ = w.Write([]byte("final"))
+		}))
+		initial := start(initialCert, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, final.URL, http.StatusFound)
+		}))
+
+		result := HTTPSChecker{}.Check(context.Background(), Monitor{
+			Target: initial.URL, Timeout: 2 * time.Second,
+			TLSMode: TLSModeTLSInsecure, CheckMode: CheckModeTLS,
+		})
+		if result.Status != StatusUp || !strings.Contains(result.Message, "TLS ok") {
+			t.Fatalf("TLS-only must evaluate the configured host: %s %q", result.Status, result.Message)
+		}
+		if finalHits.Load() != 0 {
+			t.Fatal("TLS-only followed an HTTPS redirect")
+		}
+		if result.TLSNotAfter == nil || !result.TLSNotAfter.Equal(initialExpiry) {
+			t.Fatalf("TLSNotAfter = %v, want configured host expiry %s", result.TLSNotAfter, initialExpiry)
+		}
+	})
+
+	t.Run("HTTP downgrade", func(t *testing.T) {
+		cert, expiry := mailTestCertificateExpiringIn(t, 30*24*time.Hour)
+		plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("plain"))
+		}))
+		defer plain.Close()
+		initial := start(cert, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, plain.URL, http.StatusFound)
+		}))
+
+		result := HTTPSChecker{}.Check(context.Background(), Monitor{
+			Target: initial.URL, Timeout: 2 * time.Second,
+			TLSMode: TLSModeTLSInsecure, CheckMode: CheckModeTLS,
+		})
+		if result.Status != StatusUp || !strings.Contains(result.Message, "TLS ok") {
+			t.Fatalf("a redirect must not invalidate the configured host certificate: %s %q", result.Status, result.Message)
+		}
+		if result.TLSNotAfter == nil || !result.TLSNotAfter.Equal(expiry) {
+			t.Fatalf("TLSNotAfter = %v, want configured host expiry %s", result.TLSNotAfter, expiry)
+		}
+	})
+}
+
 // TestHTTPSTLSOnlyIgnoresHTTPFailures pins the CheckMode tls contract (https_assert.go): HTTP
 // status and body semantics are ignored, so a final 3xx, an oversized body or a failing body read
 // still report the certificate's health. The same servers stay Down in HTTP mode.

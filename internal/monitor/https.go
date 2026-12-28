@@ -218,10 +218,22 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 		return dialContext(ctx, dialNetwork, addr)
 	}
 	lastStatusCode := 0
+	var earliestTLS *tls.ConnectionState
 	client := &http.Client{
-		Timeout:   attemptTimeout,
-		Transport: recordHTTPRoundTripStatus(transport, &lastStatusCode),
+		Timeout: attemptTimeout,
+		Transport: recordHTTPRoundTripStatus(transport, &lastStatusCode, func(resp *http.Response) {
+			if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+				return
+			}
+			if earliestTLS == nil || resp.TLS.PeerCertificates[0].NotAfter.Before(earliestTLS.PeerCertificates[0].NotAfter) {
+				state := *resp.TLS
+				earliestTLS = &state
+			}
+		}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if tlsOnly {
+				return http.ErrUseLastResponse
+			}
 			if item.ExpectedStatusCode != nil && *item.ExpectedStatusCode >= 300 && *item.ExpectedStatusCode < 400 {
 				return http.ErrUseLastResponse
 			}
@@ -230,6 +242,7 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 	}
 
 	resp, err := client.Do(req)
+	captureHTTPSTLSState(&attempt.result, earliestTLS, verifyCertificate)
 	if err != nil {
 		// CheckRedirect refuses a hop (HTTPS to HTTP downgrade, more than five hops), but Go
 		// still returns the previous response together with the error. Keep its status and
@@ -237,7 +250,6 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 		// dual aggregate needs.
 		if resp != nil {
 			attempt.result.HTTPStatusCode = &resp.StatusCode
-			captureHTTPSResponseTLS(&attempt.result, resp, verifyCertificate)
 			// Per the http.Client.Do contract the response body that accompanies a
 			// CheckRedirect error is already closed; nothing to release here.
 		}
@@ -256,10 +268,6 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 	}
 	defer resp.Body.Close()
 	attempt.result.HTTPStatusCode = &resp.StatusCode
-	// Capture the certificate metadata as soon as the final response exists. Redirect and
-	// body/policy failures return below, and a failed assertion must still carry its TLSNotAfter
-	// so the dual aggregate can pick the earliest expiry across both families.
-	captureHTTPSResponseTLS(&attempt.result, resp, verifyCertificate)
 
 	if tlsOnly {
 		// A TLS-only check ignores HTTP status and body semantics (see https_assert.go): a final
@@ -339,9 +347,9 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 		}
 	}
 
-	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 && attempt.result.TLSDaysRemaining != nil {
+	if earliestTLS != nil && attempt.result.TLSDaysRemaining != nil {
 		daysRemaining := *attempt.result.TLSDaysRemaining
-		leaf := resp.TLS.PeerCertificates[0]
+		leaf := earliestTLS.PeerCertificates[0]
 		isSelfSigned := leaf.CheckSignatureFrom(leaf) == nil
 		switch {
 		case daysRemaining < 0:
@@ -391,11 +399,14 @@ func checkHTTPSRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func recordHTTPRoundTripStatus(next http.RoundTripper, statusCode *int) http.RoundTripper {
+func recordHTTPRoundTripStatus(next http.RoundTripper, statusCode *int, observe func(*http.Response)) http.RoundTripper {
 	return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		resp, err := next.RoundTrip(req)
 		if resp != nil {
 			*statusCode = resp.StatusCode
+			if observe != nil {
+				observe(resp)
+			}
 		}
 		return resp, err
 	})
@@ -417,14 +428,13 @@ func setResultTLSValid(result *Result, valid bool) {
 	result.TLSValid = &valid
 }
 
-// captureHTTPSResponseTLS stores the certificate metadata of a response that exists, even when the
-// check fails afterwards: a refused redirect, a status or a body failure all keep their expiry so
-// the dual aggregate can pick the earliest one across both families.
-func captureHTTPSResponseTLS(result *Result, resp *http.Response, verifyCertificate bool) {
-	if result == nil || resp == nil || resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+// captureHTTPSTLSState keeps metadata from the earliest expiring TLS hop, including
+// when a redirect policy or a later response assertion fails the check.
+func captureHTTPSTLSState(result *Result, state *tls.ConnectionState, verifyCertificate bool) {
+	if result == nil || state == nil || len(state.PeerCertificates) == 0 {
 		return
 	}
-	applyTLSMetadata(result, *resp.TLS)
+	applyTLSMetadata(result, *state)
 	if !verifyCertificate {
 		setResultTLSValid(result, false)
 	}

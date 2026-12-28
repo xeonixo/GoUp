@@ -197,7 +197,7 @@ func (c PrometheusChecker) checkTargetAttempt(
 	lastStatusCode := 0
 	client := &http.Client{
 		Timeout:   timeout,
-		Transport: recordHTTPRoundTripStatus(transport, &lastStatusCode),
+		Transport: recordHTTPRoundTripStatus(transport, &lastStatusCode, nil),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

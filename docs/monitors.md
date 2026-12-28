@@ -106,6 +106,8 @@ If no port is specified, GoUp uses:
 
 When an expected HTTP status is set, exactly that response status is required. An expected 3xx response is evaluated without following its `Location` header, and keyword and JSONPath assertions still apply. Without an expected status, redirect and status handling is unchanged.
 
+TLS certificate-only checks do not follow redirects and evaluate the configured host. Full HTTP checks follow the configured redirect policy and use the earliest leaf-certificate expiry across all TLS hops for expiry metadata and warnings.
+
 ### UDP probe modes
 
 Current UDP monitors support the following active probe types in the UI:
