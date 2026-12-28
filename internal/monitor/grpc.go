@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -79,7 +80,8 @@ func (c GRPCChecker) Check(ctx context.Context, item Monitor) (result Result) {
 		return result
 	}
 
-	conn, err := grpc.NewClient(dialTarget, opts...)
+	clientTarget := (&url.URL{Scheme: "passthrough", Path: "/" + dialTarget}).String()
+	conn, err := grpc.NewClient(clientTarget, opts...)
 	if err != nil {
 		result.Message = fmt.Sprintf("grpc client setup failed: %v", err)
 		return result

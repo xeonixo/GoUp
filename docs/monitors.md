@@ -65,7 +65,7 @@ The legacy `starttls` and `starttls_insecure` values are aliases for **immediate
 
 A gRPC target must implement `grpc.health.v1.Health`. GoUp calls `Health/Check` with the optional configured service name. A server without the health service reports that it does not implement `grpc.health.v1.Health`; an unknown service name reports that the service is not registered.
 
-The persisted IPv4/IPv6 family is enforced. The create/edit UI exposes the IPv4/IPv6/Dual Stack family selector and the certificate-expiry warning row for gRPC monitors. In dual-stack mode gRPC reports up when either family can serve the health check; unlike TCP, it does not report degraded merely because the other resolved family fails. TLS modes use the same values as TCP, and peer certificate metadata is recorded so certificate-expiry warnings can mark a healthy endpoint degraded. Each check has its own deadline, defaulting to 10 seconds when the monitor timeout is not positive.
+The persisted IPv4/IPv6 family is enforced. The create/edit UI exposes the IPv4/IPv6/Dual Stack family selector and the certificate-expiry warning row for gRPC monitors. In dual-stack mode gRPC reports up when either family can serve the health check; unlike TCP, it does not report degraded merely because the other resolved family fails. TLS modes use the same values as TCP, and peer certificate metadata is recorded so certificate-expiry warnings can mark a healthy endpoint degraded. Each check has its own deadline, defaulting to 10 seconds when the monitor timeout is not positive. The literal `host:port` is passed to the guarded dialer without gRPC scheme parsing or a separate gRPC name-resolution pass, so a host literally named `dns` is handled correctly.
 
 ### ICMP echo checks
 
