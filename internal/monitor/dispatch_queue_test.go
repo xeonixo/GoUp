@@ -228,3 +228,21 @@ func TestFlushMemoryDispatchStateDropsRecordAfterSuccessfulWrites(t *testing.T) 
 		t.Fatal("memory record survived successful database writes")
 	}
 }
+
+func TestSuccessfulStateWriteKeepsCounterOnlyRecord(t *testing.T) {
+	store := &runnerTestStore{}
+	d := testDispatcher(store)
+	snapshot := Snapshot{Monitor: Monitor{ID: 9902, AnnouncedStatus: StatusUp}}
+	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
+	updateMemoryFailureStreak(key, snapshot, 1)
+	t.Cleanup(func() { deleteMemoryDispatchState(key) })
+
+	d.setAnnouncedStatus(context.Background(), snapshot, StatusDown)
+	state, ok := loadMemoryDispatchState(key)
+	if !ok || !state.counterOnly {
+		t.Fatalf("successful write turned the counter into a flush record: %+v", state)
+	}
+	if flushed := d.flushMemoryDispatchState(context.Background(), snapshot); flushed.Monitor.AnnouncedStatus != StatusUp {
+		t.Fatalf("counter-only flush changed announced status to %q", flushed.Monitor.AnnouncedStatus)
+	}
+}

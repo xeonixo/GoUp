@@ -117,8 +117,11 @@ func LockMonitorDispatch(namespace string, monitorID int64) func() {
 const memoryDispatchStateLimit = 256
 
 type memoryDispatchState struct {
-	announced   Status
-	lastAlertAt *time.Time
+	announced          Status
+	lastAlertAt        *time.Time
+	failureStreak      int
+	failureStreakValid bool
+	counterOnly        bool
 }
 
 var memoryDispatchStates = struct {
@@ -137,12 +140,25 @@ func loadMemoryDispatchState(key string) (memoryDispatchState, bool) {
 func updateMemoryDispatchState(key string, base Snapshot, create bool, update func(*memoryDispatchState)) {
 	memoryDispatchStates.Lock()
 	defer memoryDispatchStates.Unlock()
+	updateMemoryDispatchStateLocked(key, base, create, false, update)
+}
+
+func updateMemoryFailureStreak(key string, base Snapshot, streak int) {
+	memoryDispatchStates.Lock()
+	defer memoryDispatchStates.Unlock()
+	updateMemoryDispatchStateLocked(key, base, true, true, func(state *memoryDispatchState) {
+		state.failureStreak = streak
+		state.failureStreakValid = true
+	})
+}
+
+func updateMemoryDispatchStateLocked(key string, base Snapshot, create, counterOnlyOnCreate bool, update func(*memoryDispatchState)) {
 	state, ok := memoryDispatchStates.items[key]
 	if !ok {
 		if !create {
 			return
 		}
-		state = memoryDispatchState{announced: base.Monitor.AnnouncedStatus, lastAlertAt: base.Monitor.LastAlertAt}
+		state = memoryDispatchState{announced: base.Monitor.AnnouncedStatus, lastAlertAt: base.Monitor.LastAlertAt, counterOnly: counterOnlyOnCreate}
 		if len(memoryDispatchStates.order) >= memoryDispatchStateLimit {
 			oldest := memoryDispatchStates.order[0]
 			delete(memoryDispatchStates.items, oldest)
@@ -157,6 +173,18 @@ func updateMemoryDispatchState(key string, base Snapshot, create bool, update fu
 func deleteMemoryDispatchState(key string) {
 	memoryDispatchStates.Lock()
 	defer memoryDispatchStates.Unlock()
+	deleteMemoryDispatchStateLocked(key)
+}
+
+func dropMemoryFailureCounter(key string) {
+	memoryDispatchStates.Lock()
+	defer memoryDispatchStates.Unlock()
+	if state, ok := memoryDispatchStates.items[key]; ok && state.counterOnly {
+		deleteMemoryDispatchStateLocked(key)
+	}
+}
+
+func deleteMemoryDispatchStateLocked(key string) {
 	delete(memoryDispatchStates.items, key)
 	for i, candidate := range memoryDispatchStates.order {
 		if candidate == key {
@@ -171,6 +199,9 @@ func (d *Dispatcher) setAnnouncedStatus(ctx context.Context, snapshot Snapshot, 
 	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
 	updateMemoryDispatchState(key, snapshot, err != nil, func(state *memoryDispatchState) {
 		state.announced = status
+		if err != nil {
+			state.counterOnly = false
+		}
 	})
 	if err != nil {
 		d.logger.Error("record announced status failed", "monitor_id", snapshot.Monitor.ID, "error", err)
@@ -182,6 +213,9 @@ func (d *Dispatcher) setLastAlert(ctx context.Context, snapshot Snapshot, at *ti
 	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
 	updateMemoryDispatchState(key, snapshot, err != nil, func(state *memoryDispatchState) {
 		state.lastAlertAt = at
+		if err != nil {
+			state.counterOnly = false
+		}
 	})
 	if err != nil {
 		d.logger.Error("record last alert failed", "monitor_id", snapshot.Monitor.ID, "error", err)
@@ -191,7 +225,7 @@ func (d *Dispatcher) setLastAlert(ctx context.Context, snapshot Snapshot, at *ti
 func (d *Dispatcher) flushMemoryDispatchState(ctx context.Context, snapshot Snapshot) Snapshot {
 	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
 	state, ok := loadMemoryDispatchState(key)
-	if !ok {
+	if !ok || state.counterOnly {
 		return snapshot
 	}
 	snapshot.Monitor.AnnouncedStatus = state.announced
@@ -355,6 +389,9 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 		snapshot.Monitor.MuteStartStatus = fresh.Monitor.MuteStartStatus
 		snapshot.Monitor.MutedUntil = fresh.Monitor.MutedUntil
 		snapshot.Monitor.LastAlertAt = fresh.Monitor.LastAlertAt
+	}
+	if !saveFailed {
+		dropMemoryFailureCounter(dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID))
 	}
 	snapshot = d.flushMemoryDispatchState(ctx, snapshot)
 

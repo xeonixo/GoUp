@@ -26,7 +26,7 @@ Additional behavior:
 - SMTP and IMAP support both direct TLS and STARTTLS
 - Existing legacy URL-style HTTPS monitor entries remain supported
 - A check result is discarded when its monitor was paused, deleted or had check-affecting settings edited while the check was in flight. Name, group, mute and sort-order edits do not discard it. Remote nodes echo a check-settings fingerprint with buffered results, so results from an old target or protocol are not applied to the edited monitor; legacy agents without that fingerprint must be upgraded for this protection
-- If SQLite refuses a result write, a confirmed outage is still attempted once. A small bounded in-memory record prevents duplicate attempts across local, manual and remote dispatchers until the announced state can be written back; canceled checks do not alert and results are not replayed from memory
+- If SQLite refuses result writes, unsaved failures still count toward `confirm_after` and a confirmed outage is attempted once. A small bounded in-memory record tracks the streak (reset by an UP result) and the announced state until writes recover, preventing duplicates across local, manual and remote dispatchers without letting a streak-only record overwrite newer database state; canceled checks do not alert and results are not replayed from memory
 
 ### Heartbeat (push monitors)
 

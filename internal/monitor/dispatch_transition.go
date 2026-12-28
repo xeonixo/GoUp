@@ -24,6 +24,23 @@ func (d *Dispatcher) evaluateTransition(ctx context.Context, snapshot Snapshot, 
 		transition, ok = buildTransition(snapshot, announced, result)
 		return transition, ok, true
 	}
+	if !resultStored {
+		streak := 0
+		if isFailureStatus(result.Status) {
+			streak = consecutiveFailures(statuses)
+			key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
+			if state, ok := loadMemoryDispatchState(key); ok && state.failureStreakValid {
+				streak = state.failureStreak + 1
+			}
+			updateMemoryFailureStreak(key, snapshot, streak)
+			statuses = make([]Status, streak)
+			for i := range statuses {
+				statuses[i] = result.Status
+			}
+		} else {
+			updateMemoryFailureStreak(dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID), snapshot, 0)
+		}
+	}
 	if len(statuses) == 0 {
 		transition, ok = buildTransition(snapshot, announced, result)
 		return transition, ok, true
