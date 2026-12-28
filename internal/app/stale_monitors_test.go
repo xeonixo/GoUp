@@ -196,3 +196,55 @@ func TestStaleMonitorWatchMarksFutureDatedResultStale(t *testing.T) {
 		t.Fatalf("monitor with a future-dated result = %q, want unknown once the window passed", got)
 	}
 }
+
+func reactivateTenantForStaleTest(t *testing.T, env *heartbeatTestEnv) time.Time {
+	t.Helper()
+	ctx := context.Background()
+	tenant, err := env.cp.GetTenantByID(ctx, env.tenantID)
+	if err != nil {
+		t.Fatalf("load tenant: %v", err)
+	}
+	if err := env.cp.DeactivateTenant(ctx, env.tenantID); err != nil {
+		t.Fatalf("deactivate tenant: %v", err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if _, err := env.cp.UpdateTenant(ctx, env.tenantID, tenant.Name, tenant.DBPath, true); err != nil {
+		t.Fatalf("reactivate tenant: %v", err)
+	}
+	return time.Now().UTC()
+}
+
+func staleWindowMidpoint(t *testing.T, earlier, later time.Time, interval time.Duration) time.Time {
+	t.Helper()
+	window := remoteNodeMonitorStalenessWindow(monitor.Monitor{Interval: interval})
+	early := earlier.Add(window)
+	late := later.Add(window)
+	if !late.After(early) {
+		t.Fatalf("timestamps do not leave a distinct staleness window: earlier=%s later=%s", earlier, later)
+	}
+	return early.Add(late.Sub(early) / 2)
+}
+
+func TestStaleMonitorWatchReactivatedTenantGetsFreshWindow(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	useStaleAlertSpy(t)
+	monitorID := env.createAssignedMonitor(t, "reactivated", time.Minute)
+	env.seedResult(t, monitorID, time.Now().UTC().Add(-time.Hour), monitor.StatusUp)
+	snapshot, err := env.appStore.GetMonitorSnapshot(ctx, monitorID)
+	if err != nil {
+		t.Fatalf("load monitor: %v", err)
+	}
+	env.app.staleWatchStartedAt = snapshot.Monitor.UpdatedAt.Add(-time.Hour)
+	reactivatedAt := reactivateTenantForStaleTest(t, env)
+	now := staleWindowMidpoint(t, snapshot.Monitor.UpdatedAt, reactivatedAt, time.Minute)
+
+	env.app.checkStaleMonitors(ctx, now)
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("monitor after tenant reactivation = %q, want up during its fresh window", got)
+	}
+	env.app.checkStaleMonitors(ctx, reactivatedAt.Add(6*time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
+		t.Fatalf("monitor after reactivation grace = %q, want unknown", got)
+	}
+}

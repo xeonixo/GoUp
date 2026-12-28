@@ -51,12 +51,21 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 	if a.remoteWatchStartedAt.IsZero() {
 		a.remoteWatchStartedAt = now
 	}
+	if a.nodeUpAt == nil {
+		a.nodeUpAt = make(map[string]time.Time)
+	}
 	if !a.remoteNodeHeartbeatSeeded {
 		// First sweep after start: only record the current state. Nodes that were
 		// already offline before the restart must not re-fire offline alerts and
 		// unknown markings.
 		for _, node := range nodes {
-			a.remoteNodeUp[node.NodeID] = node.IsOnline(now)
+			currentUp := node.IsOnline(now)
+			a.remoteNodeUp[node.NodeID] = currentUp
+			if currentUp {
+				a.nodeUpAt[node.NodeID] = now
+			} else {
+				delete(a.nodeUpAt, node.NodeID)
+			}
 		}
 		a.remoteNodeHeartbeatSeeded = true
 		return
@@ -68,7 +77,18 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 		if !seen {
 			// Node first observed by this process (created after start): seed it
 			// without transitions, like the restart sweep.
+			if currentUp {
+				a.nodeUpAt[node.NodeID] = now
+			} else {
+				delete(a.nodeUpAt, node.NodeID)
+			}
 			continue
+		}
+		if currentUp && !previousUp {
+			a.nodeUpAt[node.NodeID] = now
+		}
+		if !currentUp {
+			delete(a.nodeUpAt, node.NodeID)
 		}
 		if currentUp {
 			// The node is reachable, but its monitors may still be starving: mark
@@ -143,7 +163,7 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 // pruneRemoteNodeUpState drops map entries of nodes that no longer exist so the
 // map does not grow without bound over the process lifetime.
 func (a *App) pruneRemoteNodeUpState(nodes []store.RemoteNode) {
-	if len(a.remoteNodeUp) == 0 {
+	if len(a.remoteNodeUp) == 0 && len(a.nodeUpAt) == 0 {
 		return
 	}
 	live := make(map[string]struct{}, len(nodes))
@@ -153,6 +173,11 @@ func (a *App) pruneRemoteNodeUpState(nodes []store.RemoteNode) {
 	for nodeID := range a.remoteNodeUp {
 		if _, ok := live[nodeID]; !ok {
 			delete(a.remoteNodeUp, nodeID)
+		}
+	}
+	for nodeID := range a.nodeUpAt {
+		if _, ok := live[nodeID]; !ok {
+			delete(a.nodeUpAt, nodeID)
 		}
 	}
 }
@@ -174,6 +199,18 @@ func remoteNodeMonitorStalenessWindow(item monitorrunner.Monitor) time.Duration 
 // stays "online" (last_seen is fresh) while its reports are all being rejected,
 // so monitor staleness is the only reliable signal.
 func (a *App) checkRemoteNodeMonitorStaleness(ctx context.Context, node store.RemoteNode, now time.Time) {
+	watchStartedAt := a.remoteWatchStartedAt
+	if returnedAt := a.nodeUpAt[node.NodeID]; returnedAt.After(watchStartedAt) {
+		watchStartedAt = returnedAt
+	}
+	if a.controlStore != nil {
+		tenant, err := a.controlStore.GetTenantByID(ctx, node.TenantID)
+		if err != nil {
+			a.logger.Warn("load tenant for remote node staleness check failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
+		} else if tenant.UpdatedAt.After(watchStartedAt) {
+			watchStartedAt = tenant.UpdatedAt
+		}
+	}
 	appStore, err := a.tenantStores.StoreForTenant(ctx, node.TenantID)
 	if err != nil {
 		a.logger.Warn("resolve tenant store for remote node staleness check failed", "tenant_id", node.TenantID, "node_id", node.NodeID, "error", err)
@@ -207,7 +244,7 @@ func (a *App) checkRemoteNodeMonitorStaleness(ctx context.Context, node store.Re
 
 	stale := make([]monitorrunner.Monitor, 0, len(snapshots))
 	for _, snapshot := range snapshots {
-		if monitorIsStale(ctx, appStore, snapshot, a.remoteWatchStartedAt, now) {
+		if monitorIsStale(ctx, appStore, snapshot, watchStartedAt, now) {
 			stale = append(stale, snapshot.Monitor)
 		}
 	}

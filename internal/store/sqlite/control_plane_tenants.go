@@ -38,11 +38,12 @@ type Tenant struct {
 	StateEventRetentionDays        int
 	NotificationEventRetentionDays int
 	RawResultRetentionDays         int
+	UpdatedAt                      time.Time
 }
 
 func (s *ControlPlaneStore) GetTenantBySlug(ctx context.Context, slug string) (Tenant, error) {
 	return s.getTenant(ctx, `
-SELECT id, slug, name, db_path, active, state_event_retention_days, notification_event_retention_days, raw_result_retention_days
+SELECT id, slug, name, db_path, active, state_event_retention_days, notification_event_retention_days, raw_result_retention_days, updated_at
 FROM tenants
 WHERE slug = ?
 `, slug)
@@ -50,7 +51,7 @@ WHERE slug = ?
 
 func (s *ControlPlaneStore) GetTenantByID(ctx context.Context, tenantID int64) (Tenant, error) {
 	return s.getTenant(ctx, `
-SELECT id, slug, name, db_path, active, state_event_retention_days, notification_event_retention_days, raw_result_retention_days
+SELECT id, slug, name, db_path, active, state_event_retention_days, notification_event_retention_days, raw_result_retention_days, updated_at
 FROM tenants
 WHERE id = ?
 `, tenantID)
@@ -68,6 +69,7 @@ func (s *ControlPlaneStore) getTenant(ctx context.Context, query string, args ..
 		&tenant.StateEventRetentionDays,
 		&tenant.NotificationEventRetentionDays,
 		&tenant.RawResultRetentionDays,
+		&tenant.UpdatedAt,
 	)
 	if err != nil {
 		return Tenant{}, fmt.Errorf("get tenant: %w", err)
@@ -84,7 +86,7 @@ func (s *ControlPlaneStore) getTenant(ctx context.Context, query string, args ..
 // GetAllTenants returns all tenants, optionally filtered by active status
 func (s *ControlPlaneStore) GetAllTenants(ctx context.Context) ([]Tenant, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, slug, name, db_path, active, state_event_retention_days, notification_event_retention_days, raw_result_retention_days
+SELECT id, slug, name, db_path, active, state_event_retention_days, notification_event_retention_days, raw_result_retention_days, updated_at
 FROM tenants
 ORDER BY created_at ASC
 `)
@@ -106,6 +108,7 @@ ORDER BY created_at ASC
 			&t.StateEventRetentionDays,
 			&t.NotificationEventRetentionDays,
 			&t.RawResultRetentionDays,
+			&t.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan tenant: %w", err)
 		}

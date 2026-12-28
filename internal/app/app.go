@@ -28,6 +28,7 @@ type App struct {
 	runnerMu     sync.Mutex
 	runners      map[int64]*tenantRunner
 	remoteNodeUp map[string]bool
+	nodeUpAt     map[string]time.Time
 	// remoteNodeHeartbeatSeeded is false until the first heartbeat sweep has
 	// recorded the online/offline state of every node; that sweep must not
 	// fire transitions or events (Fix: no offline re-alerts after a restart).
@@ -203,6 +204,7 @@ func New(ctx context.Context) (*App, error) {
 		server:       server,
 		runners:      runners,
 		remoteNodeUp: make(map[string]bool),
+		nodeUpAt:     make(map[string]time.Time),
 	}
 	return app, nil
 }
