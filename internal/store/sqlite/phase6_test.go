@@ -48,7 +48,7 @@ func TestMaintenanceChecksStayOutOfUptimeCounts(t *testing.T) {
 	}
 }
 
-func TestListLatenciesSinceExcludesMaintenance(t *testing.T) {
+func TestLatencyQueriesExcludeMaintenanceAndFuture(t *testing.T) {
 	ctx := context.Background()
 	st, monitorID := openDataQualityStore(t)
 	now := time.Now().UTC()
@@ -57,10 +57,16 @@ func TestListLatenciesSinceExcludesMaintenance(t *testing.T) {
 		{MonitorID: monitorID, CheckedAt: now.Add(-3 * time.Minute), Status: monitor.StatusUp, Latency: time.Second, InMaintenance: true},
 		{MonitorID: monitorID, CheckedAt: now.Add(-2 * time.Minute), Status: monitor.StatusDegraded, Latency: 20 * time.Millisecond},
 		{MonitorID: monitorID, CheckedAt: now.Add(-time.Minute), Status: monitor.StatusDown, Latency: 30 * time.Millisecond},
+		// Stored by a node with a wrong clock.
+		{MonitorID: monitorID, CheckedAt: now.Add(24 * time.Hour), Status: monitor.StatusUp, Latency: 40 * time.Millisecond},
 	} {
 		if err := st.SaveMonitorResult(ctx, result); err != nil {
 			t.Fatal(err)
 		}
+	}
+	history, err := st.ListMonitorLatencyHistory(ctx, monitorID, now.Add(-time.Hour), 10)
+	if err != nil || len(history) != 4 {
+		t.Fatalf("latency history = %v err=%v, want the 4 results that are not in the future", history, err)
 	}
 	values, err := st.ListLatenciesSince(ctx, monitorID, now.Add(-time.Hour))
 	if err != nil {

@@ -92,7 +92,7 @@ WHERE monitor_id = ?
 ORDER BY checked_at DESC, id DESC LIMIT 2`, id, time.Now().Add(latestResultFutureTolerance).UTC(), id)
 	assertLatestResultSeek(t, statusPlan)
 
-	p95Plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, base), "\n")
+	p95Plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, base, time.Now()), "\n")
 	if !strings.Contains(p95Plan, "COVERING INDEX idx_monitor_results_history") {
 		t.Fatalf("the P95 query reads every result from the table:\n%s", p95Plan)
 	}
@@ -235,7 +235,7 @@ ON monitor_results(monitor_id, checked_at DESC, id DESC, status, latency_ms);
 		st.Close()
 		t.Fatalf("rows after migration = %d, err=%v", count, err)
 	}
-	plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, time.Now().Add(-time.Hour)), "\n")
+	plan := strings.Join(explainQueryPlan(t, st, listLatenciesQuery, id, time.Now().Add(-time.Hour), time.Now()), "\n")
 	if !strings.Contains(plan, "COVERING INDEX idx_monitor_results_history") {
 		st.Close()
 		t.Fatalf("latency query is not covering:\n%s", plan)

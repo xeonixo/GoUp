@@ -33,10 +33,10 @@ func (s *Store) ListMonitorLatencyHistory(ctx context.Context, monitorID int64, 
 	rows, err := s.db.QueryContext(ctx, `
 SELECT checked_at, latency_ms, status
 FROM monitor_results
-WHERE monitor_id = ? AND checked_at >= ?
+WHERE monitor_id = ? AND checked_at >= ? AND checked_at <= ?
 ORDER BY checked_at DESC
 LIMIT ?
-`, monitorID, since, limit)
+`, monitorID, since, time.Now().Add(latestResultFutureTolerance).UTC(), limit)
 	if err != nil {
 		if isMalformedSQLiteError(err) {
 			return []LatencyPoint{}, nil
