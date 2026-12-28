@@ -74,6 +74,7 @@ func TestStaleMonitorWatchMarksGreenMonitorsUnknown(t *testing.T) {
 	if err := env.appStore.SetMonitorEnabled(ctx, disabledID, false); err != nil {
 		t.Fatalf("disable monitor: %v", err)
 	}
+	now = now.Add(20 * time.Minute)
 	env.seedResult(t, remoteID, now.Add(-20*time.Minute), monitor.StatusUp)
 	env.seedResult(t, localID, now.Add(-20*time.Minute), monitor.StatusUp)
 	env.seedResult(t, freshID, now.Add(-30*time.Second), monitor.StatusUp)
@@ -119,6 +120,55 @@ func TestStaleMonitorWatchMarksGreenMonitorsUnknown(t *testing.T) {
 	}
 	if len(results) != 2 {
 		t.Fatalf("result rows for the stale monitor = %d, want 2 (original + marker)", len(results))
+	}
+}
+
+func TestStaleMonitorWatchResumedMonitorGetsFreshWindow(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	spy := useStaleAlertSpy(t)
+	monitorID := env.createAssignedMonitor(t, "resumed", 10*time.Minute)
+	if err := env.appStore.SetMonitorEnabled(ctx, monitorID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.appStore.SetMonitorEnabled(ctx, monitorID, true); err != nil {
+		t.Fatal(err)
+	}
+	resumedAt := time.Now().UTC()
+	env.seedResult(t, monitorID, resumedAt.Add(-time.Hour), monitor.StatusUp)
+	env.app.staleWatchStartedAt = resumedAt.Add(-time.Hour)
+
+	env.app.checkStaleMonitors(ctx, resumedAt.Add(time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("resumed monitor = %q, want up during its fresh window", got)
+	}
+
+	env.app.checkStaleMonitors(ctx, resumedAt.Add(51*time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
+		t.Fatalf("monitor without checks after its window = %q, want unknown", got)
+	}
+	if got := spy.count(); got != 1 {
+		t.Fatalf("admin warnings = %d, want 1", got)
+	}
+}
+
+func TestStaleMonitorWatchStartupWindowStartsAtWatchStart(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	useStaleAlertSpy(t)
+	monitorID := env.createAssignedMonitor(t, "restart", time.Minute)
+	startedAt := time.Now().UTC()
+	env.seedResult(t, monitorID, startedAt.Add(-time.Hour), monitor.StatusUp)
+	env.app.staleWatchStartedAt = startedAt
+
+	env.app.checkStaleMonitors(ctx, startedAt.Add(3*time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("monitor during startup window = %q, want up", got)
+	}
+
+	env.app.checkStaleMonitors(ctx, startedAt.Add(6*time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
+		t.Fatalf("monitor still without checks = %q, want unknown", got)
 	}
 }
 
