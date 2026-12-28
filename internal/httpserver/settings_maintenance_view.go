@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type maintenanceRowView struct {
@@ -87,27 +88,34 @@ func icsFoldLine(line string) string {
 		return line
 	}
 	var b strings.Builder
-	b.WriteString(line[:limit])
-	rest := line[limit:]
-	for len(rest) > 0 {
-		b.WriteString("\r\n ")
-		n := limit - 1
-		if n > len(rest) {
-			n = len(rest)
+	start, width := 0, limit
+	for len(line)-start > width {
+		end := start + width
+		for end > start && !utf8.RuneStart(line[end]) {
+			end--
 		}
-		b.WriteString(rest[:n])
-		rest = rest[n:]
+		if end == start {
+			end = start + width
+		}
+		b.WriteString(line[start:end])
+		b.WriteString("\r\n ")
+		start = end
+		width = limit - 1
 	}
+	b.WriteString(line[start:])
 	return b.String()
 }
 
-func maintenanceRRULE(recurrence string) string {
+func maintenanceRRULE(recurrence string, startLocal time.Time) string {
 	switch monitor.NormalizeRecurrence(recurrence) {
 	case monitor.RecurrenceDaily:
 		return "FREQ=DAILY"
 	case monitor.RecurrenceWeekly:
 		return "FREQ=WEEKLY"
 	case monitor.RecurrenceMonthly:
+		if day := startLocal.Day(); day >= 29 {
+			return fmt.Sprintf("FREQ=MONTHLY;BYMONTHDAY=%d,-1;BYSETPOS=1", day)
+		}
 		return "FREQ=MONTHLY"
 	}
 	return ""
@@ -142,7 +150,7 @@ func buildMaintenanceICS(windows []monitor.MaintenanceWindow, slug string, now t
 		if desc := strings.TrimSpace(w.Description); desc != "" {
 			buf.WriteString(icsFoldLine("DESCRIPTION:"+icsEscapeText(desc)) + "\r\n")
 		}
-		if rrule := maintenanceRRULE(w.Recurrence); rrule != "" {
+		if rrule := maintenanceRRULE(w.Recurrence, startLocal); rrule != "" {
 			buf.WriteString("RRULE:" + rrule + "\r\n")
 		}
 		buf.WriteString("END:VEVENT\r\n")

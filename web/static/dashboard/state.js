@@ -9,6 +9,7 @@ export const S = {
   liveLastReloadAt: 0,
   livePendingParts: new Set(),
   livePendingBoardGroups: new Set(),
+  livePendingBoardAll: false,
   stateEventsPage: 1,
   notificationEventsPage: 1
 };

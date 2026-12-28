@@ -932,6 +932,7 @@
   "flash.new_password_processing_failed": "Could not process new password",
   "flash.password_update_failed": "Could not update password",
   "flash.security_settings_saved": "Security settings saved",
+  "flash.security_settings_update_failed": "Could not update security settings",
   "flash.totp_disable_failed": "Could not disable TOTP",
   "flash.totp_disabled": "TOTP disabled",
   "flash.invalid_smtp_port": "Invalid SMTP port",

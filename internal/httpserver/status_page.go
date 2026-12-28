@@ -173,7 +173,7 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 
 	lang := statusPageLanguage(r)
 	subsOn := s.statusSubscriptionsEnabled(r)
-	key := statusPageCacheKey(tenantID, lang, subsOn)
+	key := statusPageCacheKey(tenantID, lang, subsOn, statusPageCustomDomainFromRequest(r))
 	now := time.Now()
 	flash := strings.TrimSpace(r.URL.Query().Get("notice")) != "" || strings.TrimSpace(r.URL.Query().Get("error")) != ""
 	useCache := settings.AccessMode != "token" && !flash

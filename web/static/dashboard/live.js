@@ -99,20 +99,27 @@ export const scheduleLiveReload = () => {
     if (!S.liveSnapshotInFlight) {
       S.liveSnapshotInFlight = true;
       const requestedParts = Array.from(S.livePendingParts);
-      const requestedBoardGroups = Array.from(S.livePendingBoardGroups);
+      const requestWholeBoard = S.livePendingBoardAll;
+      const requestedBoardGroups = requestWholeBoard ? [] : Array.from(S.livePendingBoardGroups);
       S.livePendingParts = new Set();
       S.livePendingBoardGroups = new Set();
+      S.livePendingBoardAll = false;
       applyLiveSnapshot(requestedParts, requestedBoardGroups).then(() => {
         liveDataAt = Date.now();
         S.liveSnapshotInFlight = false;
         S.liveLastReloadAt = Date.now();
-        if (S.livePendingParts.size > 0 || S.livePendingBoardGroups.size > 0) {
+        if (S.livePendingParts.size > 0 || S.livePendingBoardGroups.size > 0 || S.livePendingBoardAll) {
           scheduleLiveReload();
         }
       }).catch(() => {
         S.liveSnapshotInFlight = false;
         requestedParts.forEach((part) => S.livePendingParts.add(part));
-        requestedBoardGroups.forEach((groupName) => S.livePendingBoardGroups.add(groupName));
+        if (requestWholeBoard) {
+          S.livePendingBoardAll = true;
+          S.livePendingBoardGroups.clear();
+        } else if (!S.livePendingBoardAll) {
+          requestedBoardGroups.forEach((groupName) => S.livePendingBoardGroups.add(groupName));
+        }
         scheduleLiveReload();
       });
       return;
@@ -161,6 +168,8 @@ export const connectLiveUpdates = () => {
       // The server starts a new baseline on connect, so changes from the gap are never sent.
       resyncOnOpen = false;
       allLiveParts.forEach((part) => S.livePendingParts.add(part));
+      S.livePendingBoardAll = true;
+      S.livePendingBoardGroups.clear();
       scheduleLiveReload();
     }
   });
@@ -180,22 +189,23 @@ export const connectLiveUpdates = () => {
         return;
       }
       if (payload?.type === 'refresh') {
-        const parts = Array.isArray(payload.parts) ? payload.parts : [];
-        if (parts.length > 0) {
-          parts.forEach((part) => {
-            if (typeof part === 'string' && part.trim() !== '') {
-              S.livePendingParts.add(part.trim());
-            }
-          });
-        } else {
-          ['stats', 'board', 'state_events', 'notification_events', 'group_options'].forEach((part) => S.livePendingParts.add(part));
-        }
-        const boardGroups = Array.isArray(payload.board_groups) ? payload.board_groups : [];
-        boardGroups.forEach((groupName) => {
-          if (typeof groupName === 'string' && groupName.trim() !== '') {
-            S.livePendingBoardGroups.add(groupName.trim());
+        const parts = Array.isArray(payload.parts) ? payload.parts
+          .filter((part) => typeof part === 'string' && part.trim() !== '')
+          .map((part) => part.trim()) : [];
+        const requestAllParts = parts.length === 0;
+        const pendingParts = requestAllParts ? allLiveParts : parts;
+        pendingParts.forEach((part) => S.livePendingParts.add(part));
+        const boardGroups = Array.isArray(payload.board_groups) ? payload.board_groups
+          .filter((groupName) => typeof groupName === 'string' && groupName.trim() !== '')
+          .map((groupName) => groupName.trim()) : [];
+        if (requestAllParts || parts.includes('board')) {
+          if (boardGroups.length === 0) {
+            S.livePendingBoardAll = true;
+            S.livePendingBoardGroups.clear();
+          } else if (!S.livePendingBoardAll) {
+            boardGroups.forEach((groupName) => S.livePendingBoardGroups.add(groupName));
           }
-        });
+        }
         scheduleLiveReload();
       }
     } catch (_) {

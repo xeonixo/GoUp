@@ -7,7 +7,7 @@
     </div>
   </div>
 
-  <form method="POST" action="{{$.AppBase}}monitors/import/confirm">
+  <form id="monitor-import-confirm" method="POST" action="{{$.AppBase}}monitors/import/confirm">
     <input type="hidden" name="count" value="{{len .ImportRows}}">
 
     <section class="card table-card">
@@ -88,4 +88,8 @@
     </div>
   </form>
 </div>
+{{end}}
+
+{{define "page_scripts"}}
+<script src="/static/monitors-import-preview.js?v={{$.AssetVersion}}" defer></script>
 {{end}}

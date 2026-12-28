@@ -19,6 +19,7 @@ var flashMessageTranslationKeys = map[string]string{
 	"Neues Passwort konnte nicht verarbeitet werden":                              "flash.new_password_processing_failed",
 	"Passwort konnte nicht aktualisiert werden":                                   "flash.password_update_failed",
 	"Sicherheitseinstellungen gespeichert":                                        "flash.security_settings_saved",
+	"Sicherheitseinstellungen konnten nicht aktualisiert werden":                  "flash.security_settings_update_failed",
 	"TOTP konnte nicht deaktiviert werden":                                        "flash.totp_disable_failed",
 	"TOTP deaktiviert":                                                            "flash.totp_disabled",
 	"Ungültiger SMTP-Port":                                                        "flash.invalid_smtp_port",

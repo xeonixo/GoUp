@@ -12,6 +12,7 @@ import (
 	"crypto/sha1"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -161,6 +162,7 @@ func TestSmoke(t *testing.T) {
 		u.fill("#monitor-http-port", targetURL.Port())
 		u.fill("#monitor-http-path", "/health")
 		u.fill("#monitor-name", "Smoke HTTP")
+		u.fill("#monitor-group", "Web, Production")
 
 		down.Store(true)
 		u.click(`document.getElementById("monitor-test")`)
@@ -310,11 +312,127 @@ func TestSmoke(t *testing.T) {
 		}
 	})
 
+	u.step(t, "whole board wins over pending groups", func() {
+		u.open("/smoke/")
+		evalAsync[bool](u, `(async () => {
+			const { S } = await import("/static/dashboard/state.js");
+			window.e2eLiveState = S;
+			return true;
+		})()`)
+		u.click(`document.getElementById("open-create-monitor")`)
+		u.waitFor(`document.getElementById("monitor-modal").open`)
+
+		down.Store(false)
+		status := evalAsync[int](u, `(async () => {
+			const id = `+card("Smoke Edited")+`.dataset.monitorId;
+			const response = await fetch("/smoke/monitors/check-now", {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({ id })
+			});
+			return response.status;
+		})()`)
+		if status != http.StatusOK {
+			u.t.Fatalf("check-now status = %d", status)
+		}
+		u.waitFor(`window.e2eLiveState.livePendingBoardGroups.has("Web, Production")`)
+
+		eval[bool](u, `(() => {
+			window.e2eWholeBoardMessage = false;
+			window.e2eLiveState.liveSocket.addEventListener("message", (event) => {
+				const payload = JSON.parse(event.data);
+				if (payload.type === "refresh" && payload.parts?.includes("board") && !payload.board_groups?.length) {
+					window.e2eWholeBoardMessage = true;
+				}
+			});
+			return true;
+		})()`)
+		status = evalAsync[int](u, `(async () => {
+			const response = await fetch("/smoke/monitors/import/confirm", {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					count: "1", name_0: "Live Added", group_0: "Live Added", kind_0: "heartbeat",
+					target_0: "heartbeat", interval_seconds_0: "86400", timeout_seconds_0: "600",
+					enabled_0: "on", tls_mode_0: "none", cert_warning_days_0: "21", executor_kind_0: "local"
+				})
+			});
+			return response.status;
+		})()`)
+		if status != http.StatusOK {
+			u.t.Fatalf("add monitor status = %d", status)
+		}
+		u.waitFor(`window.e2eWholeBoardMessage`)
+
+		eval[bool](u, `(() => {
+			window.e2eRealFetch = window.fetch;
+			window.e2eSnapshotURLs = [];
+			window.fetch = (input, init) => {
+				const target = String(typeof input === "string" ? input : (input && input.url) || "");
+				if (!target.includes("/live/snapshot")) return window.e2eRealFetch(input, init);
+				window.e2eSnapshotURLs.push(target);
+				if (window.e2eSnapshotURLs.length === 1) {
+					return new Promise((_, reject) => setTimeout(() => reject(new Error("e2e snapshot failure")), 8000));
+				}
+				return window.e2eRealFetch(input, init);
+			};
+			window.e2eGroupMessage = false;
+			window.e2eLiveState.liveSocket.addEventListener("message", (event) => {
+				const payload = JSON.parse(event.data);
+				if (payload.type === "refresh" && payload.board_groups?.includes("Web, Production")) {
+					window.e2eGroupMessage = true;
+				}
+			});
+			return true;
+		})()`)
+		u.key(kb.Escape)
+		u.waitFor(`!document.getElementById("monitor-modal").open`)
+		u.waitFor(`window.e2eSnapshotURLs.length > 0`)
+		firstURL, err := url.Parse(eval[string](u, `window.e2eSnapshotURLs[0]`))
+		if err != nil {
+			u.t.Fatal(err)
+		}
+		if firstURL.Query().Has("board_groups") {
+			u.t.Fatalf("whole-board request was narrowed to groups: %s", firstURL)
+		}
+
+		down.Store(true)
+		status = evalAsync[int](u, `(async () => {
+			const id = `+card("Smoke Edited")+`.dataset.monitorId;
+			const response = await fetch("/smoke/monitors/check-now", {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({ id })
+			});
+			return response.status;
+		})()`)
+		if status != http.StatusOK {
+			u.t.Fatalf("second check-now status = %d", status)
+		}
+		u.waitFor(`window.e2eGroupMessage`)
+		u.waitFor(card("Live Added"))
+		urls := eval[[]string](u, `window.e2eSnapshotURLs`)
+		if len(urls) < 2 {
+			u.t.Fatalf("failed whole-board request was not retried: %q", urls)
+		}
+		for _, raw := range urls[1:] {
+			retryURL, err := url.Parse(raw)
+			if err != nil {
+				u.t.Fatal(err)
+			}
+			if retryURL.Query().Has("board_groups") {
+				u.t.Fatalf("retry lost the pending whole-board request: %s", retryURL)
+			}
+		}
+		eval[bool](u, `(() => { window.fetch = window.e2eRealFetch; delete window.e2eRealFetch; return true; })()`)
+	})
+
 	u.step(t, "heartbeat monitor", func() {
 		u.open("/smoke/")
 		u.click(`document.getElementById("open-create-monitor")`)
 		u.click(`document.querySelector("#monitor-kind-rail input[value=heartbeat]").closest("label")`)
 		u.fill("#monitor-name", "Smoke Job")
+		u.fill("#monitor-group", "Web, Production")
 		u.clickNav(`document.getElementById("monitor-submit")`)
 		u.noError()
 		ping := eval[string](u, `document.getElementById("heartbeat-url")?.value || ""`)
@@ -413,6 +531,42 @@ func TestSmoke(t *testing.T) {
 		u.clickNav(submit) // the preview is a table of fields; opening it checks their names
 		u.checkContrast()
 		u.wait("service worker", `navigator.serviceWorker.controller ? "" : "no active service worker"`)
+	})
+
+	u.step(t, "import 500 edited monitors", func() {
+		records := make([]map[string]any, 500)
+		for i := range records {
+			records[i] = map[string]any{
+				"name": fmt.Sprintf("Imported %03d", i), "group": "Bulk Import", "kind": "https",
+				"target": fmt.Sprintf("http://127.0.0.1:1/%d", i), "interval_seconds": 60, "timeout_seconds": 10,
+				"enabled": i == 0 || i == 499, "tls_mode": "none", "expected_status_code": 200, "expected_text": "ok",
+				"http_method": "POST", "request_headers": "X-Test: value", "request_body": `{"ok":true}`,
+				"json_path": "$.status", "json_path_expected": "ok", "check_mode": "http",
+				"prom_query": "", "prom_expected_value": "", "prom_comparison": "", "grpc_service": "",
+				"notify_on_recovery": true, "retry_count": 2, "retry_interval_seconds": 30,
+				"confirm_after": 1, "remind_every_minutes": 60, "cert_warning_days": 21,
+				"executor_kind": "local", "executor_ref": "",
+			}
+		}
+		raw, err := json.Marshal(map[string]any{"version": 1, "monitors": records})
+		if err != nil {
+			u.t.Fatal(err)
+		}
+		u.open("/smoke/monitors/import")
+		u.fill("#import-paste", string(raw))
+		u.clickNav(submit)
+		u.fill("input[name=name_0]", "Imported 000 edited")
+		u.fill("input[name=group_0]", "Bulk Edited")
+		u.fill("input[name=target_0]", "http://127.0.0.1:1/edited")
+		u.fill("input[name=interval_seconds_0]", "120")
+		u.fill("input[name=timeout_seconds_0]", "20")
+		u.fill("input[name=name_499]", "Imported 499 edited")
+		u.clickNav(`document.querySelector('form[action$="monitors/import/confirm"] button[type=submit]')`)
+		u.waitFor(`document.querySelector(".notice.success")?.textContent.includes("500 monitor(s) imported")`)
+		u.waitFor(card("Imported 000 edited") + ` && ` + card("Imported 499 edited"))
+		detailURL := eval[string](u, card("Imported 000 edited")+`.querySelector(".monitor-detail-link").href`)
+		u.open(detailURL)
+		u.waitFor(`document.body.innerText.includes("Bulk Edited") && document.body.innerText.includes("http://127.0.0.1:1/edited")`)
 	})
 
 	// The browser only sees status codes; errors the server swallows are in its log.

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"goup/internal/auth"
 	"goup/internal/config"
@@ -237,6 +238,43 @@ func TestMaintenanceICSExport(t *testing.T) {
 	for _, want := range []string{"BEGIN:VCALENDAR", "BEGIN:VEVENT", "SUMMARY:Patch night", "RRULE:FREQ=WEEKLY", "END:VCALENDAR"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("ics missing %q\n%s", want, body)
+		}
+	}
+}
+
+func TestMaintenanceICSMonthlyRecurrenceClampsShortMonths(t *testing.T) {
+	for _, tc := range []struct {
+		day  int
+		rule string
+	}{
+		{28, "FREQ=MONTHLY"},
+		{29, "FREQ=MONTHLY;BYMONTHDAY=29,-1;BYSETPOS=1"},
+		{30, "FREQ=MONTHLY;BYMONTHDAY=30,-1;BYSETPOS=1"},
+		{31, "FREQ=MONTHLY;BYMONTHDAY=31,-1;BYSETPOS=1"},
+	} {
+		start := time.Date(2026, time.January, tc.day, 10, 0, 0, 0, time.UTC)
+		ics := string(buildMaintenanceICS([]monitor.MaintenanceWindow{{
+			ID: 1, Title: "month end", StartsAt: start, EndsAt: start.Add(time.Hour),
+			Timezone: "UTC", Recurrence: monitor.RecurrenceMonthly, Scope: monitor.MaintenanceScopeAll,
+		}}, "acme", start))
+		if !strings.Contains(ics, "RRULE:"+tc.rule+"\r\n") {
+			t.Errorf("day %d: missing RRULE %q in\n%s", tc.day, tc.rule, ics)
+		}
+	}
+}
+
+func TestICSFoldLinePreservesUTF8AndOctetLimit(t *testing.T) {
+	line := "SUMMARY:" + strings.Repeat("Ä", 60)
+	folded := icsFoldLine(line)
+	if unfolded := strings.ReplaceAll(folded, "\r\n ", ""); unfolded != line {
+		t.Fatalf("folding changed the line: %q", unfolded)
+	}
+	for _, physical := range strings.Split(folded, "\r\n") {
+		if len(physical) > 75 {
+			t.Errorf("physical line has %d octets: %q", len(physical), physical)
+		}
+		if !utf8.ValidString(strings.TrimPrefix(physical, " ")) {
+			t.Errorf("physical line splits a UTF-8 character: %q", physical)
 		}
 	}
 }
