@@ -31,7 +31,7 @@ func TestDispatchRetrySupersededWhenNewerNotificationDelivered(t *testing.T) {
 	// status check passes. The queued alert must still not be sent: it would arrive in
 	// the room after the newer messages.
 	store := &deliveredSinceTestStore{
-		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}}}},
+		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{1: {Monitor: Monitor{ID: 1, Enabled: true, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}}}},
 		newerDelivered:  true,
 	}
 	notifier := &countingNotifier{}
@@ -73,8 +73,8 @@ func (s *deliveredSinceTestStore) HasDeliveredNotificationSince(_ context.Contex
 
 func TestDispatchRetrySupersededWhenMonitorStatusChanged(t *testing.T) {
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
-		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}},
-		2: {Monitor: Monitor{ID: 2, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+		1: {Monitor: Monitor{ID: 1, Enabled: true, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}},
+		2: {Monitor: Monitor{ID: 2, Enabled: true, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
 	}}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
@@ -276,7 +276,7 @@ func TestFailedDeliveryIsQueuedForRetry(t *testing.T) {
 	store := &runnerTestStore{}
 	notifier := &failingNotifier{}
 	d := testDispatcher(store, notifier)
-	snapshot := Snapshot{Monitor: Monitor{ID: 3, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}}
+	snapshot := Snapshot{Monitor: Monitor{ID: 3, Enabled: true, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 3, Status: StatusDown, CheckedAt: time.Now()})
 	if len(store.enqueued) != 1 || store.enqueued[0].MonitorID != 3 {
 		t.Fatalf("enqueued retries = %+v", store.enqueued)
@@ -288,7 +288,7 @@ func TestRetryUsesQueuedTimeForDeliveredSinceGuard(t *testing.T) {
 	queuedAt := checkedAt.Add(time.Minute)
 	store := &deliveredSinceTestStore{
 		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{
-			1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+			1: {Monitor: Monitor{ID: 1, Enabled: true, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
 		}},
 		// This recovery was delivered after the buffered check but before the
 		// failed DOWN delivery was queued. It must not supersede that DOWN retry.
@@ -310,7 +310,7 @@ func TestRetryUsesQueuedTimeForDeliveredSinceGuard(t *testing.T) {
 
 func TestRetryComparesStatusWithAnnouncedBaseline(t *testing.T) {
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
-		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusUp, ConfirmAfter: 3}, LastResult: &Result{Status: StatusDown}},
+		1: {Monitor: Monitor{ID: 1, Enabled: true, AnnouncedStatus: StatusUp, ConfirmAfter: 3}, LastResult: &Result{Status: StatusDown}},
 	}}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
@@ -358,7 +358,7 @@ func (n *retryOrderNotifier) statuses() []Status {
 
 func TestRetryDeliverySharesMonitorDispatchLock(t *testing.T) {
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
-		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown, NotifyOnRecovery: true}, LastResult: &Result{Status: StatusDown}},
+		1: {Monitor: Monitor{ID: 1, Enabled: true, AnnouncedStatus: StatusDown, NotifyOnRecovery: true}, LastResult: &Result{Status: StatusDown}},
 	}}
 	notifier := &retryOrderNotifier{
 		retryStarted: make(chan struct{}),

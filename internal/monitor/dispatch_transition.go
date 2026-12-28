@@ -38,7 +38,12 @@ func (d *Dispatcher) evaluateTransition(ctx context.Context, snapshot Snapshot, 
 				statuses[i] = result.Status
 			}
 		} else {
-			updateMemoryFailureStreak(dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID), snapshot, 0)
+			// Only a streak needs a reset. A record for every healthy monitor would push the
+			// announced states of real outages out of the bounded memory.
+			key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
+			if _, ok := loadMemoryDispatchState(key); ok || consecutiveFailures(statuses[1:]) > 0 {
+				updateMemoryFailureStreak(key, snapshot, 0)
+			}
 		}
 	}
 	if len(statuses) == 0 {

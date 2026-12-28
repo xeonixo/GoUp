@@ -384,6 +384,9 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 
 	if fresh, err := d.store.GetMonitorSnapshot(ctx, snapshot.Monitor.ID); err != nil {
 		d.logger.Warn("refresh monitor dispatch state failed; using check snapshot", "monitor_id", snapshot.Monitor.ID, "error", err)
+	} else if !fresh.Monitor.Enabled {
+		// Paused while this result waited for the lock: an incident opened now would never close.
+		return true
 	} else {
 		snapshot.Monitor.AnnouncedStatus = fresh.Monitor.AnnouncedStatus
 		snapshot.Monitor.MuteStartStatus = fresh.Monitor.MuteStartStatus

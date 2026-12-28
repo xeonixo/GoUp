@@ -15,6 +15,8 @@ type retryAfterError interface {
 
 const maxNotificationRetryDelay = time.Hour
 
+const retryDroppedPaused = "superseded: monitor is paused"
+
 // retryDelay returns the delay a failed delivery asked for, or the default retry interval.
 func retryDelay(err error, fallback time.Duration) time.Duration {
 	var rateLimited retryAfterError
@@ -84,6 +86,7 @@ func (d *Dispatcher) dispatchFanoutTransition(ctx context.Context, monitorID int
 func (d *Dispatcher) RunRetries(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	d.dispatchDueRetries(ctx) // alerts that became due while GoUp was not running
 	for {
 		select {
 		case <-ctx.Done():
@@ -137,6 +140,9 @@ func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetr
 	if d.inMaintenance(ctx, snapshot.Monitor, now) {
 		return true, "superseded: monitor is in maintenance", snapshot
 	}
+	if !snapshot.Monitor.Enabled {
+		return true, retryDroppedPaused, snapshot
+	}
 	if retry.Transition.Reminder && snapshot.Monitor.RemindEveryMinutes <= 0 {
 		return true, "superseded: reminders are off", snapshot
 	}
@@ -184,6 +190,9 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 					d.setAnnouncedStatus(ctx, snapshot, retry.Transition.Previous)
 				}
 				d.markSuppressed(ctx, snapshot, retry.Transition.Previous)
+			} else if reason == retryDroppedPaused && !retry.Transition.Reminder {
+				// Nobody heard of this change, so an outage that outlasts the pause is announced again.
+				d.setAnnouncedStatus(ctx, snapshot, retry.Transition.Previous)
 			}
 		}
 		if err := d.store.SupersedeNotificationRetry(ctx, retry.ID, reason); err != nil {

@@ -372,6 +372,14 @@ func TestReminderUsesReminderEventAndOutageFields(t *testing.T) {
 	}
 }
 
+// An alert queued for a webhook that was disabled since must end instead of being retried for hours.
+func TestNotifyEndpointHasNoRecipientForDisabledWebhook(t *testing.T) {
+	notifier := NewNotifier(stubStore{endpoints: []store.WebhookEndpoint{{ID: 7, URL: "https://example.com"}, {ID: 8, Enabled: true, URL: "https://example.com"}}}, stubSecrets{secret: "s"}, 3)
+	if err := notifier.NotifyEndpoint(context.Background(), 7, monitor.Transition{}); !errors.Is(err, monitor.ErrNoRecipients) {
+		t.Fatalf("disabled webhook: err = %v, want ErrNoRecipients", err)
+	}
+}
+
 // A rate limited webhook must ask for the wait the server named instead of retrying at once.
 func TestDeliverReportsRateLimitWait(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

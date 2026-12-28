@@ -145,7 +145,7 @@ func (n *Notifier) NotifyEndpoint(ctx context.Context, endpointID int64, transit
 			return n.deliverToEndpoint(ctx, endpoint, transition, eventTypeFor(transition))
 		}
 	}
-	return fmt.Errorf("webhook endpoint %d not found", endpointID)
+	return monitor.ErrNoRecipients // deleted or disabled since the alert was queued
 }
 
 func endpointRouteMatches(endpoint store.WebhookEndpoint, transition monitor.Transition, now time.Time) bool {

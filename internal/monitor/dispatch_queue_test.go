@@ -142,7 +142,7 @@ func TestRateLimitedDeliveryIsRescheduledByRetryAfter(t *testing.T) {
 // postponed, not counted as a failed attempt, so an alert is not abandoned after three 429s.
 func TestRateLimitedRetryDoesNotUseUpAnAttempt(t *testing.T) {
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
-		24: {Monitor: Monitor{ID: 24, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+		24: {Monitor: Monitor{ID: 24, Enabled: true, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
 	}}
 	notifier := &kindNotifier{eventType: "status_transition", err: retryAfterTestError{wait: time.Minute}}
 	d := testDispatcher(store, notifier)
@@ -168,7 +168,7 @@ func TestRateLimitedDeliveryCapsRetryAfterAtOneHour(t *testing.T) {
 	d := testDispatcher(store, notifier)
 	d.now = func() time.Time { return now }
 
-	d.ProcessResult(context.Background(), Snapshot{Monitor: Monitor{ID: 27, AnnouncedStatus: StatusUp}}, Result{MonitorID: 27, Status: StatusDown, CheckedAt: now})
+	d.ProcessResult(context.Background(), Snapshot{Monitor: Monitor{ID: 27, Enabled: true, AnnouncedStatus: StatusUp}}, Result{MonitorID: 27, Status: StatusDown, CheckedAt: now})
 	if len(store.enqueued) != 1 {
 		t.Fatalf("queued retries = %d, want one", len(store.enqueued))
 	}
@@ -180,7 +180,7 @@ func TestRateLimitedDeliveryCapsRetryAfterAtOneHour(t *testing.T) {
 func TestRateLimitedRetryCapsRetryAfterAtOneHour(t *testing.T) {
 	now := time.Now().UTC()
 	store := &retryCaptureStore{runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{
-		28: {Monitor: Monitor{ID: 28, AnnouncedStatus: StatusDown}},
+		28: {Monitor: Monitor{ID: 28, Enabled: true, AnnouncedStatus: StatusDown}},
 	}}}
 	notifier := &kindNotifier{eventType: "status_transition", err: retryAfterTestError{wait: 2 * time.Hour}}
 	d := testDispatcher(store, notifier)
@@ -211,7 +211,7 @@ func TestExhaustedRetryLifetime(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const monitorID = 29
 			store := &retryCaptureStore{runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{
-				monitorID: {Monitor: Monitor{ID: monitorID, AnnouncedStatus: tc.current, RemindEveryMinutes: 15}},
+				monitorID: {Monitor: Monitor{ID: monitorID, Enabled: true, AnnouncedStatus: tc.current, RemindEveryMinutes: 15}},
 			}}}
 			notifier := &kindNotifier{eventType: "status_transition", err: errors.New("channel unavailable")}
 			d := testDispatcher(store, notifier)
@@ -240,7 +240,7 @@ func TestMutedMonitorDropsQueuedAlert(t *testing.T) {
 	now := time.Now().UTC()
 	until := now.Add(time.Hour)
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
-		25: {Monitor: Monitor{ID: 25, MutedUntil: &until, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+		25: {Monitor: Monitor{ID: 25, Enabled: true, MutedUntil: &until, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
 	}}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
@@ -261,6 +261,37 @@ func TestMutedMonitorDropsQueuedAlert(t *testing.T) {
 	}
 	if announced := store.announced[25]; announced != StatusUp {
 		t.Fatalf("announced status = %q, want the status before the dropped alert", announced)
+	}
+}
+
+// TestPausedMonitorDropsQueuedAlert: a current alert is retried without an attempt limit, so a
+// pause has to end it. An outage that outlasts the pause is announced again.
+func TestPausedMonitorDropsQueuedAlert(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{
+		26: {Monitor: Monitor{ID: 26, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+	}}
+	notifier := &countingNotifier{}
+	testDispatcher(store, notifier).dispatchRetry(context.Background(), NotificationRetry{
+		ID: 42, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 26}, Previous: StatusUp, Current: StatusDown},
+	})
+	if notifier.calls != 0 || len(store.superseded) != 1 {
+		t.Fatalf("paused monitor: calls=%d superseded=%v, want the queued alert dropped", notifier.calls, store.superseded)
+	}
+	if announced := store.announced[26]; announced != StatusUp {
+		t.Fatalf("announced status = %q, want the status before the dropped alert", announced)
+	}
+}
+
+// TestUnsavedUpResultLeavesNoMemoryRecord: while the database refuses writes, healthy monitors must
+// not push the records of real outages out of the bounded memory.
+func TestUnsavedUpResultLeavesNoMemoryRecord(t *testing.T) {
+	d := testDispatcher(&runnerTestStore{})
+	d.SetLockNamespace(t.Name())
+	snapshot := Snapshot{Monitor: Monitor{ID: 27, Enabled: true, ConfirmAfter: 3, AnnouncedStatus: StatusUp}}
+	d.evaluateTransition(context.Background(), snapshot, Result{MonitorID: 27, Status: StatusUp}, StatusUp, false)
+	if _, ok := loadMemoryDispatchState(dispatchLockKey(t.Name(), 27)); ok {
+		t.Fatal("an unsaved UP result without a failure streak created a memory record")
 	}
 }
 
@@ -308,7 +339,7 @@ func TestMemoryDispatchStateIsBounded(t *testing.T) {
 func TestFlushMemoryDispatchStateDropsRecordAfterSuccessfulWrites(t *testing.T) {
 	store := &runnerTestStore{}
 	d := testDispatcher(store)
-	snapshot := Snapshot{Monitor: Monitor{ID: 9901, AnnouncedStatus: StatusUp}}
+	snapshot := Snapshot{Monitor: Monitor{ID: 9901, Enabled: true, AnnouncedStatus: StatusUp}}
 	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
 	updateMemoryDispatchState(key, snapshot, true, func(state *memoryDispatchState) {
 		state.announced = StatusDown
@@ -327,7 +358,7 @@ func TestFlushMemoryDispatchStateDropsRecordAfterSuccessfulWrites(t *testing.T) 
 func TestSuccessfulStateWriteKeepsCounterOnlyRecord(t *testing.T) {
 	store := &runnerTestStore{}
 	d := testDispatcher(store)
-	snapshot := Snapshot{Monitor: Monitor{ID: 9902, AnnouncedStatus: StatusUp}}
+	snapshot := Snapshot{Monitor: Monitor{ID: 9902, Enabled: true, AnnouncedStatus: StatusUp}}
 	key := dispatchLockKey(d.lockNamespace, snapshot.Monitor.ID)
 	updateMemoryFailureStreak(key, snapshot, 1)
 	t.Cleanup(func() { deleteMemoryDispatchState(key) })
