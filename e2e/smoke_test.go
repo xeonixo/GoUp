@@ -311,6 +311,121 @@ func TestSmoke(t *testing.T) {
 		}
 	})
 
+	u.step(t, "whole board wins over pending groups", func() {
+		u.open("/smoke/")
+		evalAsync[bool](u, `(async () => {
+			const { S } = await import("/static/dashboard/state.js");
+			window.e2eLiveState = S;
+			return true;
+		})()`)
+		u.click(`document.getElementById("open-create-monitor")`)
+		u.waitFor(`document.getElementById("monitor-modal").open`)
+
+		down.Store(false)
+		status := evalAsync[int](u, `(async () => {
+			const id = `+card("Smoke Edited")+`.dataset.monitorId;
+			const response = await fetch("/smoke/monitors/check-now", {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({ id })
+			});
+			return response.status;
+		})()`)
+		if status != http.StatusOK {
+			u.t.Fatalf("check-now status = %d", status)
+		}
+		u.waitFor(`window.e2eLiveState.livePendingBoardGroups.has("Web, Production")`)
+
+		eval[bool](u, `(() => {
+			window.e2eWholeBoardMessage = false;
+			window.e2eLiveState.liveSocket.addEventListener("message", (event) => {
+				const payload = JSON.parse(event.data);
+				if (payload.type === "refresh" && payload.parts?.includes("board") && !payload.board_groups?.length) {
+					window.e2eWholeBoardMessage = true;
+				}
+			});
+			return true;
+		})()`)
+		status = evalAsync[int](u, `(async () => {
+			const response = await fetch("/smoke/monitors/import/confirm", {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					count: "1", name_0: "Live Added", group_0: "Live Added", kind_0: "heartbeat",
+					target_0: "heartbeat", interval_seconds_0: "86400", timeout_seconds_0: "600",
+					enabled_0: "on", tls_mode_0: "none", cert_warning_days_0: "21", executor_kind_0: "local"
+				})
+			});
+			return response.status;
+		})()`)
+		if status != http.StatusOK {
+			u.t.Fatalf("add monitor status = %d", status)
+		}
+		u.waitFor(`window.e2eWholeBoardMessage`)
+
+		eval[bool](u, `(() => {
+			window.e2eRealFetch = window.fetch;
+			window.e2eSnapshotURLs = [];
+			window.fetch = (input, init) => {
+				const target = String(typeof input === "string" ? input : (input && input.url) || "");
+				if (!target.includes("/live/snapshot")) return window.e2eRealFetch(input, init);
+				window.e2eSnapshotURLs.push(target);
+				if (window.e2eSnapshotURLs.length === 1) {
+					return new Promise((_, reject) => setTimeout(() => reject(new Error("e2e snapshot failure")), 8000));
+				}
+				return window.e2eRealFetch(input, init);
+			};
+			window.e2eGroupMessage = false;
+			window.e2eLiveState.liveSocket.addEventListener("message", (event) => {
+				const payload = JSON.parse(event.data);
+				if (payload.type === "refresh" && payload.board_groups?.includes("Web, Production")) {
+					window.e2eGroupMessage = true;
+				}
+			});
+			return true;
+		})()`)
+		u.key(kb.Escape)
+		u.waitFor(`!document.getElementById("monitor-modal").open`)
+		u.waitFor(`window.e2eSnapshotURLs.length > 0`)
+		firstURL, err := url.Parse(eval[string](u, `window.e2eSnapshotURLs[0]`))
+		if err != nil {
+			u.t.Fatal(err)
+		}
+		if firstURL.Query().Has("board_groups") {
+			u.t.Fatalf("whole-board request was narrowed to groups: %s", firstURL)
+		}
+
+		down.Store(true)
+		status = evalAsync[int](u, `(async () => {
+			const id = `+card("Smoke Edited")+`.dataset.monitorId;
+			const response = await fetch("/smoke/monitors/check-now", {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({ id })
+			});
+			return response.status;
+		})()`)
+		if status != http.StatusOK {
+			u.t.Fatalf("second check-now status = %d", status)
+		}
+		u.waitFor(`window.e2eGroupMessage`)
+		u.waitFor(card("Live Added"))
+		urls := eval[[]string](u, `window.e2eSnapshotURLs`)
+		if len(urls) < 2 {
+			u.t.Fatalf("failed whole-board request was not retried: %q", urls)
+		}
+		for _, raw := range urls[1:] {
+			retryURL, err := url.Parse(raw)
+			if err != nil {
+				u.t.Fatal(err)
+			}
+			if retryURL.Query().Has("board_groups") {
+				u.t.Fatalf("retry lost the pending whole-board request: %s", retryURL)
+			}
+		}
+		eval[bool](u, `(() => { window.fetch = window.e2eRealFetch; delete window.e2eRealFetch; return true; })()`)
+	})
+
 	u.step(t, "heartbeat monitor", func() {
 		u.open("/smoke/")
 		u.click(`document.getElementById("open-create-monitor")`)

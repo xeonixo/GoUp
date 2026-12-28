@@ -337,6 +337,17 @@ func eval[T any](u *ui, js string) T {
 	return value
 }
 
+func evalAsync[T any](u *ui, js string) T {
+	u.t.Helper()
+	ctx, cancel := context.WithTimeout(u.ctx, waitTimeout)
+	defer cancel()
+	value, err := chromedp.Run(ctx, chromedp.Evaluate[T](js, chromedp.EvalAwaitPromise))
+	if err != nil {
+		u.t.Fatalf("evaluate async %s: %v", js, err)
+	}
+	return value
+}
+
 // wait polls until the JS expression returns "" and fails with its last answer otherwise.
 // Errors are retried too: during a navigation the page has no usable context.
 func (u *ui) wait(what, js string) {
