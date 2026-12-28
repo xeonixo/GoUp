@@ -141,6 +141,11 @@ func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetr
 }
 
 func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry) {
+	// Keep the currency check, delivery and retry state writes in the same
+	// per-monitor critical section as result processing.
+	unlock := lockMonitorDispatch(d.lockNamespace, retry.Transition.Monitor.ID)
+	defer unlock()
+
 	var notifier Notifier
 	var fanout FanoutNotifier
 	for _, n := range d.notifiers {

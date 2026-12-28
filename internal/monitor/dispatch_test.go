@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 )
@@ -319,5 +320,92 @@ func TestRetryComparesStatusWithAnnouncedBaseline(t *testing.T) {
 	})
 	if notifier.calls != 1 || len(store.superseded) != 0 {
 		t.Fatalf("recovery retry calls=%d superseded=%v, want delivery despite an unconfirmed raw DOWN", notifier.calls, store.superseded)
+	}
+}
+
+type retryOrderNotifier struct {
+	mu           sync.Mutex
+	completed    []Status
+	retryStarted chan struct{}
+	releaseRetry chan struct{}
+	recoverySent chan struct{}
+	startOnce    sync.Once
+	recoveryOnce sync.Once
+}
+
+func (n *retryOrderNotifier) Enabled() bool     { return true }
+func (n *retryOrderNotifier) EndpointID() int64 { return 1 }
+func (n *retryOrderNotifier) EventType() string { return "status_transition" }
+func (n *retryOrderNotifier) Notify(_ context.Context, tr Transition) error {
+	if tr.Current == StatusDown {
+		n.startOnce.Do(func() { close(n.retryStarted) })
+		<-n.releaseRetry
+	}
+	n.mu.Lock()
+	n.completed = append(n.completed, tr.Current)
+	n.mu.Unlock()
+	if tr.Current == StatusUp {
+		n.recoveryOnce.Do(func() { close(n.recoverySent) })
+	}
+	return nil
+}
+
+func (n *retryOrderNotifier) statuses() []Status {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]Status(nil), n.completed...)
+}
+
+func TestRetryDeliverySharesMonitorDispatchLock(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{
+		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown, NotifyOnRecovery: true}, LastResult: &Result{Status: StatusDown}},
+	}}
+	notifier := &retryOrderNotifier{
+		retryStarted: make(chan struct{}),
+		releaseRetry: make(chan struct{}),
+		recoverySent: make(chan struct{}),
+	}
+	d := testDispatcher(store, notifier)
+	retryDone := make(chan struct{})
+	go func() {
+		d.dispatchRetry(context.Background(), NotificationRetry{
+			ID: 34, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3, QueuedAt: time.Now().UTC(),
+			Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown, CheckedAt: time.Now().UTC()},
+		})
+		close(retryDone)
+	}()
+	select {
+	case <-notifier.retryStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry delivery did not start")
+	}
+
+	recoveryDone := make(chan bool, 1)
+	go func() {
+		recoveryDone <- d.ProcessResult(context.Background(), Snapshot{
+			Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown, NotifyOnRecovery: true}, LastResult: &Result{Status: StatusDown},
+		}, Result{MonitorID: 1, Status: StatusUp, CheckedAt: time.Now().UTC()})
+	}()
+	select {
+	case <-notifier.recoverySent:
+		t.Error("recovery was delivered while the retried DOWN was still in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(notifier.releaseRetry)
+	select {
+	case <-retryDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry delivery did not finish")
+	}
+	select {
+	case ok := <-recoveryDone:
+		if !ok {
+			t.Fatal("recovery result was not saved")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("recovery did not finish")
+	}
+	if got := notifier.statuses(); len(got) != 2 || got[0] != StatusDown || got[1] != StatusUp {
+		t.Errorf("delivery completion order = %v, want [down up]", got)
 	}
 }
