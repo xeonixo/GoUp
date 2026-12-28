@@ -78,23 +78,38 @@ WHERE announced_status = '' AND COALESCE(last_status, '') != ''
 // row of that monitor into a temporary btree — a full read of the history,
 // spilled to disk, several times a second.
 //
-// status and latency_ms make it cover the P95 and latency chart queries. Without them SQLite fetched
-// each of the 10,000 results of a week from its own place in the file, which took seconds.
+// status, latency_ms and in_maintenance make it cover the P95 and latency chart queries. Without
+// them SQLite fetched each of the 10,000 results of a week from its own place in the file.
 //
-// Build the replacement first, then drop the older indexes so inserts do not maintain them.
+// Rebuild an outdated covering index, then drop older redundant indexes so inserts do not maintain them.
 func (s *Store) ensureMonitorResultHistoryIndex(ctx context.Context) error {
-	var name string
-	err := s.db.QueryRowContext(ctx, `
-SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_monitor_results_history'
-`).Scan(&name)
-	if err == sql.ErrNoRows {
-		columns := "monitor_id, checked_at DESC, id DESC, status"
-		hasLatency, err := s.tableHasColumn(ctx, "monitor_results", "latency_ms")
-		if err != nil {
-			return err
-		}
-		if hasLatency {
-			columns += ", latency_ms"
+	var definition string
+	indexErr := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'index' AND name = 'idx_monitor_results_history'
+`).Scan(&definition)
+	if indexErr != nil && indexErr != sql.ErrNoRows {
+		return fmt.Errorf("check monitor result history index: %w", indexErr)
+	}
+	hasLatency, err := s.tableHasColumn(ctx, "monitor_results", "latency_ms")
+	if err != nil {
+		return err
+	}
+	hasMaintenance, err := s.tableHasColumn(ctx, "monitor_results", "in_maintenance")
+	if err != nil {
+		return err
+	}
+	columns := "monitor_id, checked_at DESC, id DESC, status"
+	if hasLatency {
+		columns += ", latency_ms"
+	}
+	if hasMaintenance {
+		columns += ", in_maintenance"
+	}
+	if indexErr == sql.ErrNoRows || (hasMaintenance && !strings.Contains(definition, "in_maintenance")) {
+		if indexErr == nil {
+			if _, err := s.db.ExecContext(ctx, `DROP INDEX idx_monitor_results_history`); err != nil {
+				return fmt.Errorf("drop outdated monitor result history index: %w", err)
+			}
 		}
 		// The one-time build sorts the whole history. The default container
 		// mounts /tmp as a 64MB tmpfs, which cannot hold that spill, so put
@@ -103,8 +118,6 @@ SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_monitor_resu
 		if _, err := s.db.ExecContext(ctx, `CREATE INDEX idx_monitor_results_history ON monitor_results(`+columns+`)`); err != nil {
 			return fmt.Errorf("create monitor result history index: %w", err)
 		}
-	} else if err != nil {
-		return fmt.Errorf("check monitor result history index: %w", err)
 	}
 	for _, old := range []string{"idx_monitor_results_latest", "idx_monitor_results_monitor_checked_at"} {
 		if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS `+old); err != nil {

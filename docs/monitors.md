@@ -166,6 +166,7 @@ Tenant admins and operators manage windows under **Settings → Maintenance wind
 - **Time zone:** start and end are wall-clock times in the selected IANA timezone and are stored as UTC instants. Operators can download an `.ics` calendar of all windows from the settings page.
 - While a window covers a monitor, checks keep running and are stored with `in_maintenance = 1`. They count towards `total_checks` and `maintenance_checks` of the hourly rollup but not towards up/down/degraded, so they do not lower uptime. No notifications are sent, no incident or state-change event is created for downtime inside the window, and no reminders are sent.
 - A window is judged by the check time, not by the arrival time: a result a remote node buffered inside the window is still maintenance even when it arrives after the window ended.
+- Average and P95 latency on the monitor detail page use only up/degraded results outside maintenance windows.
 - Renaming a group also renames it in maintenance windows and webhook filters. Deleting a group removes it there; a window or webhook filter that has no target left matches nothing.
 - When the window ends, one summary notification is sent if the monitor's status differs from the last status the notification channels were told about (same mechanism as the mute catch-up; the marker is `monitors.mute_start_status`, the comparison uses `monitors.announced_status`).
 - The dashboard card, group header and detail page show a "Maintenance" status; the monitor menu has a quick action **Start maintenance (1 h)**.
