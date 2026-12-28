@@ -660,7 +660,10 @@ func (a *Agent) runCheck(ctx context.Context, item assignedMonitorSpec, schedule
 	mon := buildMonitor(item, kind)
 	timeout := mon.Timeout + checkTimeoutGrace
 
-	result := a.runCheckerGuarded(ctx, checker, mon, timeout)
+	result, completed := a.runCheckerGuardedOutcome(ctx, checker, mon, timeout)
+	if !completed {
+		return reportResult{}, false
+	}
 	result.CheckedAt = scheduledAt.UTC()
 
 	if result.Status != monitor.StatusUp && item.RetryCount > 0 {
@@ -669,10 +672,13 @@ func (a *Agent) runCheck(ctx context.Context, item assignedMonitorSpec, schedule
 				select {
 				case <-time.After(time.Duration(item.RetryIntervalSeconds) * time.Second):
 				case <-ctx.Done():
-					return toReportResult(result), true
+					return reportResult{}, false
 				}
 			}
-			retryResult := a.runCheckerGuarded(ctx, checker, mon, timeout)
+			retryResult, retryCompleted := a.runCheckerGuardedOutcome(ctx, checker, mon, timeout)
+			if !retryCompleted {
+				return reportResult{}, false
+			}
 			retryResult.CheckedAt = scheduledAt.UTC()
 			result = retryResult
 			if result.Status == monitor.StatusUp {
@@ -688,31 +694,20 @@ func (a *Agent) runCheck(ctx context.Context, item assignedMonitorSpec, schedule
 // context-ignoring checker produces a synthetic down result instead of killing
 // the worker slot (or the whole process).
 func (a *Agent) runCheckerGuarded(ctx context.Context, checker monitor.Checker, mon monitor.Monitor, timeout time.Duration) monitor.Result {
+	result, _ := a.runCheckerGuardedOutcome(ctx, checker, mon, timeout)
+	return result
+}
+
+func (a *Agent) runCheckerGuardedOutcome(ctx context.Context, checker monitor.Checker, mon monitor.Monitor, timeout time.Duration) (monitor.Result, bool) {
 	startedAt := time.Now()
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	resultCh := make(chan monitor.Result, 1)
-
-	go func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				resultCh <- monitor.Result{
-					MonitorID: mon.ID,
-					CheckedAt: time.Now().UTC(),
-					Status:    monitor.StatusDown,
-					Latency:   time.Since(startedAt),
-					Message:   "monitor check failed unexpectedly",
-				}
-				a.logger.Error("remote monitor checker panicked", "monitor_id", mon.ID, "kind", mon.Kind, "panic", recovered)
-			}
-		}()
-		resultCh <- checker.Check(runCtx, mon)
-	}()
-
-	select {
-	case result := <-resultCh:
-		return result
-	case <-runCtx.Done():
+	type outcome struct {
+		result   monitor.Result
+		finished bool
+	}
+	resultCh := make(chan outcome, 1)
+	timeoutResult := func() monitor.Result {
 		return monitor.Result{
 			MonitorID: mon.ID,
 			CheckedAt: time.Now().UTC(),
@@ -720,6 +715,47 @@ func (a *Agent) runCheckerGuarded(ctx context.Context, checker monitor.Checker, 
 			Latency:   time.Since(startedAt),
 			Message:   fmt.Sprintf("monitor check timed out after %s", timeout),
 		}
+	}
+	finish := func(item outcome) (monitor.Result, bool) {
+		if item.finished {
+			return item.result, true
+		}
+		if ctx.Err() != nil {
+			return item.result, false
+		}
+		return timeoutResult(), true
+	}
+
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				resultCh <- outcome{
+					result: monitor.Result{
+						MonitorID: mon.ID,
+						CheckedAt: time.Now().UTC(),
+						Status:    monitor.StatusDown,
+						Latency:   time.Since(startedAt),
+						Message:   "monitor check failed unexpectedly",
+					},
+					finished: runCtx.Err() == nil,
+				}
+				a.logger.Error("remote monitor checker panicked", "monitor_id", mon.ID, "kind", mon.Kind, "panic", recovered)
+			}
+		}()
+		result := checker.Check(runCtx, mon)
+		resultCh <- outcome{result: result, finished: runCtx.Err() == nil}
+	}()
+
+	select {
+	case item := <-resultCh:
+		return finish(item)
+	case <-runCtx.Done():
+		select {
+		case item := <-resultCh:
+			return finish(item)
+		default:
+		}
+		return timeoutResult(), ctx.Err() == nil
 	}
 }
 

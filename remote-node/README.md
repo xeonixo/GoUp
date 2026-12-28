@@ -59,7 +59,7 @@ The pending buffer is in memory by default, so a hard crash can lose up to 100 b
 
 When set, the agent appends every buffered result to `<REMOTE_NODE_DATA_DIR>/pending-results.spool` (one JSON object per line), reloads the still-pending entries into the buffer on startup (buffer capacity applies; overflow is dropped oldest-first with a warning), and prunes the sent entries after a report batch was accepted (HTTP 2xx) by rewriting the file atomically. Invalid lines are skipped with a warning. On any spool I/O error the agent logs a warning and degrades to in-memory-only mode — the spool never takes the agent down.
 
-On shutdown (SIGTERM/SIGINT) the agent waits up to 5s for in-flight checks and performs a final report flush, so results computed right before a restart are not lost.
+On shutdown (SIGTERM/SIGINT) the agent waits up to 5s for in-flight checks and performs a final report flush. Results that finished before shutdown are delivered; checks interrupted by shutdown are discarded instead of being reported as down.
 
 The Control Plane stores those results in the same internal flows used for local checks:
 
