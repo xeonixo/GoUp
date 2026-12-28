@@ -75,6 +75,8 @@ ICMP sends three echo probes per target and reports up when at least one reply a
 
 For A, AAAA, MX, TXT and SRV lookups made through Go's resolver, a target containing a dot is queried as a fully qualified name only; search domains from the host configuration are not appended. Single-label targets such as compose service names and `localhost` keep the system search behavior and `/etc/hosts` resolution. The internal trailing dot is omitted from results and error messages.
 
+Raw DNS queries, including the parent-NS lookup, divide one absolute check timeout across the configured servers so every server gets a turn. A single server gets two tries within that budget so one lost UDP packet is retransmitted; a truncated UDP response is retried over TCP within the same try's budget.
+
 ### Secure DNS (DoH, DoT, DoQ, DoH3)
 
 `sdns` monitors resolve a name through an encrypted resolver and can require the answer to contain keywords, the same way a plain DNS monitor does. The certificate on the encrypted session is recorded and can mark the monitor degraded before it expires.

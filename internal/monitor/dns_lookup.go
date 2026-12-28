@@ -238,41 +238,59 @@ func lookupDNSRawRR(ctx context.Context, host string, qtype uint16, preferredSer
 		return dnsRawAnswer{}, fmt.Errorf("no dns resolvers configured")
 	}
 
+	deadline := dnsAttemptDeadline(ctx, timeout)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	attemptsPerServer := 1
+	totalAttempts := len(servers)
+	if len(servers) == 1 {
+		attemptsPerServer = 2
+		totalAttempts = 2
+	}
+	// Divide the absolute check budget across all tries so a blackholed server
+	// cannot starve the others; one server gets a retransmission for a lost packet.
+	// Equal shares avoid an arbitrary short cap that could fail a slow but working
+	// resolver, while the absolute deadline still bounds the whole lookup.
+	perTry := timeout / time.Duration(totalAttempts)
+
 	var lastErr error
 	var empty *dnsRawAnswer
+serverLoop:
 	for _, server := range servers {
 		question := new(mdns.Msg)
 		question.SetQuestion(qname, qtype)
 		question.RecursionDesired = true
-		response, exchangeErr := dnsExchange(ctx, server, question, timeout)
-		if exchangeErr != nil {
-			lastErr = exchangeErr
-			if ctx.Err() != nil {
-				return dnsRawAnswer{}, ctx.Err()
+		for attempt := 0; attempt < attemptsPerServer; attempt++ {
+			response, exchangeErr := dnsExchange(ctx, server, question, perTry)
+			if exchangeErr != nil {
+				lastErr = exchangeErr
+				if ctx.Err() != nil {
+					return dnsRawAnswer{}, ctx.Err()
+				}
+				if errors.Is(exchangeErr, errDNSBlockedAddress) {
+					return dnsRawAnswer{}, exchangeErr
+				}
+				continue
 			}
-			if errors.Is(exchangeErr, errDNSBlockedAddress) {
-				return dnsRawAnswer{}, exchangeErr
+			if response.Rcode == mdns.RcodeNameError {
+				return dnsRawAnswer{}, fmt.Errorf("%w: %s", errDNSNXDomain, strings.TrimSuffix(qname, "."))
 			}
-			continue
-		}
-		if response.Rcode == mdns.RcodeNameError {
-			return dnsRawAnswer{}, fmt.Errorf("%w: %s", errDNSNXDomain, strings.TrimSuffix(qname, "."))
-		}
-		if response.Rcode != mdns.RcodeSuccess {
-			label := mdns.RcodeToString[response.Rcode]
-			if label == "" {
-				label = fmt.Sprintf("%d", response.Rcode)
+			if response.Rcode != mdns.RcodeSuccess {
+				label := mdns.RcodeToString[response.Rcode]
+				if label == "" {
+					label = fmt.Sprintf("%d", response.Rcode)
+				}
+				lastErr = fmt.Errorf("dns rcode %s from %s", label, server)
+				continue serverLoop
 			}
-			lastErr = fmt.Errorf("dns rcode %s from %s", label, server)
-			continue
+			matches := matchingDNSAnswers(response.Answer, qname, qtype)
+			if len(matches) == 0 {
+				// NOERROR without matching records is an empty answer, not NXDOMAIN.
+				empty = &dnsRawAnswer{server: server, authoritative: response.Authoritative}
+				continue serverLoop
+			}
+			return dnsRawAnswer{records: matches, server: server, authoritative: response.Authoritative}, nil
 		}
-		matches := matchingDNSAnswers(response.Answer, qname, qtype)
-		if len(matches) == 0 {
-			// NOERROR without matching records is an empty answer, not NXDOMAIN.
-			empty = &dnsRawAnswer{server: server, authoritative: response.Authoritative}
-			continue
-		}
-		return dnsRawAnswer{records: matches, server: server, authoritative: response.Authoritative}, nil
 	}
 	if empty != nil {
 		return *empty, nil

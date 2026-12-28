@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -711,5 +712,96 @@ func TestDNSSystemLookupsDoNotUseSearchDomains(t *testing.T) {
 				t.Fatal("resolver sent no query")
 			}
 		})
+	}
+}
+
+func writeDNSRawTestAnswer(w mdns.ResponseWriter, r *mdns.Msg) {
+	response := new(mdns.Msg)
+	response.SetReply(r)
+	if len(r.Question) > 0 {
+		question := r.Question[0]
+		header := mdns.RR_Header{Name: question.Name, Rrtype: question.Qtype, Class: mdns.ClassINET, Ttl: 60}
+		switch question.Qtype {
+		case mdns.TypeCNAME:
+			response.Answer = []mdns.RR{&mdns.CNAME{Hdr: header, Target: "target.example.test."}}
+		case mdns.TypeSOA:
+			response.Answer = []mdns.RR{&mdns.SOA{Hdr: header, Ns: "ns.example.test.", Mbox: "hostmaster.example.test.", Serial: 1, Refresh: 2, Retry: 3, Expire: 4, Minttl: 5}}
+		case mdns.TypeCAA:
+			response.Answer = []mdns.RR{&mdns.CAA{Hdr: header, Tag: "issue", Value: "ca.example.test"}}
+		}
+	}
+	_ = w.WriteMsg(response)
+}
+
+func TestLookupDNSRawRRLeavesTimeForNextServer(t *testing.T) {
+	for _, qtype := range []uint16{mdns.TypeCNAME, mdns.TypeSOA, mdns.TypeCAA} {
+		t.Run(mdns.TypeToString[qtype], func(t *testing.T) {
+			blackholeAddr, stopBlackhole := startDNSWireServer(t, func(mdns.ResponseWriter, *mdns.Msg) {})
+			defer stopBlackhole()
+			answerAddr, stopAnswer := startDNSWireServer(t, writeDNSRawTestAnswer)
+			defer stopAnswer()
+
+			originalResolvers := dnsResolverServersFn
+			dnsResolverServersFn = func(string) ([]string, error) {
+				return []string{blackholeAddr, answerAddr}, nil
+			}
+			defer func() { dnsResolverServersFn = originalResolvers }()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+			defer cancel()
+			answer, err := lookupDNSRawRR(ctx, "service.example.test", qtype, "", 800*time.Millisecond)
+			if err != nil {
+				t.Fatalf("second server did not get a turn within the check timeout: %v", err)
+			}
+			if answer.server != answerAddr || len(answer.records) != 1 {
+				t.Fatalf("answer = %+v, want one record from %s", answer, answerAddr)
+			}
+		})
+	}
+}
+
+func TestLookupDNSRawRRRetriesSingleServer(t *testing.T) {
+	var requests atomic.Int32
+	addr, stop := startDNSWireServer(t, func(w mdns.ResponseWriter, r *mdns.Msg) {
+		if requests.Add(1) == 1 {
+			return
+		}
+		writeDNSRawTestAnswer(w, r)
+	})
+	defer stop()
+
+	originalResolvers := dnsResolverServersFn
+	dnsResolverServersFn = func(string) ([]string, error) { return []string{addr}, nil }
+	defer func() { dnsResolverServersFn = originalResolvers }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	records, answeredBy, err := lookupDNSCAA(ctx, "service.example.test", "", 600*time.Millisecond)
+	if err != nil {
+		t.Fatalf("single server was not retried: %v", err)
+	}
+	if answeredBy != addr || len(records) != 1 {
+		t.Fatalf("records = %v from %q, want one CAA record from %q", records, answeredBy, addr)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("requests = %d, want one retransmission", got)
+	}
+}
+
+func TestLookupDNSRawRRAllowsSlowAnswerWithinAttemptBudget(t *testing.T) {
+	addr, stop := startDNSWireServer(t, func(w mdns.ResponseWriter, r *mdns.Msg) {
+		time.Sleep(200 * time.Millisecond)
+		writeDNSRawTestAnswer(w, r)
+	})
+	defer stop()
+
+	originalResolvers := dnsResolverServersFn
+	dnsResolverServersFn = func(string) ([]string, error) { return []string{addr}, nil }
+	defer func() { dnsResolverServersFn = originalResolvers }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, _, err := lookupDNSCAA(ctx, "service.example.test", "", time.Second); err != nil {
+		t.Fatalf("slow answer inside the per-try budget failed: %v", err)
 	}
 }
