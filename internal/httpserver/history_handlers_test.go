@@ -25,7 +25,7 @@ func TestAggregateDailyLatency(t *testing.T) {
 		{HourBucket: day2.Add(5 * time.Hour), TotalChecks: 60, DownChecks: 60},
 	}
 
-	points := aggregateDailyLatency(rollups)
+	points := aggregateDailyLatency(rollups, day2.Add(6*time.Hour))
 	if len(points) != 2 {
 		t.Fatalf("expected 2 daily points, got %d", len(points))
 	}
@@ -47,6 +47,20 @@ func TestAggregateDailyLatency(t *testing.T) {
 	second := points[1]
 	if second.Status != "down" || second.LatencyChecks != 0 || second.LatencyMS != 0 {
 		t.Fatalf("unexpected fully down day: %+v", second)
+	}
+}
+
+func TestAggregateDailyLatencyExcludesFutureBuckets(t *testing.T) {
+	now := time.Date(2026, 6, 15, 12, 30, 0, 0, time.UTC)
+	currentHour := now.Truncate(time.Hour)
+	rollups := []store.MonitorHourlyRollup{
+		{HourBucket: currentHour.Add(-time.Hour), TotalChecks: 1, UpChecks: 1, LatencySumMS: 100, LatencyMinMS: 100, LatencyMaxMS: 100},
+		{HourBucket: currentHour.Add(time.Hour), TotalChecks: 1, DownChecks: 1},
+	}
+
+	points := aggregateDailyLatency(rollups, now)
+	if len(points) != 1 || points[0].TotalChecks != 1 || points[0].UpChecks != 1 || points[0].DownChecks != 0 {
+		t.Fatalf("points = %+v, want only the current up check", points)
 	}
 }
 
@@ -113,7 +127,7 @@ func TestWriteAggregatedLatencyHistoryUsesDailyRollups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list hourly rollups: %v", err)
 	}
-	wantPoints := aggregateDailyLatency(hourly)
+	wantPoints := aggregateDailyLatency(hourly, day.Add(4*time.Hour))
 	if len(wantPoints) != 1 || wantPoints[0].LatencyMS != 200 || wantPoints[0].Status != "degraded" {
 		t.Fatalf("unexpected hourly expectation: %+v", wantPoints)
 	}

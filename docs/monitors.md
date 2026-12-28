@@ -212,3 +212,5 @@ status.example.com {
 ```
 
 The page shows an overall banner, each monitor's current status, 90-day daily uptime bars with the percentage (computed from the hourly rollups, so unknown and maintenance checks do not count) and the time of the last update. It never exposes targets, hosts, URLs, error messages or latencies. If a selected monitor belongs to a monitor group, the group name is shown as a heading. The response is cached on the server for 30 seconds and sent with `Cache-Control: public, max-age=30`, so changes appear after at most about 30 seconds. A disabled page or an inactive tenant returns 404. The page and its feed always include every open incident alongside the newest resolved incidents, newest first.
+
+Uptime bars, trends, metrics, SLA reports and aggregated latency history ignore rollup buckets that start in the future. Daily buckets start at midnight UTC, so a future result later today cannot be separated from earlier results in the same daily bucket.

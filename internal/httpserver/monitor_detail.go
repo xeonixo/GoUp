@@ -119,7 +119,7 @@ func (s *Server) handleMonitorDetail(w http.ResponseWriter, r *http.Request) {
 		Monitor:   views[0],
 		Uptime:    uptime,
 		DayBars:   buildTrendPoints(hourlyRollups, now, detailDayRange),
-		Latency:   buildLatencyChart(aggregateDailyLatency(dailyRollups)),
+		Latency:   buildLatencyChart(aggregateDailyLatency(dailyRollups, now)),
 		Incidents: buildIncidentViews(incidents, now),
 	}
 	s.addP95Latency(r.Context(), appStore, monitorID, detail.Uptime, now)

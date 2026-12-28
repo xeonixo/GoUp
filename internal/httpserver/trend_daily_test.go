@@ -38,6 +38,35 @@ func TestBuildTrendPointsFromDailyRollups(t *testing.T) {
 	}
 }
 
+func TestBuildTrendPointsExcludesFutureBuckets(t *testing.T) {
+	now := time.Date(2026, 6, 15, 12, 30, 0, 0, time.UTC)
+
+	t.Run("monthly trend", func(t *testing.T) {
+		rollups := []store.MonitorHourlyRollup{
+			{MonitorID: 1, HourBucket: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), TotalChecks: 5, UpChecks: 5},
+			{MonitorID: 1, HourBucket: time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC), TotalChecks: 5, DownChecks: 5},
+		}
+		points := buildTrendPoints(rollups, now, parseTrendRange("12m"))
+		current := points[len(points)-1]
+		if current.EffectiveChecks != 5 || current.UpChecks != 5 || current.Class != "trend-up" {
+			t.Fatalf("current month = %+v, want only the five current up checks", current)
+		}
+	})
+
+	t.Run("status page day", func(t *testing.T) {
+		currentHour := now.Truncate(time.Hour)
+		rollups := []store.MonitorHourlyRollup{
+			{MonitorID: 1, HourBucket: currentHour, TotalChecks: 1, UpChecks: 1},
+			{MonitorID: 1, HourBucket: currentHour.Add(time.Hour), TotalChecks: 1, DownChecks: 1},
+		}
+		points := buildTrendPoints(rollups, now, statusPageTrendRange)
+		today := points[len(points)-1]
+		if today.EffectiveChecks != 1 || today.UpChecks != 1 || today.Class != "trend-up" {
+			t.Fatalf("today = %+v, want only the current up check", today)
+		}
+	})
+}
+
 func TestBuildTrendPointsFromDailyRollupsMonthly(t *testing.T) {
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	trend := parseTrendRange("12m")

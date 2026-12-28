@@ -135,7 +135,7 @@ func (s *Server) writeAggregatedLatencyHistory(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	points := aggregateDailyLatency(rollups)
+	points := aggregateDailyLatency(rollups, now)
 	latencySum, latencyCount := 0, 0
 	for _, point := range points {
 		latencySum += point.LatencySumMS
@@ -165,11 +165,16 @@ func (s *Server) writeAggregatedLatencyHistory(w http.ResponseWriter, r *http.Re
 }
 
 // aggregateDailyLatency folds hourly or daily rollups (sorted oldest first) into one point per UTC day.
-func aggregateDailyLatency(rollups []store.MonitorHourlyRollup) []aggregatedLatencyPoint {
+func aggregateDailyLatency(rollups []store.MonitorHourlyRollup, now time.Time) []aggregatedLatencyPoint {
 	points := make([]aggregatedLatencyPoint, 0, 32)
 	var current *aggregatedLatencyPoint
 	var currentDay time.Time
 	for _, rollup := range rollups {
+		// A daily bucket starts at midnight UTC, so a future result later today
+		// cannot be distinguished from current results in that same bucket.
+		if rollup.HourBucket.After(now) {
+			continue
+		}
 		day := rollup.HourBucket.UTC().Truncate(24 * time.Hour)
 		if current == nil || !day.Equal(currentDay) {
 			// Stamp the point at noon UTC so browsers within ±12h place it on the same calendar day.
