@@ -347,13 +347,14 @@ func TestCheckFamilyNeutralWhenFamilyHasNoAddresses(t *testing.T) {
 // fakeICMPConn is a scripted ICMP socket. WriteTo turns the outgoing echo
 // request into a scripted reply (or nothing).
 type fakeICMPConn struct {
-	mu       sync.Mutex
-	network  string
-	queue    [][]byte
-	peer     net.IP
-	closed   bool
-	writes   int
-	deadline time.Time
+	mu        sync.Mutex
+	network   string
+	queue     [][]byte
+	peer      net.IP
+	closed    bool
+	writes    int
+	deadline  time.Time
+	deadlines []time.Time
 	// respond returns the packets to enqueue for a request, in order.
 	respond func(request []byte, write int) [][]byte
 	// failAfter makes ReadFrom return an error once the queue is empty.
@@ -373,6 +374,7 @@ func (f *fakeICMPConn) SetDeadline(t time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deadline = t
+	f.deadlines = append(f.deadlines, t)
 	return nil
 }
 
@@ -727,8 +729,35 @@ func TestCheckTargetUsesOneSharedDeadlineAndSendsAllProbesFirst(t *testing.T) {
 	if attempt.Result.Status != StatusUp {
 		t.Fatalf("status=%s message=%q", attempt.Result.Status, attempt.Result.Message)
 	}
-	if !fake.deadline.Equal(deadline) {
-		t.Fatalf("socket deadline=%v, want shared deadline %v", fake.deadline, deadline)
+	if len(fake.deadlines) == 0 || !fake.deadlines[0].Equal(deadline) {
+		t.Fatalf("initial socket deadline=%v, want shared deadline %v", fake.deadlines, deadline)
+	}
+}
+
+func TestCheckTargetLostReplyUsesFirstReplyLatencyAndBriefGrace(t *testing.T) {
+	target := mustICMPTarget(t, "127.0.0.1")
+	respond := icmpDeadlineResponder(1, ipv4.ICMPTypeEchoReply, nil)
+	writes := 0
+	fake := newDeadlineICMPConn(func(request []byte, peer net.IP) ([]byte, error) {
+		writes++
+		if writes > 1 {
+			return nil, nil
+		}
+		return respond(request, peer)
+	})
+	stubICMPOpenConn(t, func(string) (icmpConn, error) { return fake, nil })
+
+	started := time.Now()
+	attempt := ICMPChecker{}.checkTarget(context.Background(), Monitor{ID: 1}, time.Now().UTC(), target, started.Add(600*time.Millisecond))
+	elapsed := time.Since(started)
+	if attempt.Result.Status != StatusUp || !strings.Contains(attempt.Result.Message, "(1/3 replies)") {
+		t.Fatalf("one reply must remain up with an accurate count: %+v", attempt.Result)
+	}
+	if elapsed >= 300*time.Millisecond {
+		t.Errorf("one lost reply held the worker for %s, want only a brief grace period", elapsed)
+	}
+	if attempt.Result.Latency >= 200*time.Millisecond {
+		t.Errorf("latency = %s, want the first reply time rather than the full timeout", attempt.Result.Latency)
 	}
 }
 

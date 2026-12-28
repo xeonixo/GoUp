@@ -20,6 +20,8 @@ const (
 	icmpDefaultTimeout = 10 * time.Second
 	// icmpProbeCount is the number of echo requests sent per address.
 	icmpProbeCount = 3
+	// icmpReplyGracePeriod bounds the wait for additional replies after the first.
+	icmpReplyGracePeriod = 100 * time.Millisecond
 )
 
 type ICMPChecker struct{}
@@ -368,6 +370,7 @@ func (c ICMPChecker) checkTarget(ctx context.Context, item Monitor, checkedAt ti
 	}
 
 	replies := 0
+	var firstReplyLatency time.Duration
 	repliedSequences := make(map[int]bool, icmpProbeCount)
 	buffer := make([]byte, 1500)
 	for replies < sent {
@@ -400,10 +403,20 @@ func (c ICMPChecker) checkTarget(ctx context.Context, item Monitor, checkedAt ti
 		}
 		repliedSequences[echo.Seq] = true
 		replies++
+		if replies == 1 {
+			firstReplyLatency = time.Since(attemptStartedAt)
+			graceDeadline := time.Now().Add(icmpReplyGracePeriod)
+			if deadline.Before(graceDeadline) {
+				graceDeadline = deadline
+			}
+			if err := conn.SetDeadline(graceDeadline); err != nil {
+				break
+			}
+		}
 	}
 
-	latency := time.Since(attemptStartedAt)
 	if replies > 0 {
+		latency := firstReplyLatency
 		return icmpAttempt{Result: Result{
 			MonitorID: item.ID, CheckedAt: checkedAt, Status: StatusUp, Latency: latency,
 			Message: fmt.Sprintf("ICMP echo ok from %s in %s (%d/%d replies)",

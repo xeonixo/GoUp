@@ -69,7 +69,7 @@ The persisted IPv4/IPv6 family is enforced. The create/edit UI exposes the IPv4/
 
 ### ICMP echo checks
 
-ICMP sends three echo probes per target and reports up when at least one reply arrives. It uses privileged ICMP sockets when available and falls back to unprivileged `udp4`/`udp6` sockets on permission errors. Targets refused by the monitor network policy are not probed. IPv6 literals keep their scope zone (for example `fe80::1%en0`), so a link-local target is probed on the named interface when the network policy allows private targets; a zone on an IPv4 address is rejected.
+ICMP sends three echo probes per target and reports up when at least one reply arrives. Latency is the time to the first valid reply; after that reply, GoUp waits at most 100 ms for the others, never beyond the check deadline, and still reports the actual reply count. It uses privileged ICMP sockets when available and falls back to unprivileged `udp4`/`udp6` sockets on permission errors. Targets refused by the monitor network policy are not probed. IPv6 literals keep their scope zone (for example `fe80::1%en0`), so a link-local target is probed on the named interface when the network policy allows private targets; a zone on an IPv4 address is rejected.
 
 ### Secure DNS (DoH, DoT, DoQ, DoH3)
 
