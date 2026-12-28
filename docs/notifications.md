@@ -28,6 +28,12 @@ Every user is tried on its own homeserver, so one unreachable or rejecting homes
 
 GoUp keeps one message per outage: reminders and the recovery edit the original alert. Matrix clients normally do not notify about edits, so only the first alert makes a sound. Use another channel as well if you rely on being notified about reminders or recoveries.
 
+## Web Push
+
+Web Push registrations are independent per tenant and user. The same browser endpoint can therefore receive alerts from several tenants; enabling or disabling it in one tenant does not remove another tenant's registration. Within one tenant, a different user who enables the same browser endpoint takes over that tenant's row, so a shared browser does not keep showing the previous user's alerts.
+
+**Disable** removes only the current tenant user's row. If the server already has no row for this tenant, it still reports whether another tenant uses the endpoint; the browser is unsubscribed only when no row remains anywhere. A failed enable with the same key leaves an existing browser subscription alone. If the push service reports the endpoint as gone (HTTP 404 or 410), GoUp removes that endpoint's rows in all tenants. Subscription-change events re-register the new endpoint for each tenant saved by the browser. The VAPID key is global, so an old key is dead for every tenant: **Enable** compares the key bytes and replaces the browser subscription when the key differs or is missing, never when it is the same. After a replacement, GoUp also tries to register the new endpoint with the other tenant configurations saved by the browser.
+
 ## Broken channels
 
 If three notifications in a row cannot be delivered through a channel, retries included, GoUp considers it broken. This covers Matrix, email, Web Push and webhooks.

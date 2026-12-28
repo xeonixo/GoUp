@@ -1128,7 +1128,7 @@
   "admin.setup.token_hint": "Shown in the server log on startup (or set via GOUP_SETUP_TOKEN).",
   "admin.provider_form.default_role_label": "Role for new users",
   "admin.provider_form.allowed_domains_label": "Allowed email domains (optional, comma separated)",
-  "admin.provider_form.allowed_groups_label": "Allowed groups (optional, comma separated)",
+  "admin.provider_form.allowed_groups_label": "Allowed groups (optional, comma, semicolon or newline separated; spaces are part of names)",
   "admin.provider_form.require_email_verified_label": "Require a verified email (email_verified claim)",
   "admin.provider_form.policy_note": "New users signing in via this provider get the selected role; existing members keep theirs. If domains are set, only users with an email in one of these domains may sign in – without the verification requirement this is only safe if users cannot change their own email in the IdP. If groups are set, the 'groups' claim must contain one of them. Authentik sends email_verified=false by default; only enable the requirement there after adjusting the property mapping.",
   "settings.users.blocked_title": "Removed users",

@@ -161,6 +161,40 @@ func newOIDCEnv(t *testing.T) (*secEnv, *fakeIssuer) {
 	return e, issuer
 }
 
+func TestOIDCCallbackClearsEphemeralCookiesBeforeResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		wrongState bool
+	}{
+		{name: "success"},
+		{name: "failure", wrongState: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, issuer := newOIDCEnv(t)
+			authURL, cookies := e.beginOIDC("acme")
+			params := issuer.approve(authURL, issuer.key, nil)
+			if tc.wrongState {
+				params.Set("state", "wrong-state")
+			}
+			rec := e.do(secReq{path: "/acme/auth/callback?" + params.Encode(), cookies: cookies})
+
+			want := map[string]bool{
+				"goup_oidc_state_acme":    true,
+				"goup_oidc_nonce_acme":    true,
+				"goup_oidc_provider_acme": true,
+			}
+			for _, cookie := range rec.Result().Cookies() {
+				if want[cookie.Name] && cookie.Value == "" && cookie.MaxAge < 0 {
+					delete(want, cookie.Name)
+				}
+			}
+			for name := range want {
+				t.Errorf("ephemeral cookie %s was not cleared in the response", name)
+			}
+		})
+	}
+}
+
 func TestOIDCLogin(t *testing.T) {
 	t.Parallel()
 	e, issuer := newOIDCEnv(t)
@@ -317,7 +351,7 @@ func TestOIDCLoginSessionIsRemembered(t *testing.T) {
 	if cookie == nil {
 		t.Fatal("no session cookie")
 	}
-	if cookie.Expires.IsZero() || cookie.MaxAge < int((29 * 24 * time.Hour).Seconds()) {
+	if cookie.Expires.IsZero() || cookie.MaxAge < int((29*24*time.Hour).Seconds()) {
 		t.Fatalf("SSO session must be a persistent 30 day cookie: expires=%v maxage=%d", cookie.Expires, cookie.MaxAge)
 	}
 }

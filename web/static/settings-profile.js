@@ -181,17 +181,89 @@
     return out;
   };
 
+  const applicationServerKeyBytes = (value) => {
+    if (!value || value.byteLength === 0) {
+      return null;
+    }
+    if (value instanceof ArrayBuffer || Object.prototype.toString.call(value) === '[object ArrayBuffer]') {
+      return new Uint8Array(value);
+    }
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    return null;
+  };
+
+  const sameApplicationServerKey = (subscription, wanted) => {
+    const existing = subscription && subscription.options && subscription.options.applicationServerKey;
+    const left = applicationServerKeyBytes(existing);
+    const right = applicationServerKeyBytes(wanted);
+    if (!left || !right || left.length !== right.length) {
+      return false;
+    }
+    for (let i = 0; i < left.length; i += 1) {
+      if (left[i] !== right[i]) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const deviceItems = () => Array.from(panel.querySelectorAll('[data-push-device]'));
 
-  // The service worker needs the (tenant specific) subscribe URL to re-register after the
-  // push service rotated the subscription ("pushsubscriptionchange").
+  // The service worker needs every tenant's subscribe URL to re-register after the
+  // push service rotated the subscription ("pushsubscriptionchange"). Keep the
+  // configurations separate: one browser subscription can serve several tenants.
   const storeWorkerConfig = async () => {
     try {
       const cache = await caches.open('push-config');
-      await cache.put('/__push-config', new Response(JSON.stringify({
-        subscribeUrl: data.pushSubscribeUrl,
-        keyUrl: data.pushKeyUrl
-      }), { headers: { 'Content-Type': 'application/json' } }));
+      const stored = await cache.match('/__push-config');
+      let configs = [];
+      if (stored) {
+        const saved = await stored.json();
+        configs = Array.isArray(saved) ? saved : [saved];
+      }
+      const current = { subscribeUrl: data.pushSubscribeUrl, keyUrl: data.pushKeyUrl };
+      configs = configs.filter((config) => config && config.subscribeUrl !== current.subscribeUrl);
+      configs.push(current);
+      await cache.put('/__push-config', new Response(JSON.stringify(configs), { headers: { 'Content-Type': 'application/json' } }));
+    } catch (_) {
+    }
+  };
+
+  const removeWorkerConfig = async () => {
+    try {
+      const cache = await caches.open('push-config');
+      const stored = await cache.match('/__push-config');
+      if (!stored) {
+        return;
+      }
+      const saved = await stored.json();
+      const configs = (Array.isArray(saved) ? saved : [saved])
+        .filter((config) => config && config.subscribeUrl !== data.pushSubscribeUrl);
+      await cache.put('/__push-config', new Response(JSON.stringify(configs), { headers: { 'Content-Type': 'application/json' } }));
+    } catch (_) {
+    }
+  };
+
+  // Keep the other tenants in sync after a manual key replacement. This is
+  // best-effort, just like the service worker's subscription-change handler.
+  const syncOtherTenants = async (body) => {
+    try {
+      const cache = await caches.open('push-config');
+      const stored = await cache.match('/__push-config');
+      if (!stored) {
+        return;
+      }
+      const saved = await stored.json();
+      const configs = (Array.isArray(saved) ? saved : [saved])
+        .filter((config) => config && config.subscribeUrl && config.subscribeUrl !== data.pushSubscribeUrl);
+      for (const config of configs) {
+        try {
+          await postJSON(config.subscribeUrl, body);
+        } catch (_) {
+        }
+      }
     } catch (_) {
     }
   };
@@ -236,7 +308,7 @@
       enableBtn.disabled = busy;
     }
     if (disableBtn) {
-      disableBtn.hidden = !subscription;
+      disableBtn.hidden = !known;
       disableBtn.disabled = busy;
     }
     if (testBtn) {
@@ -286,28 +358,45 @@
       }
       const { publicKey } = await keyResponse.json();
       const options = { userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) };
+      const previous = await reg.pushManager.getSubscription();
       let sub;
+      let replacedEndpoint = '';
+      let keyReplaced = false;
       try {
         sub = await reg.pushManager.subscribe(options);
       } catch (err) {
-        // A subscription made with another application server key blocks subscribe().
-        const old = await reg.pushManager.getSubscription();
-        if (!old) {
+        const old = previous || await reg.pushManager.getSubscription();
+        // The VAPID key is global: a different or missing old key is dead for
+        // every tenant. With the same key, never unsubscribe implicitly.
+        if (!old || sameApplicationServerKey(old, options.applicationServerKey)) {
           throw err;
         }
+        replacedEndpoint = old.endpoint;
+        keyReplaced = true;
         await old.unsubscribe();
         sub = await reg.pushManager.subscribe(options);
       }
-      const result = await postJSON(data.pushSubscribeUrl, sub.toJSON());
+      if (previous && previous.endpoint !== sub.endpoint) {
+        replacedEndpoint = previous.endpoint;
+      }
+      const body = Object.assign({}, sub.toJSON(), { oldEndpoint: replacedEndpoint });
+      const result = await postJSON(data.pushSubscribeUrl, body);
       if (!result.ok) {
-        try {
-          await sub.unsubscribe();
-        } catch (_) {
+        // Clean up only a subscription created by this attempt. An existing
+        // subscription may be the other tenant's only delivery path.
+        if (!previous) {
+          try {
+            await sub.unsubscribe();
+          } catch (_) {
+          }
         }
         setStatus(errorText(result), 'error');
         return;
       }
       await storeWorkerConfig();
+      if (keyReplaced || (replacedEndpoint && replacedEndpoint !== sub.endpoint)) {
+        await syncOtherTenants(body);
+      }
       rememberMessage(data.msgEnabled, 'active');
       setStatus(data.msgEnabled, 'active');
       reloadSoon();
@@ -318,11 +407,19 @@
     const sub = subscription || (registration ? await registration.pushManager.getSubscription() : null);
     if (sub) {
       const endpoint = sub.endpoint;
-      try {
-        await sub.unsubscribe();
-      } catch (_) {
+      const result = await postJSON(data.pushUnsubscribeUrl, { endpoint });
+      const missing = result.status === 404 && result.payload && result.payload.error === 'not_found';
+      if (!result.ok && !missing) {
+        setStatus(errorText(result), 'error');
+        return;
       }
-      await postJSON(data.pushUnsubscribeUrl, { endpoint });
+      if (result.payload.remaining === false) {
+        try {
+          await sub.unsubscribe();
+        } catch (_) {
+        }
+      }
+      await removeWorkerConfig();
     }
     rememberMessage(data.msgDisabled, '');
     setStatus(data.msgDisabled, '');
@@ -347,11 +444,14 @@
       setStatus(errorText(result), 'error');
       return;
     }
-    if (subscription && item.dataset.endpoint === subscription.endpoint) {
-      try {
-        await subscription.unsubscribe();
-      } catch (_) {
+    if (!subscription || item.dataset.endpoint === subscription.endpoint) {
+      if (subscription && result.payload.remaining === false) {
+        try {
+          await subscription.unsubscribe();
+        } catch (_) {
+        }
       }
+      await removeWorkerConfig();
     }
     rememberMessage(data.msgRemoved, '');
     reloadSoon();
@@ -417,7 +517,7 @@
     try {
       const reg = await getRegistration();
       subscription = await reg.pushManager.getSubscription();
-      if (subscription) {
+      if (subscription && deviceItems().some((item) => item.dataset.endpoint === subscription.endpoint)) {
         await storeWorkerConfig();
       }
     } catch (_) {

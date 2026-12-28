@@ -72,13 +72,11 @@ func DefaultPushPrefs() PushPrefs {
 	return PushPrefs{Down: true, Recovery: true, Degraded: true, Reminder: true}
 }
 
-func (s *ControlPlaneStore) ensurePushTables(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `
-CREATE TABLE IF NOT EXISTS push_subscriptions (
+const pushSubscriptionsTableSchema = `
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	tenant_id INTEGER NOT NULL,
 	user_id INTEGER NOT NULL,
-	endpoint TEXT NOT NULL UNIQUE,
+	endpoint TEXT NOT NULL,
 	p256dh_ciphertext TEXT NOT NULL,
 	auth_ciphertext TEXT NOT NULL,
 	user_agent TEXT NOT NULL DEFAULT '',
@@ -91,18 +89,62 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 	last_success_at DATETIME,
 	last_error TEXT NOT NULL DEFAULT '',
 	last_error_at DATETIME,
+	UNIQUE(tenant_id, endpoint),
 	FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
 	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-);
+`
+
+func (s *ControlPlaneStore) ensurePushTables(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`
+CREATE TABLE IF NOT EXISTS push_subscriptions (%s);
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(tenant_id, user_id);
-`); err != nil {
+`, pushSubscriptionsTableSchema)); err != nil {
 		return fmt.Errorf("create push subscriptions table: %w", err)
+	}
+
+	var tableSQL string
+	if err := s.db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'push_subscriptions'`).Scan(&tableSQL); err != nil {
+		return fmt.Errorf("inspect push subscriptions schema: %w", err)
+	}
+	if strings.Contains(tableSQL, "UNIQUE(tenant_id, endpoint)") {
+		return nil
+	}
+
+	// SQLite cannot drop the old global UNIQUE(endpoint) constraint. Rebuild
+	// the table in one transaction, retaining every column value and row id.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin push subscriptions migration: %w", err)
+	}
+	defer tx.Rollback()
+	for _, statement := range []string{
+		`DROP TABLE IF EXISTS push_subscriptions_new`,
+		fmt.Sprintf(`CREATE TABLE push_subscriptions_new (%s)`, pushSubscriptionsTableSchema),
+		`INSERT INTO push_subscriptions_new (
+	id, tenant_id, user_id, endpoint, p256dh_ciphertext, auth_ciphertext, user_agent, device_label,
+	notify_down, notify_recovery, notify_degraded, notify_reminder, created_at, last_success_at, last_error, last_error_at
+)
+SELECT id, tenant_id, user_id, endpoint, p256dh_ciphertext, auth_ciphertext, user_agent, device_label,
+	notify_down, notify_recovery, notify_degraded, notify_reminder, created_at, last_success_at, last_error, last_error_at
+FROM push_subscriptions`,
+		`DROP TABLE push_subscriptions`,
+		`ALTER TABLE push_subscriptions_new RENAME TO push_subscriptions`,
+		`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(tenant_id, user_id)`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("migrate push subscriptions to tenant scope: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit push subscriptions migration: %w", err)
 	}
 	return nil
 }
 
-// UpsertPushSubscription registers a device. The endpoint is unique: if it already exists
-// (even for another user or tenant) the row is reassigned to the caller and its keys refreshed.
+// UpsertPushSubscription registers a device. An endpoint is unique within one
+// tenant, so another user in that tenant takes the row over and a shared browser
+// does not keep the previous user's alerts. Other tenants keep independent rows
+// for the same browser endpoint.
 func (s *ControlPlaneStore) UpsertPushSubscription(ctx context.Context, sub PushSubscription) (PushSubscription, error) {
 	sub.Endpoint = strings.TrimSpace(sub.Endpoint)
 	if sub.TenantID <= 0 || sub.UserID <= 0 || sub.Endpoint == "" || sub.P256dh == "" || sub.Auth == "" {
@@ -141,8 +183,7 @@ SELECT COUNT(*) FROM push_subscriptions WHERE tenant_id = ? AND user_id = ? AND 
 INSERT INTO push_subscriptions (tenant_id, user_id, endpoint, p256dh_ciphertext, auth_ciphertext, user_agent, device_label,
 	notify_down, notify_recovery, notify_degraded, notify_reminder, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(endpoint) DO UPDATE SET
-	tenant_id = excluded.tenant_id,
+ON CONFLICT(tenant_id, endpoint) DO UPDATE SET
 	user_id = excluded.user_id,
 	p256dh_ciphertext = excluded.p256dh_ciphertext,
 	auth_ciphertext = excluded.auth_ciphertext,
@@ -167,7 +208,7 @@ ON CONFLICT(endpoint) DO UPDATE SET
 		return PushSubscription{}, fmt.Errorf("commit push subscription: %w", err)
 	}
 
-	items, err := s.queryPushSubscriptions(ctx, `WHERE ps.endpoint = ?`, sub.Endpoint)
+	items, err := s.queryPushSubscriptions(ctx, `WHERE ps.tenant_id = ? AND ps.user_id = ? AND ps.endpoint = ?`, sub.TenantID, sub.UserID, sub.Endpoint)
 	if err != nil || len(items) == 0 {
 		return PushSubscription{}, fmt.Errorf("reload push subscription: %v", err)
 	}
@@ -271,12 +312,25 @@ func (s *ControlPlaneStore) DeleteUserPushSubscription(ctx context.Context, tena
 	return n > 0, nil
 }
 
-// DeletePushSubscriptionByID removes a subscription the push service reported as gone.
+// DeletePushSubscriptionByID removes every tenant's row for an endpoint the
+// push service reported as gone (HTTP 404/410).
 func (s *ControlPlaneStore) DeletePushSubscriptionByID(ctx context.Context, id int64) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE id = ?`, id); err != nil {
+	if _, err := s.db.ExecContext(ctx, `
+DELETE FROM push_subscriptions
+WHERE endpoint = (SELECT endpoint FROM push_subscriptions WHERE id = ?)
+`, id); err != nil {
 		return fmt.Errorf("delete push subscription: %w", err)
 	}
 	return nil
+}
+
+// PushEndpointInUse reports whether any tenant still has a row for endpoint.
+func (s *ControlPlaneStore) PushEndpointInUse(ctx context.Context, endpoint string) (bool, error) {
+	var inUse bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM push_subscriptions WHERE endpoint = ?)`, strings.TrimSpace(endpoint)).Scan(&inUse); err != nil {
+		return false, fmt.Errorf("check push endpoint: %w", err)
+	}
+	return inUse, nil
 }
 
 // UpdatePushSubscriptionPrefs sets the event categories of one of the caller's devices.

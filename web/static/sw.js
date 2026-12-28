@@ -217,10 +217,11 @@ function urlBase64ToUint8Array(value) {
   return out;
 }
 
-// The push service rotated or expired the subscription: subscribe again and tell the server,
-// which moves the device's preferences over (oldEndpoint). The subscribe URL is tenant specific
-// and was stored by the settings page in the "push-config" cache (not prefixed "goup-", so
-// it survives cache cleanup on activate). Needs a still valid session cookie.
+// The push service rotated or expired the subscription: subscribe again and tell every
+// tenant that uses this browser, moving each tenant's preferences over (oldEndpoint).
+// Configurations are stored by the settings page in the "push-config" cache (not prefixed
+// "goup-", so they survive cache cleanup on activate). Each request uses that tenant's
+// session cookie; ReplacesEndpoint is scoped by the server to the same tenant and user.
 self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil((async () => {
     try {
@@ -229,29 +230,36 @@ self.addEventListener('pushsubscriptionchange', (event) => {
       if (!stored) {
         return;
       }
-      const config = await stored.json();
+      const saved = await stored.json();
+      const configs = (Array.isArray(saved) ? saved : [saved])
+        .filter((config) => config && config.subscribeUrl);
       const oldSubscription = event.oldSubscription || null;
-      let key = oldSubscription && oldSubscription.options && oldSubscription.options.applicationServerKey;
-      if (!key) {
-        const response = await fetch(config.keyUrl, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
-        if (!response.ok) {
-          return;
+      let subscription = event.newSubscription || null;
+      for (const config of configs) {
+        if (!subscription) {
+          let key = oldSubscription && oldSubscription.options && oldSubscription.options.applicationServerKey;
+          if (!key) {
+            const response = await fetch(config.keyUrl, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+            if (!response.ok) {
+              continue;
+            }
+            key = urlBase64ToUint8Array((await response.json()).publicKey);
+          }
+          subscription = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: key
+          });
         }
-        key = urlBase64ToUint8Array((await response.json()).publicKey);
+        const body = Object.assign({}, subscription.toJSON(), {
+          oldEndpoint: oldSubscription ? oldSubscription.endpoint : ''
+        });
+        await fetch(config.subscribeUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(body)
+        });
       }
-      const subscription = event.newSubscription || await self.registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: key
-      });
-      const body = Object.assign({}, subscription.toJSON(), {
-        oldEndpoint: oldSubscription ? oldSubscription.endpoint : ''
-      });
-      await fetch(config.subscribeUrl, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(body)
-      });
     } catch (_) {
     }
   })());

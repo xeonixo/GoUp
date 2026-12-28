@@ -285,6 +285,55 @@ func TestShortLocalPasswordsRejected(t *testing.T) {
 	}
 }
 
+func TestOIDCGroupPolicyPreservesSpaces(t *testing.T) {
+	provider := AuthProvider{AllowedGroups: "GoUp Admins"}
+	if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{"GoUp Admins"}}); err != nil {
+		t.Fatalf("exact group with a space was rejected: %v", err)
+	}
+	for _, group := range []string{"GoUp", "Admins"} {
+		if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{group}}); err == nil {
+			t.Fatalf("partial group %q was accepted", group)
+		}
+	}
+	provider.AllowedGroups = "GoUp\tAdmins"
+	if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{"GoUp\tAdmins"}}); err != nil {
+		t.Fatalf("tab inside a group name was treated as a separator: %v", err)
+	}
+
+	provider.AllowedGroups = "GoUp Admins;Ops,Other\nThird Group"
+	for _, group := range []string{"GoUp Admins", "Ops", "Other", "Third Group"} {
+		if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{group}}); err != nil {
+			t.Errorf("group %q after delimiter parsing was rejected: %v", group, err)
+		}
+	}
+
+	ctx := context.Background()
+	cp, dir := openTestControlPlane(t)
+	tenant, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.UpsertAuthProvider(ctx, tenant.ID, "sso", "oidc", "SSO", testIssuer, "client"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cp.UpdateAuthProviderPolicy(ctx, tenant.ID, "sso", "viewer", "Example.com corp.test", "GoUp Admins;Ops,GoUp Admins\nThird Group", false); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := cp.GetAuthProvider(ctx, tenant.ID, "sso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AllowedGroups != "GoUp Admins,Ops,Third Group" {
+		t.Fatalf("normalized groups = %q", stored.AllowedGroups)
+	}
+	if stored.AllowedEmailDomains != "example.com,corp.test" {
+		t.Fatalf("normalized domains = %q", stored.AllowedEmailDomains)
+	}
+	if err := stored.CheckOIDCAccess(OIDCClaims{Email: "user@corp.test", Groups: []string{"Third Group"}}); err != nil {
+		t.Fatalf("stored policy rejected a valid claim: %v", err)
+	}
+}
+
 func TestProviderPolicy(t *testing.T) {
 	yes, no := true, false
 	p := AuthProvider{AllowedEmailDomains: "Example.com, @corp.test", AllowedGroups: "goup-users", RequireEmailVerified: true}
@@ -326,6 +375,73 @@ func TestProviderPolicy(t *testing.T) {
 	strict := AuthProvider{RequireEmailVerified: true}
 	if err := strict.CheckOIDCAccess(OIDCClaims{Email: "x@y.z"}); err == nil {
 		t.Errorf("missing claim must be rejected when verification is required")
+	}
+}
+
+func TestOIDCReloginPreservesProfileAndIdentityClaimRules(t *testing.T) {
+	ctx := context.Background()
+	cp, dir := openTestControlPlane(t)
+	tenant, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-profile", "first@example.com", "First", tenant.ID, "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cp.UpdateUserProfileForTenant(ctx, tenant.ID, first.UserID, "alerts@example.com", "Alert recipient", "en"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing claims must not erase the address or name entered in the profile.
+	got, err := cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-profile", "", "", tenant.ID, "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Email != "alerts@example.com" || got.DisplayName != "Alert recipient" {
+		t.Fatalf("empty claims overwrote profile: %#v", got)
+	}
+	var identityEmail string
+	if err := cp.db.QueryRowContext(ctx, `SELECT email FROM user_identities WHERE user_id = ? AND provider_key = 'oidc-primary'`, first.UserID).Scan(&identityEmail); err != nil {
+		t.Fatal(err)
+	}
+	if identityEmail != "first@example.com" {
+		t.Fatalf("empty claim overwrote identity email: %q", identityEmail)
+	}
+
+	// A present claim may update the identity, but not a non-empty profile.
+	got, err = cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-profile", "new@example.com", "New name", tenant.ID, "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Email != "alerts@example.com" || got.DisplayName != "Alert recipient" {
+		t.Fatalf("present claims overwrote profile: %#v", got)
+	}
+	if err := cp.db.QueryRowContext(ctx, `SELECT email FROM user_identities WHERE user_id = ? AND provider_key = 'oidc-primary'`, first.UserID).Scan(&identityEmail); err != nil {
+		t.Fatal(err)
+	}
+	if identityEmail != "new@example.com" {
+		t.Fatalf("identity did not follow present claim: %q", identityEmail)
+	}
+
+	// Empty profile fields are filled from a present claim.
+	if err := cp.UpdateUserProfileForTenant(ctx, tenant.ID, first.UserID, "", "", "en"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = cp.UpsertOIDCUserIdentity(ctx, "oidc-primary", testIssuer, "sub-profile", "filled@example.com", "Filled name", tenant.ID, "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Email != "filled@example.com" || got.DisplayName != "Filled name" {
+		t.Fatalf("empty profile was not filled: %#v", got)
+	}
+
+	// Provider policy is evaluated from the token claim, never the profile address.
+	verified := true
+	provider := AuthProvider{AllowedEmailDomains: "allowed.example", RequireEmailVerified: true}
+	if err := provider.CheckOIDCAccess(OIDCClaims{Email: "user@evil.example", EmailVerified: &verified}); err == nil {
+		t.Fatal("profile address must not satisfy the token domain policy")
 	}
 }
 

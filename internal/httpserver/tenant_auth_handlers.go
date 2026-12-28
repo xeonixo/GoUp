@@ -128,7 +128,9 @@ func (s *Server) handleTenantAuthCallback(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	defer s.dynamicOIDC.ClearEphemeralCookiesForTenant(w, tenantSlug, s.requestIsHTTPS(r))
+	// Expire the one-time flow cookies while response headers are still mutable.
+	// The request retains the cookies needed to complete this login.
+	s.dynamicOIDC.ClearEphemeralCookiesForTenant(w, tenantSlug, s.requestIsHTTPS(r))
 
 	tenant, err := s.controlStore.GetTenantBySlug(r.Context(), tenantSlug)
 	if err != nil {

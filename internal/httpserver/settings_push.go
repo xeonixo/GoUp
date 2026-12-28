@@ -207,7 +207,9 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePushUnsubscribe removes one of the caller's devices by endpoint or id. Other users'
-// subscriptions are never touched; unknown or foreign entries answer the same 404.
+// subscriptions are never touched; unknown or foreign entries answer the same 404. When the
+// endpoint is known, even a 404 reports whether another tenant still uses it, so the browser
+// can treat an already-removed registration as idempotent without unsubscribing shared devices.
 func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	tenantID, userID, ok := s.pushUser(w, r, http.MethodPost)
 	if !ok {
@@ -220,13 +222,28 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	if !decodePushJSON(w, r, &req) {
 		return
 	}
+	endpoint := strings.TrimSpace(req.Endpoint)
+	if endpoint == "" && req.ID > 0 {
+		items, err := s.controlStore.ListUserPushSubscriptions(r.Context(), tenantID, userID)
+		if err != nil {
+			s.logger.Error("push: load subscription for delete failed", "error", err)
+			writePushError(w, http.StatusInternalServerError, "internal")
+			return
+		}
+		for _, item := range items {
+			if item.ID == req.ID {
+				endpoint = item.Endpoint
+				break
+			}
+		}
+	}
 	var (
 		removed bool
 		err     error
 	)
 	switch {
-	case strings.TrimSpace(req.Endpoint) != "":
-		removed, err = s.controlStore.DeleteUserPushSubscriptionByEndpoint(r.Context(), tenantID, userID, req.Endpoint)
+	case endpoint != "":
+		removed, err = s.controlStore.DeleteUserPushSubscriptionByEndpoint(r.Context(), tenantID, userID, endpoint)
 	case req.ID > 0:
 		removed, err = s.controlStore.DeleteUserPushSubscription(r.Context(), tenantID, userID, req.ID)
 	default:
@@ -238,12 +255,22 @@ func (s *Server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 		writePushError(w, http.StatusInternalServerError, "internal")
 		return
 	}
-	if !removed {
+	if !removed && endpoint == "" {
 		writePushError(w, http.StatusNotFound, "not_found")
 		return
 	}
+	remaining, err := s.controlStore.PushEndpointInUse(r.Context(), endpoint)
+	if err != nil {
+		s.logger.Error("push: check remaining subscriptions failed", "error", err)
+		writePushError(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	if !removed {
+		writePushJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "remaining": remaining})
+		return
+	}
 	s.writeAudit(r, "tenant.push.unsubscribe", "tenant", tenantID, fmt.Sprintf("user_id=%d", userID))
-	writePushJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writePushJSON(w, http.StatusOK, map[string]any{"ok": true, "remaining": remaining})
 }
 
 // handlePushPrefs updates the event categories of one of the caller's devices.
