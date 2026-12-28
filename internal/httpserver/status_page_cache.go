@@ -11,18 +11,22 @@ type statusPageCacheEntry struct {
 	expiresAt time.Time
 }
 
-// statusPageCache keeps the rendered page per tenant and language for statusPageCacheTTL.
+// statusPageCache keeps the rendered page per tenant, language and access path for statusPageCacheTTL.
 type statusPageCache struct {
 	mu      sync.Mutex
 	entries map[string]statusPageCacheEntry
 }
 
-func statusPageCacheKey(tenantID int64, lang string, subscriptionsOn bool) string {
+func statusPageCacheKey(tenantID int64, lang string, subscriptionsOn bool, customDomain bool) string {
 	flag := "0"
 	if subscriptionsOn {
 		flag = "1"
 	}
-	return lang + "|" + strconv.FormatInt(tenantID, 10) + "|sub" + flag
+	accessPath := "slug"
+	if customDomain {
+		accessPath = "domain"
+	}
+	return lang + "|" + strconv.FormatInt(tenantID, 10) + "|sub" + flag + "|" + accessPath
 }
 
 func (c *statusPageCache) get(key string, now time.Time) (statusPageCacheEntry, bool) {

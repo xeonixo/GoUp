@@ -108,6 +108,46 @@ func TestStatusPageCustomDomainHostMapping(t *testing.T) {
 	}
 }
 
+func TestStatusPageCacheSeparatesSlugAndCustomDomain(t *testing.T) {
+	for _, customFirst := range []bool{false, true} {
+		name := "slug first"
+		if customFirst {
+			name = "custom domain first"
+		}
+		t.Run(name, func(t *testing.T) {
+			env := newStatusTestEnv(t)
+			if err := env.st.SaveStatusPageSettings(t.Context(), store.StatusPageSettings{
+				Enabled: true, Title: "Acme Status", CustomDomain: "status.acme.example",
+			}, []store.StatusPageMonitor{{MonitorID: env.upID, DisplayName: "Online Shop"}}); err != nil {
+				t.Fatal(err)
+			}
+			getSlug := func() *httptest.ResponseRecorder { return env.get("/acme/status") }
+			getCustom := func() *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				req.Host = "status.acme.example"
+				rec := httptest.NewRecorder()
+				env.s.handleRoot(rec, req)
+				return rec
+			}
+			first, second := getSlug, getCustom
+			if customFirst {
+				first, second = second, first
+			}
+			first()
+			second()
+
+			slugBody := getSlug().Body.String()
+			if !strings.Contains(slugBody, `href="/acme/status/feed.xml"`) {
+				t.Fatalf("slug page has wrong feed link: %s", slugBody)
+			}
+			customBody := getCustom().Body.String()
+			if strings.Contains(customBody, "/acme/status") || !strings.Contains(customBody, `href="/status/feed.xml"`) {
+				t.Fatalf("custom-domain page has wrong feed link: %s", customBody)
+			}
+		})
+	}
+}
+
 func TestLookupTenantByStatusCustomDomainNormalizesHost(t *testing.T) {
 	env := newStatusTestEnv(t)
 	ctx := context.Background()
