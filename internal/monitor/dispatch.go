@@ -248,16 +248,17 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 		return true
 	}
 
-	if start := snapshot.Monitor.MuteStartStatus; start != "" {
+	if snapshot.Monitor.MuteStartStatus != "" {
 		if err := d.store.ClearMonitorMuteStartStatus(ctx, snapshot.Monitor.ID); err != nil {
 			d.logger.Error("clear mute catch-up marker failed", "monitor_id", snapshot.Monitor.ID, "error", err)
 		}
-		// The catch-up replaces any regular transition of this very check. An empty
-		// announced status means no baseline was ever announced; unknown is its
-		// non-empty catch-up marker, not a recovery that routes were told about.
+		// The catch-up replaces any regular transition of this very check and is
+		// measured against the announced baseline, not a possibly stale raw marker.
+		// Empty means no baseline was ever announced; unknown is only its display
+		// predecessor, not a recovery that routes were told about.
 		hasTransition = false
-		previous := start
-		if announced == "" {
+		previous := announced
+		if previous == "" {
 			previous = StatusUnknown
 		}
 		if result.Status != previous && !(result.Status == StatusUp && (!snapshot.Monitor.NotifyOnRecovery || announced == "")) {

@@ -229,3 +229,29 @@ func TestFirstHealthyResultAfterSuppressionStaysSilent(t *testing.T) {
 		t.Fatalf("healthy first results notified %d times", notifier.calls)
 	}
 }
+
+func TestMuteCatchUpUsesAnnouncedStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		current      Status
+		wantCalls    int
+		wantPrevious Status
+	}{
+		{name: "continuing unannounced outage", current: StatusDown, wantCalls: 1, wantPrevious: StatusUp},
+		{name: "recovery of unannounced outage", current: StatusUp, wantCalls: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &runnerTestStore{}
+			var captured []Transition
+			d := testDispatcher(store, notifierFunc(func(tr Transition) { captured = append(captured, tr) }))
+			item := Monitor{ID: 21, MuteStartStatus: StatusDown, AnnouncedStatus: StatusUp, NotifyOnRecovery: true}
+			d.ProcessResult(context.Background(), Snapshot{Monitor: item, LastResult: &Result{Status: StatusDown}}, Result{MonitorID: item.ID, Status: tc.current, CheckedAt: time.Now().UTC()})
+			if len(captured) != tc.wantCalls {
+				t.Fatalf("notifications = %+v, want %d", captured, tc.wantCalls)
+			}
+			if tc.wantCalls == 1 && (!captured[0].CatchUp || captured[0].Previous != tc.wantPrevious || captured[0].Current != tc.current) {
+				t.Fatalf("unexpected catch-up: %+v", captured[0])
+			}
+		})
+	}
+}
