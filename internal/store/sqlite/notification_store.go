@@ -59,7 +59,7 @@ func (s *Store) ListDueNotificationRetries(ctx context.Context, now time.Time, l
 SELECT id, monitor_id, endpoint_id, event_type,
        monitor_name, monitor_kind, monitor_target, monitor_group,
        previous_status, current_status, checked_at, result_detail,
-       attempt_count, max_attempts, next_attempt_at, reminder, outage_seconds
+       attempt_count, max_attempts, next_attempt_at, created_at, reminder, outage_seconds
 FROM notification_retries
 WHERE status = 'pending' AND next_attempt_at <= ?
 ORDER BY next_attempt_at ASC, id ASC
@@ -91,6 +91,7 @@ LIMIT ?
 			attemptCount   int
 			maxAttempts    int
 			nextAttemptAt  time.Time
+			queuedAt       time.Time
 			reminder       int
 			outageSeconds  int64
 		)
@@ -98,7 +99,7 @@ LIMIT ?
 			&id, &monitorID, &endpointID, &eventType,
 			&monitorName, &monitorKind, &monitorTarget, &monitorGroup,
 			&previousStatus, &currentStatus, &checkedAt, &resultDetail,
-			&attemptCount, &maxAttempts, &nextAttemptAt, &reminder, &outageSeconds,
+			&attemptCount, &maxAttempts, &nextAttemptAt, &queuedAt, &reminder, &outageSeconds,
 		); err != nil {
 			if isMalformedSQLiteError(err) {
 				return []monitor.NotificationRetry{}, nil
@@ -127,6 +128,7 @@ LIMIT ?
 			AttemptCount:  attemptCount,
 			MaxAttempts:   maxAttempts,
 			NextAttemptAt: nextAttemptAt,
+			QueuedAt:      queuedAt,
 		})
 	}
 	if err := rows.Err(); err != nil {

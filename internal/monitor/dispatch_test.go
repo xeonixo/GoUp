@@ -30,7 +30,7 @@ func TestDispatchRetrySupersededWhenNewerNotificationDelivered(t *testing.T) {
 	// status check passes. The queued alert must still not be sent: it would arrive in
 	// the room after the newer messages.
 	store := &deliveredSinceTestStore{
-		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{1: {Monitor: Monitor{ID: 1}, LastResult: &Result{Status: StatusDown}}}},
+		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}}}},
 		newerDelivered:  true,
 	}
 	notifier := &countingNotifier{}
@@ -58,16 +58,22 @@ func TestDispatchRetrySupersededWhenNewerNotificationDelivered(t *testing.T) {
 type deliveredSinceTestStore struct {
 	*runnerTestStore
 	newerDelivered bool
+	deliveredAt    time.Time
+	after          time.Time
 }
 
-func (s *deliveredSinceTestStore) HasDeliveredNotificationSince(context.Context, int64, int64, string, time.Time) (bool, error) {
+func (s *deliveredSinceTestStore) HasDeliveredNotificationSince(_ context.Context, _, _ int64, _ string, after time.Time) (bool, error) {
+	s.after = after
+	if !s.deliveredAt.IsZero() {
+		return s.deliveredAt.After(after), nil
+	}
 	return s.newerDelivered, nil
 }
 
 func TestDispatchRetrySupersededWhenMonitorStatusChanged(t *testing.T) {
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
-		1: {Monitor: Monitor{ID: 1}, LastResult: &Result{Status: StatusUp}},
-		2: {Monitor: Monitor{ID: 2}, LastResult: &Result{Status: StatusDown}},
+		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}},
+		2: {Monitor: Monitor{ID: 2, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
 	}}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
@@ -273,5 +279,45 @@ func TestFailedDeliveryIsQueuedForRetry(t *testing.T) {
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 3, Status: StatusDown, CheckedAt: time.Now()})
 	if len(store.enqueued) != 1 || store.enqueued[0].MonitorID != 3 {
 		t.Fatalf("enqueued retries = %+v", store.enqueued)
+	}
+}
+
+func TestRetryUsesQueuedTimeForDeliveredSinceGuard(t *testing.T) {
+	checkedAt := time.Date(2026, 5, 12, 10, 1, 0, 0, time.UTC)
+	queuedAt := checkedAt.Add(time.Minute)
+	store := &deliveredSinceTestStore{
+		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{
+			1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+		}},
+		// This recovery was delivered after the buffered check but before the
+		// failed DOWN delivery was queued. It must not supersede that DOWN retry.
+		deliveredAt: queuedAt.Add(-time.Second),
+	}
+	notifier := &countingNotifier{}
+	d := testDispatcher(store, notifier)
+	d.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 32, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3, QueuedAt: queuedAt,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown, CheckedAt: checkedAt},
+	})
+	if notifier.calls != 1 || len(store.superseded) != 0 {
+		t.Fatalf("retry calls=%d superseded=%v, want the queued DOWN delivered", notifier.calls, store.superseded)
+	}
+	if !store.after.Equal(queuedAt) {
+		t.Fatalf("delivered-since timestamp = %s, want queue time %s", store.after, queuedAt)
+	}
+}
+
+func TestRetryComparesStatusWithAnnouncedBaseline(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{
+		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusUp, ConfirmAfter: 3}, LastResult: &Result{Status: StatusDown}},
+	}}
+	notifier := &countingNotifier{}
+	d := testDispatcher(store, notifier)
+	d.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 33, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusDown, Current: StatusUp, CheckedAt: time.Now().UTC()},
+	})
+	if notifier.calls != 1 || len(store.superseded) != 0 {
+		t.Fatalf("recovery retry calls=%d superseded=%v, want delivery despite an unconfirmed raw DOWN", notifier.calls, store.superseded)
 	}
 }

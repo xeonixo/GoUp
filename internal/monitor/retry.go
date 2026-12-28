@@ -21,4 +21,5 @@ type NotificationRetry struct {
 	AttemptCount  int
 	MaxAttempts   int
 	NextAttemptAt time.Time
+	QueuedAt      time.Time
 }
