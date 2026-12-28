@@ -71,6 +71,10 @@ type HeartbeatResultStore interface {
 	SaveHeartbeatResult(ctx context.Context, result Result, token string) (bool, error)
 }
 
+type MonitorResultGenerationStore interface {
+	SaveMonitorResultIfCurrent(ctx context.Context, result Result, checkHash string) (bool, error)
+}
+
 // monitorDispatchLocks serializes the state-changing tail of result processing per monitor. Every
 // Dispatcher in the process (runner, heartbeat handler, remote-node report path) shares it. The
 // store's state writes (RecordMonitorState, incidents, notifications) carry no checked_at
@@ -168,6 +172,23 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 			}
 			if !saved {
 				d.logger.Info("heartbeat result generation changed: state and notifications skipped",
+					"monitor_id", snapshot.Monitor.ID,
+					"checked_at", result.CheckedAt.UTC().Format(time.RFC3339Nano),
+				)
+				return true
+			}
+		} else if saver, ok := d.store.(MonitorResultGenerationStore); ok {
+			checkHash := result.CheckHash
+			if checkHash == "" {
+				checkHash = snapshot.Monitor.CheckSettingsHash()
+			}
+			saved, err := saver.SaveMonitorResultIfCurrent(ctx, result, checkHash)
+			if err != nil {
+				d.logger.Error("save monitor result failed", "monitor_id", snapshot.Monitor.ID, "error", err)
+				return false
+			}
+			if !saved {
+				d.logger.Info("monitor generation changed: result and notifications skipped",
 					"monitor_id", snapshot.Monitor.ID,
 					"checked_at", result.CheckedAt.UTC().Format(time.RFC3339Nano),
 				)

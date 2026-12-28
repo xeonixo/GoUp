@@ -50,6 +50,44 @@ func TestRemoteNodeReportAnnouncesBufferedResultsOnce(t *testing.T) {
 	}
 }
 
+func TestRemoteNodeReportDiscardsResultFromOldCheckHash(t *testing.T) {
+	env := newRemoteNodeAPITestEnv(t)
+	notifier := withTransitionNotifier(t)
+	ctx := context.Background()
+	monitorID := env.createMonitor(t, "edited", env.node.NodeID, nil)
+	now := time.Now().UTC()
+	if err := env.appStore.SaveMonitorResult(ctx, monitor.Result{MonitorID: monitorID, Status: monitor.StatusUp, CheckedAt: now.Add(-time.Hour)}); err != nil {
+		t.Fatalf("save baseline: %v", err)
+	}
+	if err := env.appStore.SetMonitorAnnouncedStatus(ctx, monitorID, monitor.StatusUp); err != nil {
+		t.Fatalf("announce baseline: %v", err)
+	}
+	code, poll := env.postPollJSON(t, `{}`, nil)
+	if code != http.StatusOK || len(poll.AssignedMonitors) != 1 {
+		t.Fatalf("poll: status=%d monitors=%d", code, len(poll.AssignedMonitors))
+	}
+	oldHash, _ := poll.AssignedMonitors[0]["check_hash"].(string)
+	if oldHash == "" {
+		t.Fatal("poll assignment has no check hash")
+	}
+	if err := env.appStore.UpdateMonitorTarget(ctx, monitorID, "https://example.org"); err != nil {
+		t.Fatalf("edit target: %v", err)
+	}
+	result := resultPayload(monitorID, now, monitor.StatusDown)
+	result.CheckHash = oldHash
+	rec, decoded := env.postReport(t, env.token, []remoteNodeResultPayload{result})
+	if rec.Code != http.StatusOK || decoded["accepted"].(float64) != 1 {
+		t.Fatalf("report: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	stored, err := env.appStore.ListMonitorResults(ctx, monitorID, 10)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored results = %d, want only the baseline (err %v)", len(stored), err)
+	}
+	if notifier.calls != 0 {
+		t.Fatalf("stale remote result sent %d notifications", notifier.calls)
+	}
+}
+
 // TestRemoteNodeReportRemindsMonitorsWithReminders covers reminders for monitors checked by a
 // remote node: the report path used a config without the reminder columns.
 func TestRemoteNodeReportRemindsMonitorsWithReminders(t *testing.T) {

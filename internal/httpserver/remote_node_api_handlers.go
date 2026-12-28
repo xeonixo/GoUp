@@ -157,6 +157,7 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 			RetryCount:           item.RetryCount,
 			RetryIntervalSeconds: int(item.RetryInterval / time.Second),
 			CertWarningDays:      item.CertWarningDays,
+			CheckHash:            item.CheckSettingsHash(),
 		})
 	}
 	accessToken, expiresAt, err := s.controlStore.IssueRemoteNodeAccessToken(r.Context(), node.ID, remoteNodeAccessTokenTTL)
@@ -490,6 +491,7 @@ func decodeRemoteNodeResult(item remoteNodeResultPayload, now time.Time) (monito
 		HTTPStatusCode:   item.HTTPStatusCode,
 		TLSValid:         item.TLSValid,
 		TLSDaysRemaining: item.TLSDaysRemaining,
+		CheckHash:        item.CheckHash,
 	}
 	if item.TLSNotAfter != nil && strings.TrimSpace(*item.TLSNotAfter) != "" {
 		if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(*item.TLSNotAfter)); err == nil {

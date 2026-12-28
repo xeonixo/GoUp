@@ -154,12 +154,18 @@ func isMalformedSQLiteError(err error) bool {
 }
 
 func (s *Store) SaveMonitorResult(ctx context.Context, result monitor.Result) error {
-	err := s.saveMonitorResult(ctx, result)
+	_, err := s.saveMonitorResult(ctx, result, false, "")
 	s.noteResultSave(err)
 	return err
 }
 
-func (s *Store) saveMonitorResult(ctx context.Context, result monitor.Result) error {
+func (s *Store) SaveMonitorResultIfCurrent(ctx context.Context, result monitor.Result, checkHash string) (bool, error) {
+	saved, err := s.saveMonitorResult(ctx, result, true, checkHash)
+	s.noteResultSave(err)
+	return saved, err
+}
+
+func (s *Store) saveMonitorResult(ctx context.Context, result monitor.Result, currentOnly bool, checkHash string) (bool, error) {
 	checkedAt := result.CheckedAt.UTC()
 	if checkedAt.IsZero() {
 		checkedAt = time.Now().UTC()
@@ -167,9 +173,33 @@ func (s *Store) saveMonitorResult(ctx context.Context, result monitor.Result) er
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin result transaction: %w", err)
+		return false, fmt.Errorf("begin result transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	if currentOnly {
+		current, err := tx.ExecContext(ctx, `
+UPDATE monitors SET last_result_id = last_result_id
+WHERE id = ? AND enabled = 1`, result.MonitorID)
+		if err != nil {
+			return false, fmt.Errorf("check monitor result generation: %w", err)
+		}
+		affected, err := current.RowsAffected()
+		if err != nil {
+			return false, fmt.Errorf("check monitor result generation rows affected: %w", err)
+		}
+		if affected == 0 {
+			return false, nil
+		}
+		row := tx.QueryRowContext(ctx, monitorSnapshotSelect+"WHERE m.id = ?", result.MonitorID)
+		currentSnapshot, err := scanMonitorSnapshot(row)
+		if err != nil {
+			return false, fmt.Errorf("load current monitor result generation: %w", err)
+		}
+		if currentSnapshot.Monitor.CheckSettingsHash() != checkHash {
+			return false, nil
+		}
+	}
 
 	insertResult, err := tx.ExecContext(ctx, `
 INSERT INTO monitor_results (
@@ -178,27 +208,27 @@ INSERT INTO monitor_results (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `, result.MonitorID, checkedAt, string(result.Status), int(result.Latency.Milliseconds()), strings.TrimSpace(result.Message), result.HTTPStatusCode, nullableBoolInt(result.TLSValid), result.TLSNotAfter, result.TLSDaysRemaining, boolToInt(result.InMaintenance))
 	if err != nil {
-		return fmt.Errorf("save monitor result: %w", err)
+		return false, fmt.Errorf("save monitor result: %w", err)
 	}
 	resultID, err := insertResult.LastInsertId()
 	if err != nil {
-		return fmt.Errorf("read monitor result id: %w", err)
+		return false, fmt.Errorf("read monitor result id: %w", err)
 	}
 
 	if err := updateMonitorLatestResult(ctx, tx, resultID, result, checkedAt); err != nil {
-		return err
+		return false, err
 	}
 	if err := upsertHourlyRollup(ctx, tx, result.MonitorID, checkedAt, result.Status, int(result.Latency.Milliseconds()), result.InMaintenance); err != nil {
-		return err
+		return false, err
 	}
 	if err := upsertDailyRollup(ctx, tx, result.MonitorID, checkedAt, result.Status, int(result.Latency.Milliseconds()), result.InMaintenance); err != nil {
-		return err
+		return false, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit monitor result transaction: %w", err)
+		return false, fmt.Errorf("commit monitor result transaction: %w", err)
 	}
 
 	s.bumpDashboardRevision()
-	return nil
+	return true, nil
 }
