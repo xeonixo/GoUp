@@ -285,6 +285,55 @@ func TestShortLocalPasswordsRejected(t *testing.T) {
 	}
 }
 
+func TestOIDCGroupPolicyPreservesSpaces(t *testing.T) {
+	provider := AuthProvider{AllowedGroups: "GoUp Admins"}
+	if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{"GoUp Admins"}}); err != nil {
+		t.Fatalf("exact group with a space was rejected: %v", err)
+	}
+	for _, group := range []string{"GoUp", "Admins"} {
+		if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{group}}); err == nil {
+			t.Fatalf("partial group %q was accepted", group)
+		}
+	}
+	provider.AllowedGroups = "GoUp\tAdmins"
+	if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{"GoUp\tAdmins"}}); err != nil {
+		t.Fatalf("tab inside a group name was treated as a separator: %v", err)
+	}
+
+	provider.AllowedGroups = "GoUp Admins;Ops,Other\nThird Group"
+	for _, group := range []string{"GoUp Admins", "Ops", "Other", "Third Group"} {
+		if err := provider.CheckOIDCAccess(OIDCClaims{Groups: []string{group}}); err != nil {
+			t.Errorf("group %q after delimiter parsing was rejected: %v", group, err)
+		}
+	}
+
+	ctx := context.Background()
+	cp, dir := openTestControlPlane(t)
+	tenant, err := cp.CreateTenant(ctx, "acme", "Acme", filepath.Join(dir, "acme.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cp.UpsertAuthProvider(ctx, tenant.ID, "sso", "oidc", "SSO", testIssuer, "client"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cp.UpdateAuthProviderPolicy(ctx, tenant.ID, "sso", "viewer", "Example.com corp.test", "GoUp Admins;Ops,GoUp Admins\nThird Group", false); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := cp.GetAuthProvider(ctx, tenant.ID, "sso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.AllowedGroups != "GoUp Admins,Ops,Third Group" {
+		t.Fatalf("normalized groups = %q", stored.AllowedGroups)
+	}
+	if stored.AllowedEmailDomains != "example.com,corp.test" {
+		t.Fatalf("normalized domains = %q", stored.AllowedEmailDomains)
+	}
+	if err := stored.CheckOIDCAccess(OIDCClaims{Email: "user@corp.test", Groups: []string{"Third Group"}}); err != nil {
+		t.Fatalf("stored policy rejected a valid claim: %v", err)
+	}
+}
+
 func TestProviderPolicy(t *testing.T) {
 	yes, no := true, false
 	p := AuthProvider{AllowedEmailDomains: "Example.com, @corp.test", AllowedGroups: "goup-users", RequireEmailVerified: true}

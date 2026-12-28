@@ -101,10 +101,13 @@ For an OIDC provider such as Authentik:
 
 Each OIDC provider has a *role for new users* (default `viewer`), optional
 *allowed email domains* and optional *allowed groups* (matched against the
-`groups` claim). Users whose `email_verified` claim is `false` are rejected; if
-domains are configured a verified email is required. Existing members keep
-their role on later logins. Users removed from a tenant are blocked (not
-deleted) so they cannot silently rejoin via SSO; use "Re-add" in the user
+`groups` claim). Groups are split at commas, semicolons and newlines only, so
+group names may contain spaces. Email domains keep accepting spaces as
+separators too. Policy checks use the ID token's email and groups claims, never
+the editable profile address. When **Require a verified email** is enabled,
+`email_verified` must be present and true. Existing members keep their role on
+later logins. Users removed from a tenant are blocked
+(not deleted) so they cannot silently rejoin via SSO; use "Re-add" in the user
 list to allow them again.
 
 ### Initial setup token

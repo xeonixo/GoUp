@@ -17,9 +17,23 @@ type OIDCClaims struct {
 }
 
 // SplitPolicyList splits a comma/newline/semicolon/space separated list.
+// It is used for email domains, where spaces are separators.
 func SplitPolicyList(raw string) []string {
+	return splitPolicyList(raw, true)
+}
+
+// splitGroupList keeps spaces inside OIDC group names. Only commas,
+// semicolons and newlines separate groups.
+func splitGroupList(raw string) []string {
+	return splitPolicyList(raw, false)
+}
+
+func splitPolicyList(raw string, splitSpaces bool) []string {
 	fields := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
+		if r == ',' || r == ';' || r == '\n' || r == '\r' {
+			return true
+		}
+		return splitSpaces && (r == '\t' || r == ' ')
 	})
 	out := make([]string, 0, len(fields))
 	for _, f := range fields {
@@ -30,9 +44,16 @@ func SplitPolicyList(raw string) []string {
 	return out
 }
 
-// NormalizePolicyList canonicalizes a list for storage (comma separated).
+// NormalizePolicyList canonicalizes a space-separated policy list for storage.
 func NormalizePolicyList(raw string, lower bool) string {
-	items := SplitPolicyList(raw)
+	return normalizePolicyItems(SplitPolicyList(raw), lower)
+}
+
+func normalizeGroupList(raw string) string {
+	return normalizePolicyItems(splitGroupList(raw), false)
+}
+
+func normalizePolicyItems(items []string, lower bool) string {
 	seen := make(map[string]struct{}, len(items))
 	out := make([]string, 0, len(items))
 	for _, item := range items {
@@ -78,7 +99,7 @@ func (p AuthProvider) CheckOIDCAccess(claims OIDCClaims) error {
 			return fmt.Errorf("%w: email domain not allowed", ErrOIDCAccessDenied)
 		}
 	}
-	if groups := SplitPolicyList(p.AllowedGroups); len(groups) > 0 {
+	if groups := splitGroupList(p.AllowedGroups); len(groups) > 0 {
 		allowed := false
 		for _, want := range groups {
 			for _, have := range claims.Groups {
@@ -104,7 +125,7 @@ func (s *ControlPlaneStore) UpdateAuthProviderPolicy(ctx context.Context, tenant
 UPDATE auth_providers
 SET default_role = ?, allowed_email_domains = ?, allowed_groups = ?, require_email_verified = ?, updated_at = ?
 WHERE tenant_id = ? AND provider_key = ?
-`, NormalizeTenantRole(defaultRole), NormalizePolicyList(allowedEmailDomains, true), NormalizePolicyList(allowedGroups, false), boolToInt(requireEmailVerified), time.Now().UTC(), tenantID, strings.TrimSpace(providerKey))
+`, NormalizeTenantRole(defaultRole), NormalizePolicyList(allowedEmailDomains, true), normalizeGroupList(allowedGroups), boolToInt(requireEmailVerified), time.Now().UTC(), tenantID, strings.TrimSpace(providerKey))
 	if err != nil {
 		return fmt.Errorf("update auth provider policy: %w", err)
 	}

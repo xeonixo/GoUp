@@ -1127,7 +1127,7 @@
   "admin.setup.token_hint": "Wird beim Start im Server-Log angezeigt (oder per GOUP_SETUP_TOKEN festgelegt).",
   "admin.provider_form.default_role_label": "Rolle für neue Benutzer",
   "admin.provider_form.allowed_domains_label": "Erlaubte E-Mail-Domains (optional, kommagetrennt)",
-  "admin.provider_form.allowed_groups_label": "Erlaubte Gruppen (optional, kommagetrennt)",
+  "admin.provider_form.allowed_groups_label": "Erlaubte Gruppen (optional, durch Komma, Semikolon oder Zeilenumbruch getrennt; Leerzeichen gehören zum Namen)",
   "admin.provider_form.require_email_verified_label": "E-Mail muss verifiziert sein (email_verified-Claim)",
   "admin.provider_form.policy_note": "Neue Benutzer, die sich über diesen Provider anmelden, erhalten die gewählte Rolle; bestehende Mitglieder behalten ihre. Sind Domains gesetzt, dürfen sich nur Benutzer mit einer E-Mail in einer dieser Domains anmelden – ohne Verifizierungspflicht ist das nur sicher, wenn Benutzer ihre E-Mail im IdP nicht selbst ändern können. Sind Gruppen gesetzt, muss der 'groups'-Claim eine davon enthalten. Authentik sendet standardmäßig email_verified=false; die Verifizierungspflicht dort nur aktivieren, wenn das Property Mapping angepasst ist.",
   "settings.users.blocked_title": "Entfernte Benutzer",
