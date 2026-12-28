@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,7 +31,7 @@ func TestDispatchRetrySupersededWhenNewerNotificationDelivered(t *testing.T) {
 	// status check passes. The queued alert must still not be sent: it would arrive in
 	// the room after the newer messages.
 	store := &deliveredSinceTestStore{
-		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{1: {Monitor: Monitor{ID: 1}, LastResult: &Result{Status: StatusDown}}}},
+		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}}}},
 		newerDelivered:  true,
 	}
 	notifier := &countingNotifier{}
@@ -58,16 +59,22 @@ func TestDispatchRetrySupersededWhenNewerNotificationDelivered(t *testing.T) {
 type deliveredSinceTestStore struct {
 	*runnerTestStore
 	newerDelivered bool
+	deliveredAt    time.Time
+	after          time.Time
 }
 
-func (s *deliveredSinceTestStore) HasDeliveredNotificationSince(context.Context, int64, int64, string, time.Time) (bool, error) {
+func (s *deliveredSinceTestStore) HasDeliveredNotificationSince(_ context.Context, _, _ int64, _ string, after time.Time) (bool, error) {
+	s.after = after
+	if !s.deliveredAt.IsZero() {
+		return s.deliveredAt.After(after), nil
+	}
 	return s.newerDelivered, nil
 }
 
 func TestDispatchRetrySupersededWhenMonitorStatusChanged(t *testing.T) {
 	store := &runnerTestStore{snapshots: map[int64]Snapshot{
-		1: {Monitor: Monitor{ID: 1}, LastResult: &Result{Status: StatusUp}},
-		2: {Monitor: Monitor{ID: 2}, LastResult: &Result{Status: StatusDown}},
+		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}},
+		2: {Monitor: Monitor{ID: 2, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
 	}}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
@@ -109,7 +116,7 @@ func TestMutedTransitionIsRecordedAsSuppressed(t *testing.T) {
 	d := testDispatcher(store, notifier)
 	until := time.Now().Add(time.Hour)
 	snapshot := Snapshot{
-		Monitor:    Monitor{ID: 5, MutedUntil: &until, MuteStartStatus: StatusUp},
+		Monitor:    Monitor{ID: 5, MutedUntil: &until, MuteStartStatus: StatusUp, AnnouncedStatus: StatusUp},
 		LastResult: &Result{Status: StatusUp},
 	}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 5, Status: StatusDown, CheckedAt: time.Now()})
@@ -148,8 +155,12 @@ func TestMuteCatchUpNotification(t *testing.T) {
 			store := &runnerTestStore{}
 			notifier := &countingNotifier{}
 			d := testDispatcher(store, notifier)
+			announced := tc.start
+			if announced == "" {
+				announced = tc.last
+			}
 			snapshot := Snapshot{
-				Monitor:    Monitor{ID: 6, MutedUntil: tc.mutedUntl, MuteStartStatus: tc.start, NotifyOnRecovery: tc.notifyRec},
+				Monitor:    Monitor{ID: 6, MutedUntil: tc.mutedUntl, MuteStartStatus: tc.start, NotifyOnRecovery: tc.notifyRec, AnnouncedStatus: announced},
 				LastResult: &Result{Status: tc.last},
 			}
 			d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 6, Status: tc.current, CheckedAt: time.Now()})
@@ -168,7 +179,7 @@ func TestMuteCatchUpTransitionContent(t *testing.T) {
 	var captured Transition
 	d := testDispatcher(store, notifierFunc(func(tr Transition) { captured = tr }))
 	snapshot := Snapshot{
-		Monitor:    Monitor{ID: 6, MuteStartStatus: StatusUp, NotifyOnRecovery: true},
+		Monitor:    Monitor{ID: 6, MuteStartStatus: StatusUp, NotifyOnRecovery: true, AnnouncedStatus: StatusUp},
 		LastResult: &Result{Status: StatusDown},
 	}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 6, Status: StatusDown, CheckedAt: time.Now(), Message: "still down"})
@@ -234,7 +245,7 @@ func TestConfirmAfterOneKeepsImmediateBehaviour(t *testing.T) {
 	store := &runnerTestStore{}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
-	snapshot := Snapshot{Monitor: Monitor{ID: 2, ConfirmAfter: 1}, LastResult: &Result{Status: StatusUp}}
+	snapshot := Snapshot{Monitor: Monitor{ID: 2, ConfirmAfter: 1, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 2, Status: StatusDown, CheckedAt: time.Now()})
 	if notifier.calls != 1 {
 		t.Fatalf("notifier calls = %d, want 1", notifier.calls)
@@ -265,9 +276,136 @@ func TestFailedDeliveryIsQueuedForRetry(t *testing.T) {
 	store := &runnerTestStore{}
 	notifier := &failingNotifier{}
 	d := testDispatcher(store, notifier)
-	snapshot := Snapshot{Monitor: Monitor{ID: 3}, LastResult: &Result{Status: StatusUp}}
+	snapshot := Snapshot{Monitor: Monitor{ID: 3, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 3, Status: StatusDown, CheckedAt: time.Now()})
 	if len(store.enqueued) != 1 || store.enqueued[0].MonitorID != 3 {
 		t.Fatalf("enqueued retries = %+v", store.enqueued)
+	}
+}
+
+func TestRetryUsesQueuedTimeForDeliveredSinceGuard(t *testing.T) {
+	checkedAt := time.Date(2026, 5, 12, 10, 1, 0, 0, time.UTC)
+	queuedAt := checkedAt.Add(time.Minute)
+	store := &deliveredSinceTestStore{
+		runnerTestStore: &runnerTestStore{snapshots: map[int64]Snapshot{
+			1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+		}},
+		// This recovery was delivered after the buffered check but before the
+		// failed DOWN delivery was queued. It must not supersede that DOWN retry.
+		deliveredAt: queuedAt.Add(-time.Second),
+	}
+	notifier := &countingNotifier{}
+	d := testDispatcher(store, notifier)
+	d.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 32, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3, QueuedAt: queuedAt,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown, CheckedAt: checkedAt},
+	})
+	if notifier.calls != 1 || len(store.superseded) != 0 {
+		t.Fatalf("retry calls=%d superseded=%v, want the queued DOWN delivered", notifier.calls, store.superseded)
+	}
+	if !store.after.Equal(queuedAt) {
+		t.Fatalf("delivered-since timestamp = %s, want queue time %s", store.after, queuedAt)
+	}
+}
+
+func TestRetryComparesStatusWithAnnouncedBaseline(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{
+		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusUp, ConfirmAfter: 3}, LastResult: &Result{Status: StatusDown}},
+	}}
+	notifier := &countingNotifier{}
+	d := testDispatcher(store, notifier)
+	d.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 33, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusDown, Current: StatusUp, CheckedAt: time.Now().UTC()},
+	})
+	if notifier.calls != 1 || len(store.superseded) != 0 {
+		t.Fatalf("recovery retry calls=%d superseded=%v, want delivery despite an unconfirmed raw DOWN", notifier.calls, store.superseded)
+	}
+}
+
+type retryOrderNotifier struct {
+	mu           sync.Mutex
+	completed    []Status
+	retryStarted chan struct{}
+	releaseRetry chan struct{}
+	recoverySent chan struct{}
+	startOnce    sync.Once
+	recoveryOnce sync.Once
+}
+
+func (n *retryOrderNotifier) Enabled() bool     { return true }
+func (n *retryOrderNotifier) EndpointID() int64 { return 1 }
+func (n *retryOrderNotifier) EventType() string { return "status_transition" }
+func (n *retryOrderNotifier) Notify(_ context.Context, tr Transition) error {
+	if tr.Current == StatusDown {
+		n.startOnce.Do(func() { close(n.retryStarted) })
+		<-n.releaseRetry
+	}
+	n.mu.Lock()
+	n.completed = append(n.completed, tr.Current)
+	n.mu.Unlock()
+	if tr.Current == StatusUp {
+		n.recoveryOnce.Do(func() { close(n.recoverySent) })
+	}
+	return nil
+}
+
+func (n *retryOrderNotifier) statuses() []Status {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]Status(nil), n.completed...)
+}
+
+func TestRetryDeliverySharesMonitorDispatchLock(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{
+		1: {Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown, NotifyOnRecovery: true}, LastResult: &Result{Status: StatusDown}},
+	}}
+	notifier := &retryOrderNotifier{
+		retryStarted: make(chan struct{}),
+		releaseRetry: make(chan struct{}),
+		recoverySent: make(chan struct{}),
+	}
+	d := testDispatcher(store, notifier)
+	retryDone := make(chan struct{})
+	go func() {
+		d.dispatchRetry(context.Background(), NotificationRetry{
+			ID: 34, EndpointID: 1, EventType: "status_transition", MaxAttempts: 3, QueuedAt: time.Now().UTC(),
+			Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown, CheckedAt: time.Now().UTC()},
+		})
+		close(retryDone)
+	}()
+	select {
+	case <-notifier.retryStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry delivery did not start")
+	}
+
+	recoveryDone := make(chan bool, 1)
+	go func() {
+		recoveryDone <- d.ProcessResult(context.Background(), Snapshot{
+			Monitor: Monitor{ID: 1, AnnouncedStatus: StatusDown, NotifyOnRecovery: true}, LastResult: &Result{Status: StatusDown},
+		}, Result{MonitorID: 1, Status: StatusUp, CheckedAt: time.Now().UTC()})
+	}()
+	select {
+	case <-notifier.recoverySent:
+		t.Error("recovery was delivered while the retried DOWN was still in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(notifier.releaseRetry)
+	select {
+	case <-retryDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry delivery did not finish")
+	}
+	select {
+	case ok := <-recoveryDone:
+		if !ok {
+			t.Fatal("recovery result was not saved")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("recovery did not finish")
+	}
+	if got := notifier.statuses(); len(got) != 2 || got[0] != StatusDown || got[1] != StatusUp {
+		t.Errorf("delivery completion order = %v, want [down up]", got)
 	}
 }

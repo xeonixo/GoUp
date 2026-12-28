@@ -114,11 +114,11 @@ func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetr
 		d.logger.Warn("load monitor for notification retry failed", "retry_id", retry.ID, "error", err)
 		return false, "", Snapshot{}
 	}
-	if snapshot.LastResult != nil && snapshot.LastResult.Status != retry.Transition.Current {
-		return true, "superseded: monitor is now " + string(snapshot.LastResult.Status), snapshot
+	if announced := snapshot.announcedStatus(); announced != retry.Transition.Current {
+		return true, "superseded: monitor announced status is " + string(announced), snapshot
 	}
 	if checker, ok := d.store.(DeliveredNotificationChecker); ok {
-		newer, err := checker.HasDeliveredNotificationSince(ctx, retry.Transition.Monitor.ID, retry.EndpointID, retry.EventType, retry.Transition.CheckedAt)
+		newer, err := checker.HasDeliveredNotificationSince(ctx, retry.Transition.Monitor.ID, retry.EndpointID, retry.EventType, retry.QueuedAt)
 		if err != nil {
 			d.logger.Warn("check delivered notifications for retry failed", "retry_id", retry.ID, "error", err)
 		} else if newer {
@@ -141,6 +141,11 @@ func (d *Dispatcher) retrySuperseded(ctx context.Context, retry NotificationRetr
 }
 
 func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry) {
+	// Keep the currency check, delivery and retry state writes in the same
+	// per-monitor critical section as result processing.
+	unlock := lockMonitorDispatch(d.lockNamespace, retry.Transition.Monitor.ID)
+	defer unlock()
+
 	var notifier Notifier
 	var fanout FanoutNotifier
 	for _, n := range d.notifiers {

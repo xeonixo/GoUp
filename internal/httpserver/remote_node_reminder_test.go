@@ -54,6 +54,9 @@ func TestRemoteNodeReportSendsDueReminder(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed result: %v", err)
 	}
+	if err := env.appStore.SetMonitorAnnouncedStatus(ctx, monitorID, monitor.StatusDown); err != nil {
+		t.Fatalf("seed announced status: %v", err)
+	}
 	if err := env.appStore.SetMonitorLastAlert(ctx, monitorID, &announced); err != nil {
 		t.Fatalf("seed last alert: %v", err)
 	}

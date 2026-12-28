@@ -366,3 +366,24 @@ func TestReminderRetryRoundTripAndDedupe(t *testing.T) {
 		t.Fatalf("reminder fields lost: %+v", due[0].Transition)
 	}
 }
+
+func TestNotificationRetryRoundTripIncludesQueuedAt(t *testing.T) {
+	ctx := context.Background()
+	st, monitorID := openDataQualityStore(t)
+	endpointID := insertMaintenanceNotificationEndpoint(t, ctx, st)
+	checkedAt := time.Now().UTC().Add(-time.Hour)
+	if err := st.EnqueueNotificationRetry(ctx, monitor.NotificationRetryParams{
+		MonitorID: monitorID, EndpointID: endpointID, EventType: "status_transition", MaxAttempts: 3,
+		NextAttemptAt: time.Now().UTC().Add(-time.Minute),
+		Transition:    monitor.Transition{Monitor: monitor.Monitor{ID: monitorID}, Previous: monitor.StatusUp, Current: monitor.StatusDown, CheckedAt: checkedAt},
+	}); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	due, err := st.ListDueNotificationRetries(ctx, time.Now().UTC(), 10)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("due = %d err=%v, want one retry", len(due), err)
+	}
+	if due[0].QueuedAt.IsZero() || due[0].QueuedAt.Before(checkedAt) {
+		t.Fatalf("queued_at = %s, want the persistence time after checked_at %s", due[0].QueuedAt, checkedAt)
+	}
+}

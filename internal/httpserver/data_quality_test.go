@@ -278,8 +278,12 @@ func TestRemoteNodeDispatcherUsesWebhooksAndRetryQueue(t *testing.T) {
 	}
 
 	// A muted monitor stays silent on the remote path as well, and logs the suppression.
+	mutedSnapshot, err := appStore.GetMonitorSnapshot(ctx, monitorID)
+	if err != nil {
+		t.Fatalf("reload muted monitor: %v", err)
+	}
 	until := time.Now().Add(time.Hour)
-	muted := assigned[0]
+	muted := mutedSnapshot.Monitor
 	muted.MutedUntil = &until
 	recovered := monitor.Result{MonitorID: monitorID, Status: monitor.StatusUp, CheckedAt: time.Now().UTC().Add(time.Second)}
 	downPrev := result

@@ -320,9 +320,10 @@ func (s *Store) SetMonitorsMutedUntil(ctx context.Context, ids []int64, until *t
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	// mute_start_status remembers the status when the mute began so a catch-up notification can
-	// be sent afterwards. Extending a running mute keeps the original value; unmuting keeps it
-	// as a pending catch-up marker until the runner has processed it.
+	// mute_start_status remembers the announced status when the mute began so a catch-up
+	// notification can be sent afterwards; the latest raw result may still be unconfirmed.
+	// Extending a running mute keeps the original value; unmuting keeps it as a pending
+	// catch-up marker until the runner has processed it.
 	now := time.Now().UTC()
 	args = append([]any{value, now, value, now}, args[2:]...)
 	result, err := s.db.ExecContext(ctx, `
@@ -330,11 +331,7 @@ UPDATE monitors
 SET mute_start_status = CASE
         WHEN ? IS NULL THEN mute_start_status
         WHEN muted_until IS NOT NULL AND muted_until > ? THEN mute_start_status
-        ELSE COALESCE((
-            SELECT r.status FROM monitor_results r
-            WHERE r.monitor_id = monitors.id
-            ORDER BY r.checked_at DESC, r.id DESC LIMIT 1
-        ), '')
+        ELSE COALESCE(announced_status, '')
     END,
     muted_until = ?, updated_at = ?
 WHERE id IN (`+placeholders+`)

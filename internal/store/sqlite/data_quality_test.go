@@ -276,6 +276,9 @@ func TestConfirmAfterAndMuteStartStatusPersist(t *testing.T) {
 	if err := st.SaveMonitorResult(ctx, monitor.Result{MonitorID: id, Status: monitor.StatusUp, CheckedAt: time.Now().UTC().Add(-time.Minute)}); err != nil {
 		t.Fatalf("save result: %v", err)
 	}
+	if err := st.SetMonitorAnnouncedStatus(ctx, id, monitor.StatusUp); err != nil {
+		t.Fatalf("set announced status: %v", err)
+	}
 	until := time.Now().UTC().Add(time.Hour)
 	if _, err := st.SetMonitorsMutedUntil(ctx, []int64{id}, &until); err != nil {
 		t.Fatalf("mute: %v", err)
@@ -383,5 +386,45 @@ func TestEnsureSystemNotificationEndpointSkipsNoopWrites(t *testing.T) {
 	}
 	if after := readUpdatedAt(); after == before {
 		t.Fatalf("changed endpoint was not updated")
+	}
+}
+
+func TestMuteMarkerUsesAnnouncedStatusInsteadOfLatestResult(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "tenant.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	monitorID, err := st.CreateMonitor(ctx, CreateMonitorParams{
+		Name: "db", Kind: monitor.KindTCP, Target: "127.0.0.1:1", Interval: time.Minute,
+		Timeout: 5 * time.Second, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("create monitor: %v", err)
+	}
+	at := time.Now().UTC()
+	if err := st.SaveMonitorResult(ctx, monitor.Result{MonitorID: monitorID, Status: monitor.StatusUp, CheckedAt: at.Add(-time.Minute)}); err != nil {
+		t.Fatalf("save announced baseline: %v", err)
+	}
+	if err := st.SetMonitorAnnouncedStatus(ctx, monitorID, monitor.StatusUp); err != nil {
+		t.Fatalf("set announced baseline: %v", err)
+	}
+	if err := st.SaveMonitorResult(ctx, monitor.Result{MonitorID: monitorID, Status: monitor.StatusDown, CheckedAt: at}); err != nil {
+		t.Fatalf("save unconfirmed failure: %v", err)
+	}
+	until := at.Add(time.Hour)
+	if _, err := st.SetMonitorsMutedUntil(ctx, []int64{monitorID}, &until); err != nil {
+		t.Fatalf("mute: %v", err)
+	}
+	snapshot, err := st.GetMonitorSnapshot(ctx, monitorID)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snapshot.LastResult == nil || snapshot.LastResult.Status != monitor.StatusDown {
+		t.Fatalf("latest result = %+v, want raw down", snapshot.LastResult)
+	}
+	if got := snapshot.Monitor.MuteStartStatus; got != monitor.StatusUp {
+		t.Fatalf("mute marker = %q, want announced status up", got)
 	}
 }

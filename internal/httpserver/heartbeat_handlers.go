@@ -166,6 +166,14 @@ func (s *Server) serveHeartbeat(w http.ResponseWriter, r *http.Request, success 
 			http.Error(w, "unable to dispatch heartbeat", http.StatusInternalServerError)
 			return
 		}
+		// The recovery must use the announced state written by the missed-window
+		// dispatch, not the snapshot loaded before that dispatch.
+		fresh, err = heartbeatReloadMonitor(ctx, appStore, item.ID)
+		if err != nil {
+			s.logger.Error("reload heartbeat monitor after missed window failed", "monitor_id", item.ID, "error", err)
+			http.Error(w, "unable to reload heartbeat", http.StatusInternalServerError)
+			return
+		}
 		s.statusCache.invalidate()
 	}
 	if outcome.Repeat {

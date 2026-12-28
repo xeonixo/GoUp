@@ -148,3 +148,110 @@ func TestRecoveryAfterAnnouncedUnknownIsSent(t *testing.T) {
 		t.Fatalf("notifier calls = %d, want the recovery announced", notifier.calls)
 	}
 }
+
+func TestNewMonitorConfirmedFailureUsesAnnouncedStatus(t *testing.T) {
+	store := &runnerTestStore{}
+	var captured []Transition
+	d := testDispatcher(store, notifierFunc(func(tr Transition) { captured = append(captured, tr) }))
+	item := Monitor{ID: 17, ConfirmAfter: 2, NotifyOnRecovery: true}
+	at := time.Now().UTC()
+
+	store.recentStatuses = []Status{StatusDown}
+	d.ProcessResult(context.Background(), Snapshot{Monitor: item}, Result{MonitorID: item.ID, Status: StatusDown, CheckedAt: at})
+	store.recentStatuses = []Status{StatusDown, StatusDown}
+	d.ProcessResult(context.Background(), Snapshot{Monitor: item, LastResult: &Result{Status: StatusDown}}, Result{MonitorID: item.ID, Status: StatusDown, CheckedAt: at.Add(time.Minute)})
+
+	if len(captured) != 1 {
+		t.Fatalf("notifications = %d, want the confirmed first outage", len(captured))
+	}
+	if captured[0].Previous != StatusUnknown || captured[0].Current != StatusDown {
+		t.Fatalf("unexpected first-outage transition: %+v", captured[0])
+	}
+}
+
+func TestSuppressedFirstFailureGetsOneCatchUp(t *testing.T) {
+	for _, kind := range []string{"maintenance", "mute"} {
+		t.Run(kind, func(t *testing.T) {
+			store := &runnerTestStore{}
+			var captured []Transition
+			d := testDispatcher(store, notifierFunc(func(tr Transition) { captured = append(captured, tr) }))
+			item := Monitor{ID: 18, NotifyOnRecovery: true}
+			at := time.Now().UTC()
+			if kind == "maintenance" {
+				store.inMaintenance = true
+			} else {
+				until := at.Add(time.Hour)
+				item.MutedUntil = &until
+			}
+
+			d.ProcessResult(context.Background(), Snapshot{Monitor: item}, Result{MonitorID: item.ID, Status: StatusDown, CheckedAt: at})
+			if kind == "maintenance" {
+				store.inMaintenance = false
+			} else {
+				item.MutedUntil = nil
+			}
+			item.MuteStartStatus = store.markers[item.ID]
+			d.ProcessResult(context.Background(), Snapshot{Monitor: item, LastResult: &Result{Status: StatusDown}}, Result{MonitorID: item.ID, Status: StatusDown, CheckedAt: at.Add(time.Minute)})
+
+			if len(captured) != 1 || !captured[0].CatchUp || captured[0].Current != StatusDown {
+				t.Fatalf("notifications = %+v, want one down catch-up", captured)
+			}
+		})
+	}
+}
+
+func TestSuppressedFirstFailureDoesNotInventRecovery(t *testing.T) {
+	store := &runnerTestStore{inMaintenance: true}
+	notifier := &countingNotifier{}
+	d := testDispatcher(store, notifier)
+	item := Monitor{ID: 19, NotifyOnRecovery: true}
+	at := time.Now().UTC()
+	d.ProcessResult(context.Background(), Snapshot{Monitor: item}, Result{MonitorID: item.ID, Status: StatusDown, CheckedAt: at})
+	store.inMaintenance = false
+	item.MuteStartStatus = store.markers[item.ID]
+	d.ProcessResult(context.Background(), Snapshot{Monitor: item, LastResult: &Result{Status: StatusDown}}, Result{MonitorID: item.ID, Status: StatusUp, CheckedAt: at.Add(time.Minute)})
+	if notifier.calls != 0 {
+		t.Fatalf("recovery for an unannounced first outage was sent %d times", notifier.calls)
+	}
+}
+
+func TestFirstHealthyResultAfterSuppressionStaysSilent(t *testing.T) {
+	store := &runnerTestStore{inMaintenance: true}
+	notifier := &countingNotifier{}
+	d := testDispatcher(store, notifier)
+	item := Monitor{ID: 20, NotifyOnRecovery: true}
+	at := time.Now().UTC()
+	d.ProcessResult(context.Background(), Snapshot{Monitor: item}, Result{MonitorID: item.ID, Status: StatusUp, CheckedAt: at})
+	store.inMaintenance = false
+	item.MuteStartStatus = store.markers[item.ID]
+	d.ProcessResult(context.Background(), Snapshot{Monitor: item, LastResult: &Result{Status: StatusUp}}, Result{MonitorID: item.ID, Status: StatusUp, CheckedAt: at.Add(time.Minute)})
+	if notifier.calls != 0 {
+		t.Fatalf("healthy first results notified %d times", notifier.calls)
+	}
+}
+
+func TestMuteCatchUpUsesAnnouncedStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		current      Status
+		wantCalls    int
+		wantPrevious Status
+	}{
+		{name: "continuing unannounced outage", current: StatusDown, wantCalls: 1, wantPrevious: StatusUp},
+		{name: "recovery of unannounced outage", current: StatusUp, wantCalls: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &runnerTestStore{}
+			var captured []Transition
+			d := testDispatcher(store, notifierFunc(func(tr Transition) { captured = append(captured, tr) }))
+			item := Monitor{ID: 21, MuteStartStatus: StatusDown, AnnouncedStatus: StatusUp, NotifyOnRecovery: true}
+			d.ProcessResult(context.Background(), Snapshot{Monitor: item, LastResult: &Result{Status: StatusDown}}, Result{MonitorID: item.ID, Status: tc.current, CheckedAt: time.Now().UTC()})
+			if len(captured) != tc.wantCalls {
+				t.Fatalf("notifications = %+v, want %d", captured, tc.wantCalls)
+			}
+			if tc.wantCalls == 1 && (!captured[0].CatchUp || captured[0].Previous != tc.wantPrevious || captured[0].Current != tc.current) {
+				t.Fatalf("unexpected catch-up: %+v", captured[0])
+			}
+		})
+	}
+}

@@ -157,7 +157,7 @@ func TestNoNotificationDuringMaintenanceAndSingleSummaryAfter(t *testing.T) {
 	d.now = func() time.Time { return now }
 	up := &Result{Status: StatusUp}
 
-	snap := Snapshot{Monitor: Monitor{ID: 8, NotifyOnRecovery: true}, LastResult: up}
+	snap := Snapshot{Monitor: Monitor{ID: 8, NotifyOnRecovery: true, AnnouncedStatus: StatusUp}, LastResult: up}
 	d.ProcessResult(context.Background(), snap, Result{MonitorID: 8, Status: StatusDown, CheckedAt: now})
 	if len(captured) != 0 {
 		t.Fatalf("notified during maintenance: %+v", captured)
@@ -177,7 +177,7 @@ func TestNoNotificationDuringMaintenanceAndSingleSummaryAfter(t *testing.T) {
 		}
 	}
 
-	snap = Snapshot{Monitor: Monitor{ID: 8, MuteStartStatus: StatusUp, NotifyOnRecovery: true}, LastResult: &Result{Status: StatusDown}}
+	snap = Snapshot{Monitor: Monitor{ID: 8, MuteStartStatus: StatusUp, NotifyOnRecovery: true, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusDown}}
 	d.ProcessResult(context.Background(), snap, Result{MonitorID: 8, Status: StatusDown, CheckedAt: now.Add(time.Minute)})
 	if len(captured) != 0 || store.markers[8] != StatusUp {
 		t.Fatalf("second maintenance check changed state: %+v %v", captured, store.markers)
@@ -214,7 +214,7 @@ func TestRecoveryInsideMaintenanceStillResolvesState(t *testing.T) {
 	store := &runnerTestStore{inMaintenance: true}
 	d := testDispatcher(store, &countingNotifier{})
 	d.now = func() time.Time { return now }
-	snap := Snapshot{Monitor: Monitor{ID: 8}, LastResult: &Result{Status: StatusDown}}
+	snap := Snapshot{Monitor: Monitor{ID: 8, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}}
 	d.ProcessResult(context.Background(), snap, Result{MonitorID: 8, Status: StatusUp, CheckedAt: now})
 	if len(store.states) != 1 || store.states[0].Status != StatusUp {
 		t.Fatalf("recovery inside maintenance must still be recorded: %+v", store.states)
