@@ -69,7 +69,7 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 		}
 		stale := make([]monitorrunner.Snapshot, 0)
 		for _, snapshot := range snapshots {
-			if monitorIsStaleAt(ctx, tenantStore, snapshot, a.staleWatchStartedAt, now) {
+			if monitorIsStale(ctx, tenantStore, snapshot, a.staleWatchStartedAt, now) {
 				stale = append(stale, snapshot)
 			}
 		}
@@ -93,14 +93,11 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 	}
 }
 
-// monitorIsStale reports whether an enabled monitor has had no result for
-// longer than max(5x interval, 5min). Already unknown monitors are skipped: the
-// state is the memory that keeps a steady state from re-alarming.
-func monitorIsStale(ctx context.Context, tenantStore *store.Store, snapshot monitorrunner.Snapshot, now time.Time) bool {
-	return monitorIsStaleAt(ctx, tenantStore, snapshot, time.Time{}, now)
-}
-
-func monitorIsStaleAt(ctx context.Context, tenantStore *store.Store, snapshot monitorrunner.Snapshot, watchStartedAt, now time.Time) bool {
+// monitorIsStale reports whether an enabled monitor has exceeded
+// max(5x interval, 5min) since the latest of its last result, watch start and
+// update. Already unknown monitors are skipped: the state is the memory that
+// keeps a steady state from re-alarming.
+func monitorIsStale(ctx context.Context, tenantStore *store.Store, snapshot monitorrunner.Snapshot, watchStartedAt, now time.Time) bool {
 	if !snapshot.Monitor.Enabled || snapshot.LastResult == nil {
 		return false
 	}

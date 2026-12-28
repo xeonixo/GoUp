@@ -32,6 +32,7 @@ type App struct {
 	// recorded the online/offline state of every node; that sweep must not
 	// fire transitions or events (Fix: no offline re-alerts after a restart).
 	remoteNodeHeartbeatSeeded bool
+	remoteWatchStartedAt      time.Time
 	// staleWatchStartedAt gates the stale monitor warning; see
 	// runStaleMonitorWatch for the startup grace period.
 	staleWatchStartedAt time.Time

@@ -48,6 +48,9 @@ func (a *App) checkRemoteNodesHeartbeat(ctx context.Context) {
 	nodes = slices.DeleteFunc(nodes, func(node store.RemoteNode) bool { return !activeTenants[node.TenantID] })
 	a.pruneRemoteNodeUpState(nodes)
 	now := time.Now().UTC()
+	if a.remoteWatchStartedAt.IsZero() {
+		a.remoteWatchStartedAt = now
+	}
 	if !a.remoteNodeHeartbeatSeeded {
 		// First sweep after start: only record the current state. Nodes that were
 		// already offline before the restart must not re-fire offline alerts and
@@ -202,14 +205,10 @@ func (a *App) checkRemoteNodeMonitorStaleness(ctx context.Context, node store.Re
 		previousByID[snapshots[i].Monitor.ID] = &result
 	}
 
-	stale := make([]monitorrunner.Monitor, 0, len(assigned))
-	for _, item := range assigned {
-		previous := previousByID[item.ID]
-		if previous == nil || previous.Status == monitorrunner.StatusUnknown {
-			continue
-		}
-		if now.Sub(previous.CheckedAt) > remoteNodeMonitorStalenessWindow(item) {
-			stale = append(stale, item)
+	stale := make([]monitorrunner.Monitor, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		if monitorIsStale(ctx, appStore, snapshot, a.remoteWatchStartedAt, now) {
+			stale = append(stale, snapshot.Monitor)
 		}
 	}
 	if len(stale) == 0 {

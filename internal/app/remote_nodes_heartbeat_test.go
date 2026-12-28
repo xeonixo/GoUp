@@ -174,6 +174,62 @@ func TestHeartbeatWatchPrunesDeletedNodesFromUpMap(t *testing.T) {
 	}
 }
 
+func TestHeartbeatWatchResumedMonitorGetsFreshWindow(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	monitorID := env.createAssignedMonitor(t, "resumed-remote", 10*time.Minute)
+	if err := env.appStore.SetMonitorEnabled(ctx, monitorID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.appStore.SetMonitorEnabled(ctx, monitorID, true); err != nil {
+		t.Fatal(err)
+	}
+	resumedAt := time.Now().UTC()
+	env.seedResult(t, monitorID, resumedAt.Add(-time.Hour), monitor.StatusUp)
+	if err := env.cp.TouchRemoteNodeLastSeen(ctx, env.node.ID, resumedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	env.app.checkRemoteNodesHeartbeat(ctx) // seeds the node state
+	env.app.checkRemoteNodesHeartbeat(ctx) // must still be inside the fresh window
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("resumed remote monitor = %q, want up during its fresh window", got)
+	}
+	if events := env.eventsOfType(t, "monitor_stale"); len(events) != 0 {
+		t.Fatalf("resumed remote monitor produced %d stale events, want 0", len(events))
+	}
+
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, resumedAt.Add(51*time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
+		t.Fatalf("remote monitor without checks after its window = %q, want unknown", got)
+	}
+}
+
+func TestHeartbeatWatchStartupWindowStartsAtFirstSweep(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	monitorID := env.createAssignedMonitor(t, "restart-remote", time.Minute)
+	startedAt := time.Now().UTC()
+	env.seedResult(t, monitorID, startedAt.Add(-time.Hour), monitor.StatusUp)
+	if err := env.cp.TouchRemoteNodeLastSeen(ctx, env.node.ID, startedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	env.app.checkRemoteNodesHeartbeat(ctx) // first sweep only seeds
+	env.app.checkRemoteNodesHeartbeat(ctx) // the watch start still grants a fresh window
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("remote monitor during startup window = %q, want up", got)
+	}
+	if events := env.eventsOfType(t, "monitor_stale"); len(events) != 0 {
+		t.Fatalf("remote monitor produced %d startup stale events, want 0", len(events))
+	}
+
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, startedAt.Add(6*time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
+		t.Fatalf("remote monitor still without checks = %q, want unknown", got)
+	}
+}
+
 // A reachable node whose monitors stopped receiving results must surface as
 // unknown, with hysteresis so a steady state does not re-fire every sweep.
 func TestHeartbeatWatchMarksStaleMonitorsOfOnlineNode(t *testing.T) {
@@ -187,16 +243,17 @@ func TestHeartbeatWatchMarksStaleMonitorsOfOnlineNode(t *testing.T) {
 	staleID := env.createAssignedMonitor(t, "stale", time.Minute)          // window: 5 min
 	freshID := env.createAssignedMonitor(t, "fresh", time.Minute)          // window: 5 min
 	slowID := env.createAssignedMonitor(t, "slow-interval", 2*time.Minute) // window: 10 min
+	later := now.Add(20 * time.Minute)
 	for _, item := range []struct {
-		id  int64
-		age time.Duration
+		id        int64
+		checkedAt time.Time
 	}{
-		{staleID, 10 * time.Minute}, // older than 5 min -> stale
-		{freshID, time.Minute},      // fresh -> keep
-		{slowID, 6 * time.Minute},   // within 10 min window -> keep
+		{staleID, now.Add(-10 * time.Minute)}, // older than 5 min -> stale
+		{freshID, later.Add(-time.Minute)},    // fresh -> keep
+		{slowID, later.Add(-6 * time.Minute)}, // within 10 min window -> keep
 	} {
 		if err := env.appStore.SaveMonitorResult(ctx, monitor.Result{
-			MonitorID: item.id, CheckedAt: now.Add(-item.age), Status: monitor.StatusUp, Message: "ok",
+			MonitorID: item.id, CheckedAt: item.checkedAt, Status: monitor.StatusUp, Message: "ok",
 		}); err != nil {
 			t.Fatalf("save result: %v", err)
 		}
@@ -207,7 +264,12 @@ func TestHeartbeatWatchMarksStaleMonitorsOfOnlineNode(t *testing.T) {
 		t.Fatalf("seed sweep must not mark monitors, got %q", got)
 	}
 
-	env.app.checkRemoteNodesHeartbeat(ctx) // marks
+	env.app.checkRemoteNodesHeartbeat(ctx) // still inside the watch's fresh window
+	if got := env.lastResultStatus(t, staleID); got != monitor.StatusUp {
+		t.Fatalf("startup sweep marked a monitor too early, got %q", got)
+	}
+
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, later)
 	if got := env.lastResultStatus(t, staleID); got != monitor.StatusUnknown {
 		t.Fatalf("stale monitor must be unknown, got %q", got)
 	}
@@ -225,7 +287,7 @@ func TestHeartbeatWatchMarksStaleMonitorsOfOnlineNode(t *testing.T) {
 	}
 
 	// Hysteresis: another sweep must not re-mark or re-announce.
-	env.app.checkRemoteNodesHeartbeat(ctx)
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, later.Add(time.Minute))
 	if events := env.eventsOfType(t, "monitor_stale"); len(events) != 1 {
 		t.Fatalf("monitor_stale event must not repeat, got %d", len(events))
 	}
@@ -253,7 +315,8 @@ func TestHeartbeatWatchStaleMarkerRecovers(t *testing.T) {
 	}
 
 	env.app.checkRemoteNodesHeartbeat(ctx) // seed
-	env.app.checkRemoteNodesHeartbeat(ctx) // mark stale
+	markedAt := now.Add(20 * time.Minute)
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, markedAt)
 	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
 		t.Fatalf("stale monitor must be unknown, got %q", got)
 	}
@@ -261,13 +324,13 @@ func TestHeartbeatWatchStaleMarkerRecovers(t *testing.T) {
 	// The node reports again. Note: the recovery result must be newer than the
 	// unknown marker — the store keeps the latest result monotonic, which is
 	// exactly why back-dated agent results cannot recover a stale monitor.
-	recovered := time.Now().UTC().Add(2 * time.Second)
+	recovered := markedAt.Add(2 * time.Second)
 	if err := env.appStore.SaveMonitorResult(ctx, monitor.Result{
 		MonitorID: monitorID, CheckedAt: recovered, Status: monitor.StatusUp, Message: "ok",
 	}); err != nil {
 		t.Fatalf("save result: %v", err)
 	}
-	env.app.checkRemoteNodesHeartbeat(ctx)
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, recovered.Add(time.Second))
 	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
 		t.Fatalf("recovered monitor must be up, got %q", got)
 	}
