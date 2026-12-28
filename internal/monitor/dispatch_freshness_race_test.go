@@ -64,10 +64,12 @@ func TestDispatcherSuppressesRacingOlderDownAfterNewerRecovery(t *testing.T) {
 		Monitor:    item,
 		LastResult: &Result{MonitorID: 1, Status: StatusUp, CheckedAt: olderAt.Add(-time.Minute)},
 	}
+	olderSnapshot.Monitor.AnnouncedStatus = StatusUp
 	newerSnapshot := Snapshot{
 		Monitor:    item,
 		LastResult: &Result{MonitorID: 1, Status: StatusDown, CheckedAt: olderAt},
 	}
+	newerSnapshot.Monitor.AnnouncedStatus = StatusDown
 
 	olderDone := make(chan bool, 1)
 	go func() {
@@ -275,10 +277,12 @@ func TestDispatcherLockKeepsNewerResultFromBeingOvertaken(t *testing.T) {
 		Monitor:    item,
 		LastResult: &Result{MonitorID: 1, Status: StatusUp, CheckedAt: olderAt.Add(-time.Minute)},
 	}
+	olderSnapshot.Monitor.AnnouncedStatus = StatusUp
 	newerSnapshot := Snapshot{
 		Monitor:    item,
 		LastResult: &Result{MonitorID: 1, Status: StatusDown, CheckedAt: olderAt},
 	}
+	newerSnapshot.Monitor.AnnouncedStatus = StatusDown
 
 	olderDone := make(chan bool, 1)
 	go func() {

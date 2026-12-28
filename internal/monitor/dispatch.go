@@ -252,12 +252,18 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 		if err := d.store.ClearMonitorMuteStartStatus(ctx, snapshot.Monitor.ID); err != nil {
 			d.logger.Error("clear mute catch-up marker failed", "monitor_id", snapshot.Monitor.ID, "error", err)
 		}
-		// The catch-up replaces any regular transition of this very check.
+		// The catch-up replaces any regular transition of this very check. An empty
+		// announced status means no baseline was ever announced; unknown is its
+		// non-empty catch-up marker, not a recovery that routes were told about.
 		hasTransition = false
-		if result.Status != start && !(result.Status == StatusUp && !snapshot.Monitor.NotifyOnRecovery) {
+		previous := start
+		if announced == "" {
+			previous = StatusUnknown
+		}
+		if result.Status != previous && !(result.Status == StatusUp && (!snapshot.Monitor.NotifyOnRecovery || announced == "")) {
 			transition = Transition{
 				Monitor:      snapshot.Monitor,
-				Previous:     start,
+				Previous:     previous,
 				Current:      result.Status,
 				CheckedAt:    result.CheckedAt,
 				ResultDetail: result.Message,
@@ -287,16 +293,10 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 // shutdown cannot drop a stored outage's alert.
 const dispatchTailTimeout = 30 * time.Second
 
-// announcedStatus is the status the notification routes last learned about. Snapshots from stores
-// or fixtures without the column fall back to the latest result status.
+// announcedStatus is the status the notification routes last learned about. Empty means that
+// no status was ever announced; the latest raw result is not a substitute for that baseline.
 func (s Snapshot) announcedStatus() Status {
-	if s.Monitor.AnnouncedStatus != "" {
-		return s.Monitor.AnnouncedStatus
-	}
-	if s.LastResult != nil {
-		return s.LastResult.Status
-	}
-	return ""
+	return s.Monitor.AnnouncedStatus
 }
 
 // markAnnounced records that the notification routes now know about this status change and keeps
@@ -335,8 +335,13 @@ func (d *Dispatcher) clearLastAlert(ctx context.Context, snapshot Snapshot) {
 // markSuppressed arms the catch-up marker with the status that was announced before a mute or a
 // maintenance window hid changes.
 func (d *Dispatcher) markSuppressed(ctx context.Context, snapshot Snapshot, announced Status) {
-	if snapshot.Monitor.MuteStartStatus != "" || announced == "" {
+	if snapshot.Monitor.MuteStartStatus != "" {
 		return
+	}
+	if announced == "" {
+		// The marker column uses empty for "no catch-up pending", so represent a
+		// never-announced baseline with unknown until the catch-up is handled.
+		announced = StatusUnknown
 	}
 	if err := d.store.SetMonitorMuteStartStatus(ctx, snapshot.Monitor.ID, announced); err != nil {
 		d.logger.Error("set catch-up marker failed", "monitor_id", snapshot.Monitor.ID, "error", err)

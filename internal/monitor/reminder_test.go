@@ -8,7 +8,7 @@ import (
 
 func downSnapshot(remindMinutes int, lastAlert *time.Time) Snapshot {
 	return Snapshot{
-		Monitor:    Monitor{ID: 7, Name: "api", RemindEveryMinutes: remindMinutes, LastAlertAt: lastAlert, NotifyOnRecovery: true},
+		Monitor:    Monitor{ID: 7, Name: "api", RemindEveryMinutes: remindMinutes, LastAlertAt: lastAlert, NotifyOnRecovery: true, AnnouncedStatus: StatusDown},
 		LastResult: &Result{Status: StatusDown},
 	}
 }
@@ -42,20 +42,29 @@ func TestReminderNotDueYetOrOff(t *testing.T) {
 	recent := now.Add(-59 * time.Minute)
 	old := now.Add(-5 * time.Hour)
 	for _, tc := range []struct {
-		name   string
-		remind int
-		last   *time.Time
+		name      string
+		remind    int
+		last      *time.Time
+		announced Status
 	}{
-		{"interval not elapsed (restart keeps the persisted timestamp)", 60, &recent},
-		{"reminders off", 0, &old},
-		{"down never announced", 60, nil},
+		{"interval not elapsed (restart keeps the persisted timestamp)", 60, &recent, StatusDown},
+		{"reminders off", 0, &old, StatusDown},
+		{"down never announced", 60, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &runnerTestStore{}
 			notifier := &countingNotifier{}
 			d := testDispatcher(store, notifier)
 			d.now = func() time.Time { return now }
-			d.ProcessResult(context.Background(), downSnapshot(tc.remind, tc.last), Result{MonitorID: 7, Status: StatusDown, CheckedAt: now})
+			snapshot := downSnapshot(tc.remind, tc.last)
+			snapshot.Monitor.AnnouncedStatus = tc.announced
+			if tc.announced == "" {
+				// A first failure is news once confirmed; keep this case unconfirmed
+				// so it exercises reminders rather than the initial-outage alert.
+				snapshot.Monitor.ConfirmAfter = 2
+				store.recentStatuses = []Status{StatusDown}
+			}
+			d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 7, Status: StatusDown, CheckedAt: now})
 			if notifier.calls != 0 {
 				t.Fatalf("notified %d times", notifier.calls)
 			}
@@ -134,7 +143,7 @@ func TestDownTransitionStartsReminderSeries(t *testing.T) {
 	store := &runnerTestStore{}
 	d := testDispatcher(store, &countingNotifier{})
 	d.now = func() time.Time { return now }
-	snap := Snapshot{Monitor: Monitor{ID: 7, RemindEveryMinutes: 15}, LastResult: &Result{Status: StatusUp}}
+	snap := Snapshot{Monitor: Monitor{ID: 7, RemindEveryMinutes: 15, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}}
 	d.ProcessResult(context.Background(), snap, Result{MonitorID: 7, Status: StatusDown, CheckedAt: now})
 	if len(store.lastAlerts) != 1 || store.lastAlerts[0] == nil {
 		t.Fatalf("announced down alert must persist last_alert_at: %v", store.lastAlerts)
@@ -155,9 +164,9 @@ func TestFailedReminderIsQueuedAndStaleOnesDropped(t *testing.T) {
 	// Retry for a monitor that is now muted / has reminders off / recovered is dropped.
 	until := now.Add(time.Hour)
 	for i, snap := range []Snapshot{
-		{Monitor: Monitor{ID: 7, RemindEveryMinutes: 60, MutedUntil: &until}, LastResult: &Result{Status: StatusDown}},
-		{Monitor: Monitor{ID: 7, RemindEveryMinutes: 0}, LastResult: &Result{Status: StatusDown}},
-		{Monitor: Monitor{ID: 7, RemindEveryMinutes: 60}, LastResult: &Result{Status: StatusUp}},
+		{Monitor: Monitor{ID: 7, RemindEveryMinutes: 60, MutedUntil: &until, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+		{Monitor: Monitor{ID: 7, RemindEveryMinutes: 0, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+		{Monitor: Monitor{ID: 7, RemindEveryMinutes: 60, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}},
 	} {
 		store.snapshots = map[int64]Snapshot{7: snap}
 		notifier := &countingNotifier{}

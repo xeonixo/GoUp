@@ -109,7 +109,7 @@ func TestMutedTransitionIsRecordedAsSuppressed(t *testing.T) {
 	d := testDispatcher(store, notifier)
 	until := time.Now().Add(time.Hour)
 	snapshot := Snapshot{
-		Monitor:    Monitor{ID: 5, MutedUntil: &until, MuteStartStatus: StatusUp},
+		Monitor:    Monitor{ID: 5, MutedUntil: &until, MuteStartStatus: StatusUp, AnnouncedStatus: StatusUp},
 		LastResult: &Result{Status: StatusUp},
 	}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 5, Status: StatusDown, CheckedAt: time.Now()})
@@ -148,8 +148,12 @@ func TestMuteCatchUpNotification(t *testing.T) {
 			store := &runnerTestStore{}
 			notifier := &countingNotifier{}
 			d := testDispatcher(store, notifier)
+			announced := tc.start
+			if announced == "" {
+				announced = tc.last
+			}
 			snapshot := Snapshot{
-				Monitor:    Monitor{ID: 6, MutedUntil: tc.mutedUntl, MuteStartStatus: tc.start, NotifyOnRecovery: tc.notifyRec},
+				Monitor:    Monitor{ID: 6, MutedUntil: tc.mutedUntl, MuteStartStatus: tc.start, NotifyOnRecovery: tc.notifyRec, AnnouncedStatus: announced},
 				LastResult: &Result{Status: tc.last},
 			}
 			d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 6, Status: tc.current, CheckedAt: time.Now()})
@@ -168,7 +172,7 @@ func TestMuteCatchUpTransitionContent(t *testing.T) {
 	var captured Transition
 	d := testDispatcher(store, notifierFunc(func(tr Transition) { captured = tr }))
 	snapshot := Snapshot{
-		Monitor:    Monitor{ID: 6, MuteStartStatus: StatusUp, NotifyOnRecovery: true},
+		Monitor:    Monitor{ID: 6, MuteStartStatus: StatusUp, NotifyOnRecovery: true, AnnouncedStatus: StatusUp},
 		LastResult: &Result{Status: StatusDown},
 	}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 6, Status: StatusDown, CheckedAt: time.Now(), Message: "still down"})
@@ -234,7 +238,7 @@ func TestConfirmAfterOneKeepsImmediateBehaviour(t *testing.T) {
 	store := &runnerTestStore{}
 	notifier := &countingNotifier{}
 	d := testDispatcher(store, notifier)
-	snapshot := Snapshot{Monitor: Monitor{ID: 2, ConfirmAfter: 1}, LastResult: &Result{Status: StatusUp}}
+	snapshot := Snapshot{Monitor: Monitor{ID: 2, ConfirmAfter: 1, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 2, Status: StatusDown, CheckedAt: time.Now()})
 	if notifier.calls != 1 {
 		t.Fatalf("notifier calls = %d, want 1", notifier.calls)
@@ -265,7 +269,7 @@ func TestFailedDeliveryIsQueuedForRetry(t *testing.T) {
 	store := &runnerTestStore{}
 	notifier := &failingNotifier{}
 	d := testDispatcher(store, notifier)
-	snapshot := Snapshot{Monitor: Monitor{ID: 3}, LastResult: &Result{Status: StatusUp}}
+	snapshot := Snapshot{Monitor: Monitor{ID: 3, AnnouncedStatus: StatusUp}, LastResult: &Result{Status: StatusUp}}
 	d.ProcessResult(context.Background(), snapshot, Result{MonitorID: 3, Status: StatusDown, CheckedAt: time.Now()})
 	if len(store.enqueued) != 1 || store.enqueued[0].MonitorID != 3 {
 		t.Fatalf("enqueued retries = %+v", store.enqueued)
