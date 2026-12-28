@@ -71,6 +71,10 @@ The persisted IPv4/IPv6 family is enforced. The create/edit UI exposes the IPv4/
 
 ICMP sends three echo probes per target and reports up when at least one reply arrives. It uses privileged ICMP sockets when available and falls back to unprivileged `udp4`/`udp6` sockets on permission errors. Targets refused by the monitor network policy are not probed. IPv6 literals keep their scope zone (for example `fe80::1%en0`), so a link-local target is probed on the named interface when the network policy allows private targets; a zone on an IPv4 address is rejected.
 
+### Plain DNS
+
+For A, AAAA, MX, TXT and SRV lookups made through Go's resolver, a target containing a dot is queried as a fully qualified name only; search domains from the host configuration are not appended. Single-label targets such as compose service names and `localhost` keep the system search behavior and `/etc/hosts` resolution. The internal trailing dot is omitted from results and error messages.
+
 ### Secure DNS (DoH, DoT, DoQ, DoH3)
 
 `sdns` monitors resolve a name through an encrypted resolver and can require the answer to contain keywords, the same way a plain DNS monitor does. The certificate on the encrypted session is recorded and can mark the monitor degraded before it expires.

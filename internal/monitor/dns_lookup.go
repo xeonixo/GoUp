@@ -60,10 +60,31 @@ func lookupDNSCNAME(ctx context.Context, host string, preferredServer string, ti
 	return results, answer.server, nil
 }
 
+// dnsLookupName prevents search-domain expansion for dotted names. Single-label
+// names stay unrooted so compose service names and /etc/hosts entries such as
+// localhost keep working; Go normalizes dotted hosts-file names with a final dot.
+func dnsLookupName(host string) string {
+	host = strings.TrimSpace(host)
+	if strings.Contains(host, ".") {
+		return mdns.Fqdn(host)
+	}
+	return host
+}
+
+func cleanDNSLookupError(err error) error {
+	dnsErr, ok := err.(*net.DNSError)
+	if !ok {
+		return err
+	}
+	cleaned := *dnsErr
+	cleaned.Name = strings.TrimSuffix(cleaned.Name, ".")
+	return &cleaned
+}
+
 func lookupDNSMX(ctx context.Context, resolver *net.Resolver, host string) ([]string, error) {
-	records, err := resolver.LookupMX(ctx, host)
+	records, err := resolver.LookupMX(ctx, dnsLookupName(host))
 	if err != nil {
-		return nil, err
+		return nil, cleanDNSLookupError(err)
 	}
 	results := make([]string, 0, len(records))
 	for _, record := range records {
@@ -78,9 +99,9 @@ func lookupDNSMX(ctx context.Context, resolver *net.Resolver, host string) ([]st
 }
 
 func lookupDNSTXT(ctx context.Context, resolver *net.Resolver, host string) ([]string, error) {
-	records, err := resolver.LookupTXT(ctx, host)
+	records, err := resolver.LookupTXT(ctx, dnsLookupName(host))
 	if err != nil {
-		return nil, err
+		return nil, cleanDNSLookupError(err)
 	}
 	results := make([]string, 0, len(records))
 	seen := make(map[string]struct{}, len(records))
@@ -101,9 +122,15 @@ func lookupDNSTXT(ctx context.Context, resolver *net.Resolver, host string) ([]s
 
 func lookupDNSSRV(ctx context.Context, resolver *net.Resolver, host string) ([]string, error) {
 	service, proto, name := parseSRVHost(host)
+	name = dnsLookupName(name)
+	if strings.Contains(strings.TrimSpace(host), ".") {
+		// LookupSRV constructs _service._proto.name itself. Root the name
+		// component when the original target was dotted, not the constructed query.
+		name = mdns.Fqdn(name)
+	}
 	_, records, err := resolver.LookupSRV(ctx, service, proto, name)
 	if err != nil {
-		return nil, err
+		return nil, cleanDNSLookupError(err)
 	}
 	results := make([]string, 0, len(records))
 	for _, record := range records {
@@ -433,9 +460,9 @@ func parseSRVHost(raw string) (service string, proto string, name string) {
 }
 
 func lookupDNSAddressesByNetwork(ctx context.Context, resolver *net.Resolver, host string, network string) ([]string, error) {
-	ips, err := resolver.LookupIP(ctx, network, host)
+	ips, err := resolver.LookupIP(ctx, network, dnsLookupName(host))
 	if err != nil {
-		return nil, err
+		return nil, cleanDNSLookupError(err)
 	}
 	results := make([]string, 0, len(ips))
 	seen := make(map[string]struct{}, len(ips))

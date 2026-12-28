@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"net"
 	"path/filepath"
 	"strings"
@@ -565,5 +566,150 @@ func TestDNSCheckerMixedJoinsBothFamilyErrors(t *testing.T) {
 	}
 	if !strings.Contains(result.Message, "missing A record") || !strings.Contains(result.Message, "AAAA lookup failed") {
 		t.Fatalf("both family errors must be kept: %s", result.Message)
+	}
+}
+
+func TestDNSLookupNameKeepsSingleLabelHosts(t *testing.T) {
+	for _, host := range []string{"localhost", "api"} {
+		if got := dnsLookupName(host); got != host {
+			t.Fatalf("dnsLookupName(%q) = %q, want the single label unchanged", host, got)
+		}
+	}
+	if got := dnsLookupName("example.com"); got != "example.com." {
+		t.Fatalf("dnsLookupName(dotted) = %q, want a rooted name", got)
+	}
+
+	resolver := &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("unexpected DNS query for a hosts-file name")
+	}}
+	records, err := lookupDNSAddressesByNetwork(context.Background(), resolver, "localhost", "ip4")
+	if err != nil {
+		t.Fatalf("localhost hosts-file lookup failed: %v", err)
+	}
+	if len(records) == 0 {
+		t.Fatal("localhost hosts-file lookup returned no addresses")
+	}
+}
+
+func TestDNSSystemLookupsDoNotUseSearchDomains(t *testing.T) {
+	tests := []struct {
+		name      string
+		host      string
+		wantQuery string
+		lookup    func(context.Context, *net.Resolver, string) error
+	}{
+		{
+			name: "A", host: "gone.example.test", wantQuery: "gone.example.test.",
+			lookup: func(ctx context.Context, resolver *net.Resolver, host string) error {
+				_, err := lookupDNSAddressesByNetwork(ctx, resolver, host, "ip4")
+				return err
+			},
+		},
+		{
+			name: "AAAA", host: "gone.example.test", wantQuery: "gone.example.test.",
+			lookup: func(ctx context.Context, resolver *net.Resolver, host string) error {
+				_, err := lookupDNSAddressesByNetwork(ctx, resolver, host, "ip6")
+				return err
+			},
+		},
+		{
+			name: "MX", host: "gone.example.test", wantQuery: "gone.example.test.",
+			lookup: func(ctx context.Context, resolver *net.Resolver, host string) error {
+				_, err := lookupDNSMX(ctx, resolver, host)
+				return err
+			},
+		},
+		{
+			name: "TXT", host: "gone.example.test", wantQuery: "gone.example.test.",
+			lookup: func(ctx context.Context, resolver *net.Resolver, host string) error {
+				_, err := lookupDNSTXT(ctx, resolver, host)
+				return err
+			},
+		},
+		{
+			name: "SRV", host: "_sip._tcp.gone.example.test", wantQuery: "_sip._tcp.gone.example.test.",
+			lookup: func(ctx context.Context, resolver *net.Resolver, host string) error {
+				_, err := lookupDNSSRV(ctx, resolver, host)
+				return err
+			},
+		},
+		{
+			name: "SRV with single-label name", host: "_sip._tcp.localhost", wantQuery: "_sip._tcp.localhost.",
+			lookup: func(ctx context.Context, resolver *net.Resolver, host string) error {
+				_, err := lookupDNSSRV(ctx, resolver, host)
+				return err
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			queries := make(chan string, 16)
+			addr, stop := startDNSWireServer(t, func(w mdns.ResponseWriter, r *mdns.Msg) {
+				response := new(mdns.Msg)
+				response.SetReply(r)
+				if len(r.Question) == 0 {
+					_ = w.WriteMsg(response)
+					return
+				}
+				question := r.Question[0]
+				queries <- question.Name
+				if question.Name == tc.wantQuery {
+					response.Rcode = mdns.RcodeNameError
+					_ = w.WriteMsg(response)
+					return
+				}
+
+				header := mdns.RR_Header{Name: question.Name, Rrtype: question.Qtype, Class: mdns.ClassINET, Ttl: 60}
+				switch question.Qtype {
+				case mdns.TypeA:
+					response.Answer = []mdns.RR{&mdns.A{Hdr: header, A: net.ParseIP("192.0.2.1")}}
+				case mdns.TypeAAAA:
+					response.Answer = []mdns.RR{&mdns.AAAA{Hdr: header, AAAA: net.ParseIP("2001:db8::1")}}
+				case mdns.TypeMX:
+					response.Answer = []mdns.RR{&mdns.MX{Hdr: header, Mx: "mail.example.test."}}
+				case mdns.TypeTXT:
+					response.Answer = []mdns.RR{&mdns.TXT{Hdr: header, Txt: []string{"wildcard"}}}
+				case mdns.TypeSRV:
+					response.Answer = []mdns.RR{&mdns.SRV{Hdr: header, Target: "sip.example.test.", Port: 5060}}
+				}
+				_ = w.WriteMsg(response)
+			})
+			defer stop()
+
+			resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "udp", addr)
+			}}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			err := tc.lookup(ctx, resolver, tc.host)
+			if err == nil {
+				t.Fatal("a wildcard answer for a search-suffixed name made the deleted name resolve")
+			}
+			var dnsErr *net.DNSError
+			if !errors.As(err, &dnsErr) {
+				t.Fatalf("error = %T %v, want *net.DNSError", err, err)
+			}
+			if strings.HasSuffix(dnsErr.Name, ".") {
+				t.Fatalf("error name %q exposes the internal trailing dot", dnsErr.Name)
+			}
+
+			queryCount := 0
+		drain:
+			for {
+				select {
+				case query := <-queries:
+					queryCount++
+					if query != tc.wantQuery {
+						t.Fatalf("queried %q, want only %q", query, tc.wantQuery)
+					}
+				default:
+					break drain
+				}
+			}
+			if queryCount == 0 {
+				t.Fatal("resolver sent no query")
+			}
+		})
 	}
 }
