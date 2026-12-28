@@ -364,3 +364,64 @@ func TestHeartbeatMonitorMarkingSkipsDispatcherBuildFailure(t *testing.T) {
 		t.Fatalf("result rows = %d after dispatcher construction failure, want the original row only", len(results))
 	}
 }
+
+func TestRemoteNodeWatchReactivatedTenantGetsFreshWindow(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	monitorID := env.createAssignedMonitor(t, "reactivated-remote", time.Minute)
+	env.seedResult(t, monitorID, time.Now().UTC().Add(-time.Hour), monitor.StatusUp)
+	snapshot, err := env.appStore.GetMonitorSnapshot(ctx, monitorID)
+	if err != nil {
+		t.Fatalf("load monitor: %v", err)
+	}
+	env.app.remoteWatchStartedAt = snapshot.Monitor.UpdatedAt.Add(-time.Hour)
+	reactivatedAt := reactivateTenantForStaleTest(t, env)
+	now := staleWindowMidpoint(t, snapshot.Monitor.UpdatedAt, reactivatedAt, time.Minute)
+
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, now)
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("remote monitor after tenant reactivation = %q, want up during its fresh window", got)
+	}
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, reactivatedAt.Add(6*time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
+		t.Fatalf("remote monitor after reactivation grace = %q, want unknown", got)
+	}
+}
+
+func TestHeartbeatWatchReturningNodeGetsFreshWindow(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	monitorID := env.createAssignedMonitor(t, "returning-node", time.Minute)
+	env.seedResult(t, monitorID, time.Now().UTC().Add(-time.Hour), monitor.StatusUp)
+	if err := env.cp.TouchRemoteNodeLastSeen(ctx, env.node.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("touch online node: %v", err)
+	}
+	env.app.checkRemoteNodesHeartbeat(ctx)
+	watchStartedAt := env.app.remoteWatchStartedAt
+
+	original := remoteNodeMonitorNotifierBuilder
+	remoteNodeMonitorNotifierBuilder = func(context.Context, *store.ControlPlaneStore, *store.Store, notify.Options) ([]monitor.Notifier, error) {
+		return nil, errors.New("forced offline marking failure")
+	}
+	t.Cleanup(func() { remoteNodeMonitorNotifierBuilder = original })
+	if err := env.cp.TouchRemoteNodeLastSeen(ctx, env.node.ID, watchStartedAt.Add(-10*time.Minute)); err != nil {
+		t.Fatalf("touch offline node: %v", err)
+	}
+	env.app.checkRemoteNodesHeartbeat(ctx)
+	remoteNodeMonitorNotifierBuilder = original
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("offline marking setup changed monitor to %q", got)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	if err := env.cp.TouchRemoteNodeLastSeen(ctx, env.node.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("touch returning node: %v", err)
+	}
+	env.app.checkRemoteNodesHeartbeat(ctx)
+	returnedAt := time.Now().UTC()
+	now := staleWindowMidpoint(t, watchStartedAt, returnedAt, time.Minute)
+	env.app.checkRemoteNodeMonitorStaleness(ctx, env.node, now)
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUp {
+		t.Fatalf("monitor after node returned = %q, want up during its fresh window", got)
+	}
+}

@@ -57,6 +57,10 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 		if !tenant.Active || !tenantHasAppDatabase(tenant.DBPath) {
 			continue
 		}
+		watchStartedAt := a.staleWatchStartedAt
+		if tenant.UpdatedAt.After(watchStartedAt) {
+			watchStartedAt = tenant.UpdatedAt
+		}
 		tenantStore, err := a.tenantStores.StoreForTenant(ctx, tenant.ID)
 		if err != nil {
 			a.logger.Warn("resolve tenant store for stale monitor check failed", "tenant", tenant.Slug, "error", err)
@@ -69,7 +73,7 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 		}
 		stale := make([]monitorrunner.Snapshot, 0)
 		for _, snapshot := range snapshots {
-			if monitorIsStale(ctx, tenantStore, snapshot, a.staleWatchStartedAt, now) {
+			if monitorIsStale(ctx, tenantStore, snapshot, watchStartedAt, now) {
 				stale = append(stale, snapshot)
 			}
 		}
@@ -94,8 +98,8 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 }
 
 // monitorIsStale reports whether an enabled monitor has exceeded
-// max(5x interval, 5min) since the latest of its last result, watch start and
-// update. Already unknown monitors are skipped: the state is the memory that
+// max(5x interval, 5min) since the latest of its last result, watch start,
+// tenant activation and monitor update. Already unknown monitors are skipped: the state is the memory that
 // keeps a steady state from re-alarming.
 func monitorIsStale(ctx context.Context, tenantStore *store.Store, snapshot monitorrunner.Snapshot, watchStartedAt, now time.Time) bool {
 	if !snapshot.Monitor.Enabled || snapshot.LastResult == nil {
