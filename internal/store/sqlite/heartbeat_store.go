@@ -125,6 +125,7 @@ func (s *Store) RecordHeartbeatPing(ctx context.Context, params HeartbeatPingPar
 		return outcome, nil
 	}
 
+	maintenance := s.MaintenanceSet(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return outcome, fmt.Errorf("begin heartbeat transaction: %w", err)
@@ -133,6 +134,7 @@ func (s *Store) RecordHeartbeatPing(ctx context.Context, params HeartbeatPingPar
 
 	var (
 		kindRaw         string
+		groupName       string
 		currentToken    string
 		intervalSeconds int
 		timeoutSeconds  int
@@ -144,10 +146,10 @@ func (s *Store) RecordHeartbeatPing(ctx context.Context, params HeartbeatPingPar
 		updatedAt       time.Time
 	)
 	err = tx.QueryRowContext(ctx, `
-SELECT kind, heartbeat_token, interval_seconds, timeout_seconds, enabled,
+SELECT kind, group_name, heartbeat_token, interval_seconds, timeout_seconds, enabled,
        last_heartbeat_at, last_heartbeat_ok, last_status, created_at, updated_at
 FROM monitors WHERE id = ?`, params.MonitorID).Scan(
-		&kindRaw, &currentToken, &intervalSeconds, &timeoutSeconds, &enabledRaw,
+		&kindRaw, &groupName, &currentToken, &intervalSeconds, &timeoutSeconds, &enabledRaw,
 		&lastAt, &lastOK, &lastStatus, &createdAt, &updatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -181,11 +183,14 @@ FROM monitors WHERE id = ?`, params.MonitorID).Scan(
 	// A late ping must not erase the outage it missed: store the Down result for the overdue
 	// window first, then the ping itself. Pings of paused monitors change nothing but their time.
 	if outcome.Enabled && overdue && !latestDown {
+		missedAt := since.Add(deadline)
+		_, inMaintenance := maintenance.Active(params.MonitorID, groupName, missedAt)
 		missed := monitor.Result{
-			MonitorID: params.MonitorID,
-			CheckedAt: since.Add(deadline),
-			Status:    monitor.StatusDown,
-			Message:   "No heartbeat for " + monitor.FormatOutageDuration(silence),
+			MonitorID:     params.MonitorID,
+			CheckedAt:     missedAt,
+			Status:        monitor.StatusDown,
+			Message:       "No heartbeat for " + monitor.FormatOutageDuration(silence),
+			InMaintenance: inMaintenance,
 		}
 		advanced, err := heartbeatResultAdvances(ctx, tx, missed.MonitorID, missed.CheckedAt)
 		if err != nil {
