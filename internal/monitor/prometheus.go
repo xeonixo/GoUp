@@ -114,7 +114,11 @@ func (c PrometheusChecker) Check(ctx context.Context, item Monitor) (result Resu
 		v4Attempt, v6Attempt, resolveErr := runHTTPDualStackAttempts(
 			checkCtx, item.ID, checkedAt, host, c.lookupIP,
 			func(network string) httpFamilyAttempt {
-				return c.checkTargetAttempt(checkCtx, item, queryURL, comparison, expected, checkedAt, securityMode, verifyCertificate, network)
+				attempt := c.checkTargetAttempt(checkCtx, item, queryURL, comparison, expected, checkedAt, securityMode, verifyCertificate, network)
+				if attempt.contextCut && !callerContextCut(ctx, checkCtx) {
+					attempt.contextCut = false
+				}
+				return attempt
 			},
 		)
 		if resolveErr != nil {

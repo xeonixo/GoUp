@@ -227,9 +227,8 @@ func TestUDPCheckClampsTimeoutToParentDeadline(t *testing.T) {
 	}
 }
 
-func TestUDPCheckContextCutFamilyIsNotAFailure(t *testing.T) {
+func TestUDPCheckDualStackTimeoutClassification(t *testing.T) {
 	server := listenUDP4(t)
-	serveUDPPacket(server, udpAggregationDNSResponse)
 	checker := UDPChecker{
 		lookupIP: udpAggregationLookup,
 		dialContext: func(ctx context.Context, network, target string, timeout time.Duration) (net.Conn, error) {
@@ -240,9 +239,33 @@ func TestUDPCheckContextCutFamilyIsNotAFailure(t *testing.T) {
 			return udpAggregationDial(server)(ctx, network, target, timeout)
 		},
 	}
-	result := checker.Check(context.Background(), Monitor{ID: 1, Kind: KindUDP, Target: "dual.test:53", TLSMode: "dns_dual", Timeout: 200 * time.Millisecond})
-	if result.Status != StatusUp || !strings.Contains(result.Message, "IPv6 n/a") {
-		t.Fatalf("result = %s (%s), want up with the context-cut IPv6 family neutral", result.Status, result.Message)
+	tests := []struct {
+		name           string
+		parentTimeout  time.Duration
+		monitorTimeout time.Duration
+		want           Status
+		wantNeutral    bool
+	}{
+		{name: "caller deadline stays neutral", parentTimeout: 100 * time.Millisecond, monitorTimeout: 2 * time.Second, want: StatusUp, wantNeutral: true},
+		{name: "monitor timeout after resolution fails", monitorTimeout: 100 * time.Millisecond, want: StatusDegraded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tt.parentTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.parentTimeout)
+				defer cancel()
+			}
+			serveUDPPacket(server, udpAggregationDNSResponse)
+			result := checker.Check(ctx, Monitor{ID: 1, Kind: KindUDP, Target: "dual.test:53", TLSMode: "dns_dual", Timeout: tt.monitorTimeout})
+			if result.Status != tt.want {
+				t.Fatalf("result = %s (%s), want %s", result.Status, result.Message, tt.want)
+			}
+			if got := strings.Contains(result.Message, "IPv6 n/a"); got != tt.wantNeutral {
+				t.Fatalf("IPv6 neutral=%v, want %v; message=%q", got, tt.wantNeutral, result.Message)
+			}
+		})
 	}
 }
 
@@ -297,7 +320,7 @@ func TestUDPAttemptTimeoutWithLiveParentIsDeterministicFailure(t *testing.T) {
 		return net.DialUDP("udp4", nil, server.LocalAddr().(*net.UDPAddr))
 	}}
 	target := server.LocalAddr().String()
-	attempt := checker.checkTargetAttempt(context.Background(), Monitor{ID: 1, Timeout: 40 * time.Millisecond}, time.Now().UTC(), UDPProbeKindDNS, "udp4", target)
+	attempt := checker.checkTargetAttempt(context.Background(), context.Background(), Monitor{ID: 1, Timeout: 40 * time.Millisecond}, time.Now().UTC(), UDPProbeKindDNS, "udp4", target)
 	if attempt.neutral || attempt.result.Status != StatusDown {
 		t.Fatalf("own attempt timeout with live parent must be a failed family: %+v", attempt)
 	}
@@ -323,7 +346,9 @@ func TestUDPCheckAllContextCutsUseBudgetWording(t *testing.T) {
 					return net.DialUDP("udp4", nil, server.LocalAddr().(*net.UDPAddr))
 				},
 			}
-			result := checker.Check(context.Background(), Monitor{ID: 1, Kind: KindUDP, Target: "dual.test:53", TLSMode: mode, Timeout: 50 * time.Millisecond})
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			result := checker.Check(ctx, Monitor{ID: 1, Kind: KindUDP, Target: "dual.test:53", TLSMode: mode, Timeout: 2 * time.Second})
 			if result.Status != StatusDown || !strings.Contains(result.Message, "check budget exhausted") || strings.Contains(result.Message, " failed ") {
 				t.Fatalf("all-cut result must be Down with budget wording: %s %q", result.Status, result.Message)
 			}

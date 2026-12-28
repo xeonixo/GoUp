@@ -22,8 +22,8 @@ type SDNSChecker struct{}
 type sdnsAttempt struct {
 	result  Result
 	records []string
-	// neutral marks a family that could not be judged: the check budget ended
-	// before it finished. A neutral family is never up and never a failure.
+	// neutral marks a family that could not be judged because the caller
+	// cancelled the check or lookup alone exhausted the budget.
 	neutral bool
 	reason  string
 }
@@ -134,6 +134,9 @@ func (c SDNSChecker) Check(ctx context.Context, item Monitor) Result {
 			go func() {
 				defer wg.Done()
 				v4 = c.checkNetwork(checkCtx, item, target, settings, n4, checkedAt)
+				if v4.neutral && !callerContextCut(ctx, checkCtx) {
+					v4.neutral = false
+				}
 			}()
 		} else {
 			v4 = v4Fallback
@@ -144,6 +147,9 @@ func (c SDNSChecker) Check(ctx context.Context, item Monitor) Result {
 			go func() {
 				defer wg.Done()
 				v6 = c.checkNetwork(checkCtx, item, target, settings, n6, checkedAt)
+				if v6.neutral && !callerContextCut(ctx, checkCtx) {
+					v6.neutral = false
+				}
 			}()
 		} else {
 			v6 = v6Fallback
@@ -269,8 +275,9 @@ func (c SDNSChecker) checkNetwork(ctx context.Context, item Monitor, target SDNS
 
 // aggregateSDNSDualStack combines the per-family attempts.
 //
-// Contract: a family with zero addresses, or one the check budget cut short, is
-// neutral ("n/a") and is skipped. At least one up family with no failed family
+// Contract: a family with zero addresses, caller cancellation, or lookup-only
+// budget exhaustion is neutral ("n/a") and is skipped. A resolved family's own
+// timeout is a failure. At least one up family with no failed family
 // is Up (a Degraded attempt counts as up-equivalent), one up next to a failed
 // family is Degraded, no up family is Down. If nothing could be judged at all,
 // the down message names the budget only when the budget really cut an attempt;

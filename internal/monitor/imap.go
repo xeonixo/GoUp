@@ -32,7 +32,7 @@ func (c IMAPChecker) Check(ctx context.Context, item Monitor) (result Result) {
 	defer cancel()
 
 	if family == TCPAddressFamilyDual && mailTargetUsesHostname(item.Target) {
-		return c.checkDualStack(checkCtx, item, securityMode, verifyCertificate, deadline)
+		return c.checkDualStack(ctx, checkCtx, item, securityMode, verifyCertificate, deadline)
 	}
 	attempt, _ := c.checkSingle(checkCtx, item, securityMode, family, verifyCertificate, deadline)
 	return attempt
@@ -59,7 +59,7 @@ func (c IMAPChecker) checkSingle(ctx context.Context, item Monitor, securityMode
 
 // checkDualStack checks both families concurrently under the shared context and
 // the one absolute deadline of the check.
-func (c IMAPChecker) checkDualStack(ctx context.Context, item Monitor, securityMode TLSMode, verifyCertificate bool, deadline time.Time) Result {
+func (c IMAPChecker) checkDualStack(parentCtx, ctx context.Context, item Monitor, securityMode TLSMode, verifyCertificate bool, deadline time.Time) Result {
 	startedAt := time.Now()
 	checkedAt := startedAt.UTC()
 
@@ -68,20 +68,20 @@ func (c IMAPChecker) checkDualStack(ctx context.Context, item Monitor, securityM
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		v4Attempt = c.checkFamily(ctx, item, securityMode, TCPAddressFamilyIPv4, verifyCertificate, deadline)
+		v4Attempt = c.checkFamily(parentCtx, ctx, item, securityMode, TCPAddressFamilyIPv4, verifyCertificate, deadline)
 	}()
 	go func() {
 		defer wg.Done()
-		v6Attempt = c.checkFamily(ctx, item, securityMode, TCPAddressFamilyIPv6, verifyCertificate, deadline)
+		v6Attempt = c.checkFamily(parentCtx, ctx, item, securityMode, TCPAddressFamilyIPv6, verifyCertificate, deadline)
 	}()
 	wg.Wait()
 
 	return aggregateMailDualStackResult(item.ID, checkedAt, startedAt, "IMAP", v4Attempt, v6Attempt)
 }
 
-func (c IMAPChecker) checkFamily(ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) mailAttempt {
+func (c IMAPChecker) checkFamily(parentCtx, ctx context.Context, item Monitor, securityMode TLSMode, family TCPAddressFamily, verifyCertificate bool, deadline time.Time) mailAttempt {
 	result, dialErr := c.checkSingle(ctx, item, securityMode, family, verifyCertificate, deadline)
-	return newMailAttempt(ctx, family, result, dialErr)
+	return newMailAttempt(parentCtx, ctx, family, result, dialErr)
 }
 
 func (c IMAPChecker) checkPlain(ctx context.Context, item Monitor, family TCPAddressFamily, deadline time.Time) (result Result, retErr error) {

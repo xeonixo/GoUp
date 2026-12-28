@@ -96,7 +96,11 @@ func (c HTTPSChecker) Check(ctx context.Context, item Monitor) (result Result) {
 		v4Attempt, v6Attempt, resolveErr := runHTTPDualStackAttempts(
 			checkCtx, item.ID, checkedAt, host, c.lookupIP,
 			func(network string) httpFamilyAttempt {
-				return c.checkTargetAttempt(checkCtx, item, checkedAt, securityMode, verifyCertificate, network)
+				attempt := c.checkTargetAttempt(checkCtx, item, checkedAt, securityMode, verifyCertificate, network)
+				if attempt.contextCut && !callerContextCut(ctx, checkCtx) {
+					attempt.contextCut = false
+				}
+				return attempt
 			},
 		)
 		if resolveErr != nil {
@@ -566,11 +570,10 @@ func httpContextError(ctx context.Context) error {
 	return context.DeadlineExceeded
 }
 
-// classifyHTTPAttemptError decides whether a failed attempt was cut by the check
-// budget (neutral) or failed operationally. Accepted limitation: the decision
-// reads ctx.Err() at error-handling time, so an operational timeout that lands
-// within the same scheduling window as the deadline may be classified neutral;
-// the result then depends on goroutine scheduling very close to the deadline.
+// classifyHTTPAttemptError identifies cancellation of the supplied context and
+// family absence. During lookup the supplied context is the check budget; after
+// resolution dual-stack callers clear contextCut when only that own budget ended.
+// Errors landing exactly at the deadline remain scheduling-dependent.
 func classifyHTTPAttemptError(ctx context.Context, err error) (contextCut, noAddresses bool) {
 	if err == nil {
 		return false, false

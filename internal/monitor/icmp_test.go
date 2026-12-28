@@ -332,7 +332,7 @@ func TestCheckFamilyNeutralWhenFamilyHasNoAddresses(t *testing.T) {
 		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
 	})
 	item := Monitor{ID: 3, Target: "example.com", Timeout: time.Second}
-	attempt := ICMPChecker{}.checkFamily(context.Background(), item, time.Now().UTC(), icmpAddressFamilyIPv6, time.Now().Add(time.Second))
+	attempt := ICMPChecker{}.checkFamily(context.Background(), context.Background(), item, time.Now().UTC(), icmpAddressFamilyIPv6, time.Now().Add(time.Second))
 	if !attempt.Neutral {
 		t.Fatalf("missing family must be neutral, got %+v", attempt)
 	}
@@ -806,7 +806,7 @@ func TestICMPFamilyLookupContract(t *testing.T) {
 			stubICMPLookup(t, func(context.Context, string) ([]net.IPAddr, error) {
 				return tt.addresses, tt.lookupErr
 			})
-			attempt := ICMPChecker{}.checkFamily(context.Background(), Monitor{ID: 1, Target: "family.test"}, time.Now().UTC(), icmpAddressFamilyIPv4, time.Now().Add(time.Second))
+			attempt := ICMPChecker{}.checkFamily(context.Background(), context.Background(), Monitor{ID: 1, Target: "family.test"}, time.Now().UTC(), icmpAddressFamilyIPv4, time.Now().Add(time.Second))
 			if attempt.Neutral != tt.wantNeutral {
 				t.Fatalf("neutral=%v, want %v: %+v", attempt.Neutral, tt.wantNeutral, attempt)
 			}
@@ -859,11 +859,26 @@ func TestICMPCheckerDualStackContextCutContract(t *testing.T) {
 		}
 	})
 
+	t.Run("own timeout after resolution fails", func(t *testing.T) {
+		stubICMPOpenConn(t, func(network string) (icmpConn, error) {
+			if network == "ip4:icmp" {
+				return newDeadlineICMPConn(icmpDeadlineResponder(1, ipv4.ICMPTypeEchoReply, nil)), nil
+			}
+			return newDeadlineICMPConn(nil), nil
+		})
+		result := ICMPChecker{}.Check(context.Background(), Monitor{ID: 1, Target: "family.test", Timeout: 80 * time.Millisecond})
+		if result.Status != StatusDegraded || !strings.Contains(result.Message, "IPv6 down") || strings.Contains(result.Message, "IPv6 n/a") {
+			t.Fatalf("resolved family that used the monitor timeout must fail: %s %q", result.Status, result.Message)
+		}
+	})
+
 	t.Run("all cut uses budget wording", func(t *testing.T) {
 		stubICMPOpenConn(t, func(string) (icmpConn, error) {
 			return newDeadlineICMPConn(nil), nil
 		})
-		result := ICMPChecker{}.Check(context.Background(), Monitor{ID: 1, Target: "family.test", Timeout: 60 * time.Millisecond})
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+		defer cancel()
+		result := ICMPChecker{}.Check(ctx, Monitor{ID: 1, Target: "family.test", Timeout: 2 * time.Second})
 		if result.Status != StatusDown || !strings.Contains(result.Message, "check budget exhausted") || strings.Contains(result.Message, "dual stack failed") {
 			t.Fatalf("all-cut result must be Down with budget wording: %s %q", result.Status, result.Message)
 		}

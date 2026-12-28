@@ -20,8 +20,8 @@ type UDPChecker struct {
 type udpFamilyAttempt struct {
 	result  Result
 	neutral bool
-	// reason labels a neutral attempt: the family has no address, or the check
-	// budget cut it short. Neutral is neither up nor failure.
+	// reason labels a neutral attempt: the family has no address, the caller
+	// cancelled the check, or lookup alone exhausted the budget.
 	reason string
 }
 
@@ -88,11 +88,11 @@ func (c UDPChecker) Check(ctx context.Context, item Monitor) (result Result) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			v4Attempt = c.checkTargetAttempt(checkCtx, item, checkedAt, mode, "udp4", baseTarget)
+			v4Attempt = c.checkTargetAttempt(ctx, checkCtx, item, checkedAt, mode, "udp4", baseTarget)
 		}()
 		go func() {
 			defer wg.Done()
-			v6Attempt = c.checkTargetAttempt(checkCtx, item, checkedAt, mode, "udp6", baseTarget)
+			v6Attempt = c.checkTargetAttempt(ctx, checkCtx, item, checkedAt, mode, "udp6", baseTarget)
 		}()
 		wg.Wait()
 		return aggregateUDPDualStack(item.ID, checkedAt, startedAt, mode, v4Attempt, v6Attempt)
@@ -109,7 +109,7 @@ func (c UDPChecker) Check(ctx context.Context, item Monitor) (result Result) {
 	}
 
 	target := net.JoinHostPort(host, port)
-	attempt := c.checkTargetAttempt(checkCtx, item, checkedAt, mode, network, target)
+	attempt := c.checkTargetAttempt(ctx, checkCtx, item, checkedAt, mode, network, target)
 	if udpAttemptIsNeutral(attempt) && attempt.result.Status == StatusUnknown {
 		// Neutral absence only exists inside the dual-stack aggregation; a
 		// single-family check reports the missing address as its own failure.
@@ -122,17 +122,16 @@ func (c UDPChecker) Check(ctx context.Context, item Monitor) (result Result) {
 }
 
 func (c UDPChecker) checkTarget(ctx context.Context, item Monitor, checkedAt time.Time, mode UDPProbeKind, network string, target string) Result {
-	return c.checkTargetAttempt(ctx, item, checkedAt, mode, network, target).result
+	return c.checkTargetAttempt(ctx, ctx, item, checkedAt, mode, network, target).result
 }
 
-func (c UDPChecker) checkTargetAttempt(ctx context.Context, item Monitor, checkedAt time.Time, mode UDPProbeKind, network string, target string) (attempt udpFamilyAttempt) {
-	parentCtx := ctx
-	parentOwnsBudget := false
+func (c UDPChecker) checkTargetAttempt(parentCtx, ctx context.Context, item Monitor, checkedAt time.Time, mode UDPProbeKind, network string, target string) (attempt udpFamilyAttempt) {
+	sharedBudget := false
 	cancel := func() {}
-	if parentDeadline, ok := parentCtx.Deadline(); ok && time.Until(parentDeadline) <= effectiveUDPTimeout(item.Timeout) {
-		parentOwnsBudget = true
+	if parentDeadline, ok := ctx.Deadline(); ok && time.Until(parentDeadline) <= effectiveUDPTimeout(item.Timeout) {
+		sharedBudget = true
 	} else {
-		ctx, cancel = udpContextWithTimeout(parentCtx, item.Timeout)
+		ctx, cancel = udpContextWithTimeout(ctx, item.Timeout)
 	}
 	defer cancel()
 	startedAt := time.Now()
@@ -158,7 +157,7 @@ func (c UDPChecker) checkTargetAttempt(ctx context.Context, item Monitor, checke
 		addresses, lookupErr := c.lookupUDPIPs(ctx, lookupNetwork, host)
 		if lookupErr != nil {
 			switch {
-			case udpContextCut(parentCtx, lookupErr):
+			case udpContextCut(ctx, lookupErr):
 				attempt.markNeutral(neutralReasonBudget)
 			case len(addresses) == 0 && udpFamilyLookupIsNeutral(lookupErr):
 				attempt.markNeutral(neutralReasonNoAddress)
@@ -173,14 +172,22 @@ func (c UDPChecker) checkTargetAttempt(ctx context.Context, item Monitor, checke
 		}
 	}
 
+	markBudgetCut := func() {
+		if callerContextCut(parentCtx, ctx) {
+			attempt.markNeutral(neutralReasonBudget)
+			return
+		}
+		attempt.result.Status = StatusDown
+		attempt.result.Message = neutralReasonBudget
+	}
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		attempt.markNeutral(neutralReasonBudget)
+		markBudgetCut()
 		return attempt
 	}
 	budget := time.Until(deadline)
 	if budget <= 0 {
-		attempt.markNeutral(neutralReasonBudget)
+		markBudgetCut()
 		return attempt
 	}
 	conn, err := c.dialUDPContext(ctx, network, target, budget)
@@ -213,7 +220,7 @@ func (c UDPChecker) checkTargetAttempt(ctx context.Context, item Monitor, checke
 	// deadline here would race two timers against the check context.
 	if mode != UDPProbeKindWireGuard {
 		socketDeadline := deadline
-		if parentOwnsBudget {
+		if sharedBudget {
 			// The parent deadline governs the check: leave the socket without a
 			// deadline, so the AfterFunc close ends a blocked read only after
 			// the context is done and a read at the deadline can never be
@@ -308,8 +315,8 @@ func udpContextCut(ctx context.Context, err error) bool {
 // aggregateUDPDualStack merges the two family attempts: at least one family up
 // and none failed is Up, one up next to a failed family is Degraded, and
 // nothing up is Down. A family that could not be judged (no address of its own,
-// or a budget cut) is neutral: it keeps a healthy family Up and never reports
-// the missing family as a failure.
+// caller cancellation, or lookup-only budget exhaustion) is neutral. Once a
+// family resolved, its own monitor timeout is a real failure.
 //
 // Accepted limitations: a result whose error lands within a few milliseconds of
 // the check deadline is classified by whichever happens first, so that

@@ -95,11 +95,11 @@ func (c ICMPChecker) Check(ctx context.Context, item Monitor) Result {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			v4 = c.checkFamily(checkCtx, item, checkedAt, icmpAddressFamilyIPv4, deadline)
+			v4 = c.checkFamily(ctx, checkCtx, item, checkedAt, icmpAddressFamilyIPv4, deadline)
 		}()
 		go func() {
 			defer wg.Done()
-			v6 = c.checkFamily(checkCtx, item, checkedAt, icmpAddressFamilyIPv6, deadline)
+			v6 = c.checkFamily(ctx, checkCtx, item, checkedAt, icmpAddressFamilyIPv6, deadline)
 		}()
 		wg.Wait()
 		return finish(aggregateICMPDualStack(item.ID, checkedAt, startedAt, v4, v6))
@@ -130,9 +130,10 @@ func (c ICMPChecker) Check(ctx context.Context, item Monitor) Result {
 	return finish(attempt.Result)
 }
 
-// checkFamily probes one address family. Only genuine family absence and a
-// cancelled check context are neutral; operational resolver errors fail it.
-func (c ICMPChecker) checkFamily(ctx context.Context, item Monitor, checkedAt time.Time, family icmpAddressFamily, deadline time.Time) icmpAttempt {
+// checkFamily probes one address family. Family absence, caller cancellation,
+// and lookup-only budget exhaustion are neutral; a resolved family's own
+// timeout and operational resolver errors fail it.
+func (c ICMPChecker) checkFamily(parentCtx, ctx context.Context, item Monitor, checkedAt time.Time, family icmpAddressFamily, deadline time.Time) icmpAttempt {
 	started := time.Now()
 	targets, err := resolveICMPTargets(ctx, item.Target, family)
 	if err != nil {
@@ -168,7 +169,12 @@ func (c ICMPChecker) checkFamily(ctx context.Context, item Monitor, checkedAt ti
 			Latency: time.Since(started), Message: message,
 		}}
 	}
-	return c.checkTargets(ctx, item, checkedAt, targets, deadline)
+	attempt := c.checkTargets(ctx, item, checkedAt, targets, deadline)
+	if attempt.Neutral && attempt.Reason == neutralReasonBudget && !callerContextCut(parentCtx, ctx) {
+		attempt.Neutral = false
+		attempt.Result.Status = StatusDown
+	}
+	return attempt
 }
 
 // checkTargets probes all addresses concurrently under one absolute deadline.

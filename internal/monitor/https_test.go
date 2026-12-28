@@ -134,7 +134,7 @@ func TestHTTPSCheckerDualStackAggregation(t *testing.T) {
 	}
 }
 
-func TestHTTPSCheckerDualStackContextCutIsNotFamilyFailure(t *testing.T) {
+func TestHTTPSCheckerDualStackTimeoutClassification(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}))
@@ -153,11 +153,34 @@ func TestHTTPSCheckerDualStackContextCutIsNotFamilyFailure(t *testing.T) {
 			return dialer.DialContext(ctx, "tcp4", addr)
 		},
 	}
-	result := checker.Check(context.Background(), Monitor{
-		Target: "http://family.test/", Timeout: 100 * time.Millisecond, TLSMode: "none_dual",
-	})
-	if result.Status != StatusUp || !strings.Contains(result.Message, "IPv6 n/a") {
-		t.Fatalf("context-cut family must be neutral, got %s %q", result.Status, result.Message)
+	tests := []struct {
+		name           string
+		parentTimeout  time.Duration
+		monitorTimeout time.Duration
+		want           Status
+		wantNeutral    bool
+	}{
+		{name: "caller deadline stays neutral", parentTimeout: 100 * time.Millisecond, monitorTimeout: 2 * time.Second, want: StatusUp, wantNeutral: true},
+		{name: "monitor timeout after resolution fails", monitorTimeout: 100 * time.Millisecond, want: StatusDegraded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tt.parentTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.parentTimeout)
+				defer cancel()
+			}
+			result := checker.Check(ctx, Monitor{
+				Target: "http://family.test/", Timeout: tt.monitorTimeout, TLSMode: "none_dual",
+			})
+			if result.Status != tt.want {
+				t.Fatalf("status=%s, want %s; message=%q", result.Status, tt.want, result.Message)
+			}
+			if got := strings.Contains(result.Message, "IPv6 n/a"); got != tt.wantNeutral {
+				t.Fatalf("IPv6 neutral=%v, want %v; message=%q", got, tt.wantNeutral, result.Message)
+			}
+		})
 	}
 }
 
@@ -650,7 +673,9 @@ func TestHTTPSCheckerDualStackAllContextCutsUseBudgetWording(t *testing.T) {
 			return nil, ctx.Err()
 		},
 	}
-	result := checker.Check(context.Background(), Monitor{Target: "http://family.test/", Timeout: 50 * time.Millisecond, TLSMode: "none_dual"})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	result := checker.Check(ctx, Monitor{Target: "http://family.test/", Timeout: 2 * time.Second, TLSMode: "none_dual"})
 	if result.Status != StatusDown || !strings.Contains(result.Message, "check budget exhausted") || strings.Contains(result.Message, "dual stack failed") {
 		t.Fatalf("all-cut result must be Down with budget wording: %s %q", result.Status, result.Message)
 	}

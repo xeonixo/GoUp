@@ -24,7 +24,6 @@ const (
 	mailDefaultTimeout = 10 * time.Second
 )
 
-
 // mailTargetUsesHostname reports whether the target is a DNS name, so a dual
 // stack (IPv4 + IPv6) check applies. Literal addresses, including scoped IPv6
 // literals such as fe80::1%en0, are dialled on their own family only.
@@ -167,8 +166,8 @@ type mailAttempt struct {
 	family TCPAddressFamily
 	result Result
 	// neutral marks a family that could not be judged: it has no address of
-	// its own, its socket family is unsupported by the host, or the check
-	// budget ran out before it finished. Neutral is neither up nor failure.
+	// its own, its socket family is unsupported, the caller cancelled the
+	// check, or lookup alone exhausted the budget.
 	neutral bool
 	reason  string
 }
@@ -178,16 +177,19 @@ func (a mailAttempt) up() bool {
 }
 
 // newMailAttempt classifies one family result for the dual-stack aggregation.
-func newMailAttempt(ctx context.Context, family TCPAddressFamily, result Result, dialErr error) mailAttempt {
+func newMailAttempt(parentCtx, ctx context.Context, family TCPAddressFamily, result Result, dialErr error) mailAttempt {
 	attempt := mailAttempt{family: family, result: result}
 	if attempt.up() {
 		return attempt
 	}
 
 	switch {
-	case ctx.Err() != nil:
-		// The context expired while this attempt was running: the attempt
-		// was cut short, which says nothing about the family.
+	case callerContextCut(parentCtx, ctx):
+		// Cancellation from the caller says nothing about the family's health.
+		attempt.neutral = true
+		attempt.reason = neutralReasonBudget
+	case ctx.Err() != nil && mailLookupTimeout(dialErr):
+		// A lookup that consumed the whole budget never reached the family.
 		attempt.neutral = true
 		attempt.reason = neutralReasonBudget
 	case mailFamilyUnavailable(dialErr):
@@ -195,6 +197,11 @@ func newMailAttempt(ctx context.Context, family TCPAddressFamily, result Result,
 		attempt.reason = neutralReasonNoAddress
 	}
 	return attempt
+}
+
+func mailLookupTimeout(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsTimeout
 }
 
 func mailAttemptLabel(label string, attempt mailAttempt) string {
@@ -211,10 +218,9 @@ func mailAttemptLabel(label string, attempt mailAttempt) string {
 // at least one family up and none failed is Up (the message notes a missing
 // family), one up next to a failed family is Degraded, and nothing up is Down.
 //
-// A family that could not be judged is neutral: no address of its own or a
-// budget cut. Neutral only decides the wording of an all-neutral result: a
-// failed family is always "failed", and only a budget that cut an attempt may
-// name the budget.
+// A family that could not be judged is neutral: no address of its own, caller
+// cancellation, or lookup-only budget exhaustion. A resolved family's own
+// timeout is a failure. Neutral only decides the wording of an all-neutral result.
 //
 // Accepted limitations: an attempt whose error lands within a few milliseconds
 // of the deadline is classified by whichever of the two happens first, so that

@@ -718,6 +718,9 @@ func TestSMTPDualStackHonoursOneDeadline(t *testing.T) {
 	if result.Status != StatusDown {
 		t.Fatalf("status = %q, want %q; message=%q", result.Status, StatusDown, result.Message)
 	}
+	if !strings.Contains(result.Message, "dual stack failed") || strings.Contains(result.Message, "n/a") {
+		t.Fatalf("two resolved families that time out must fail, not be neutral: %q", result.Message)
+	}
 }
 
 // --- IMAP check tests ------------------------------------------------------
@@ -949,6 +952,9 @@ func TestIMAPDualStackHonoursOneDeadline(t *testing.T) {
 	if result.Status != StatusDown {
 		t.Fatalf("status = %q, want %q; message=%q", result.Status, StatusDown, result.Message)
 	}
+	if !strings.Contains(result.Message, "dual stack failed") || strings.Contains(result.Message, "n/a") {
+		t.Fatalf("two resolved families that time out must fail, not be neutral: %q", result.Message)
+	}
 }
 
 // --- mode, target and aggregation unit tests ------------------------------
@@ -1174,7 +1180,7 @@ func TestMailLineReaderLimits(t *testing.T) {
 func TestAggregateMailDualStackTreatsMissingFamilyAsNeutral(t *testing.T) {
 	now := time.Now()
 	v4Up := mailAttempt{family: TCPAddressFamilyIPv4, result: Result{Status: StatusUp, Latency: 5 * time.Millisecond}}
-	v6Missing := newMailAttempt(context.Background(), TCPAddressFamilyIPv6, Result{Status: StatusDown},
+	v6Missing := newMailAttempt(context.Background(), context.Background(), TCPAddressFamilyIPv6, Result{Status: StatusDown},
 		&net.OpError{Op: "dial", Net: "tcp6", Err: &net.DNSError{Err: "no such host", IsNotFound: true}})
 
 	if !v6Missing.neutral {
@@ -1225,7 +1231,7 @@ func TestNewMailAttemptTreatsExpiredContextAsNeutral(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	attempt := newMailAttempt(ctx, TCPAddressFamilyIPv6, Result{Status: StatusDown, Message: "timeout"}, context.DeadlineExceeded)
+	attempt := newMailAttempt(ctx, ctx, TCPAddressFamilyIPv6, Result{Status: StatusDown, Message: "timeout"}, context.DeadlineExceeded)
 	if !attempt.neutral {
 		t.Fatalf("attempt cut short by the context was not neutral: %+v", attempt)
 	}

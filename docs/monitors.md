@@ -49,7 +49,7 @@ For `https`, `tcp`, `grpc`, `icmp`, `smtp`, `imap`, `udp`, and secure DNS (`sdns
 
 When the target is already a literal IP address, no family selection is required.
 
-For the dual-stack aggregators used by HTTPS, TCP, SMTP/IMAP, ICMP, UDP, and secure DNS, a family with zero resolved addresses is neutral `n/a`, not down. At least one working family with no failed family is up. One working family plus one family that resolved but failed to connect or complete its protocol check is degraded; no working family is down.
+For the dual-stack aggregators used by HTTPS, TCP, SMTP/IMAP, ICMP, UDP, and secure DNS, a family with zero resolved addresses is neutral `n/a`, not down. At least one working family with no failed family is up. One working family plus one family that resolved but failed to connect or complete its protocol check is degraded; no working family is down. Once a family has resolved, using up the monitor's own timeout is a failure, not `n/a`; budget exhaustion stays neutral only for caller cancellation or when the name lookup itself consumes the budget.
 
 Secure DNS checks a hostname on IPv4 and IPv6 in parallel when dual stack is selected, using the aggregation contract above. A literal resolver address is contacted on that address only.
 
