@@ -77,6 +77,19 @@ LIMIT 1
 `, monitorID).Scan(&incidentID)
 	if err != nil {
 		if err == sql.ErrNoRows {
+			if status == monitor.StatusUnknown {
+				var known int
+				if err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM monitor_results
+    WHERE monitor_id = ? AND status IN ('up', 'degraded', 'down') AND checked_at <= ?
+)`, monitorID, checkedAt.UTC()).Scan(&known); err != nil {
+					return fmt.Errorf("lookup previous known monitor state: %w", err)
+				}
+				if known == 0 {
+					return nil
+				}
+			}
 			_, insertErr := s.db.ExecContext(ctx, `
 INSERT INTO incidents (monitor_id, started_at, resolved_at, cause, last_state)
 VALUES (?, ?, NULL, ?, ?)

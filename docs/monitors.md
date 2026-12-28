@@ -39,6 +39,8 @@ curl -fsS https://goup.example.com/hb/{tenantSlug}/{token}/fail
 
 `GET`, `POST` and `HEAD` are accepted. Treat the URL as a password; it can be regenerated in the UI.
 
+A heartbeat that has never produced an up, degraded or down result stays unknown without opening an incident. Unknown after a known result keeps the normal incident behavior, including when a remote node is offline or a monitor becomes stale.
+
 ### IPv4, IPv6, and dual-stack
 
 For `https`, `tcp`, `grpc`, `icmp`, `smtp`, `imap`, `udp`, and secure DNS (`sdns`), the UI can select the IP family when a hostname is used:
