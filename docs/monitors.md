@@ -147,6 +147,7 @@ Admins and operators can trigger an immediate one-off monitor run from the dashb
 
 - The cycle icon next to the status becomes clickable for them
 - Clicking it triggers exactly one immediate check; its result is announced like a scheduled one (transition, incident, mute, maintenance and reminders apply)
+- Scheduled and one-shot checks re-read announcement, mute and reminder state before dispatch, so parallel checks do not announce the same transition twice
 - The normal interval schedule remains unchanged afterward
 - Running checks are shown visually in the UI
 

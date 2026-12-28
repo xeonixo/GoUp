@@ -232,6 +232,15 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 		return true
 	}
 
+	if fresh, err := d.store.GetMonitorSnapshot(ctx, snapshot.Monitor.ID); err != nil {
+		d.logger.Warn("refresh monitor dispatch state failed; using check snapshot", "monitor_id", snapshot.Monitor.ID, "error", err)
+	} else {
+		snapshot.Monitor.AnnouncedStatus = fresh.Monitor.AnnouncedStatus
+		snapshot.Monitor.MuteStartStatus = fresh.Monitor.MuteStartStatus
+		snapshot.Monitor.MutedUntil = fresh.Monitor.MutedUntil
+		snapshot.Monitor.LastAlertAt = fresh.Monitor.LastAlertAt
+	}
+
 	// Downtime inside a maintenance window must not open incidents or state events; a recovery
 	// still closes an incident that was already open.
 	if !inMaintenance || result.Status == StatusUp {
