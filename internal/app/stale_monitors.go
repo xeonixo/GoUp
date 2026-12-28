@@ -69,7 +69,7 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 		}
 		stale := make([]monitorrunner.Snapshot, 0)
 		for _, snapshot := range snapshots {
-			if monitorIsStale(ctx, tenantStore, snapshot, now) {
+			if monitorIsStaleAt(ctx, tenantStore, snapshot, a.staleWatchStartedAt, now) {
 				stale = append(stale, snapshot)
 			}
 		}
@@ -97,13 +97,24 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 // longer than max(5x interval, 5min). Already unknown monitors are skipped: the
 // state is the memory that keeps a steady state from re-alarming.
 func monitorIsStale(ctx context.Context, tenantStore *store.Store, snapshot monitorrunner.Snapshot, now time.Time) bool {
+	return monitorIsStaleAt(ctx, tenantStore, snapshot, time.Time{}, now)
+}
+
+func monitorIsStaleAt(ctx context.Context, tenantStore *store.Store, snapshot monitorrunner.Snapshot, watchStartedAt, now time.Time) bool {
 	if !snapshot.Monitor.Enabled || snapshot.LastResult == nil {
 		return false
 	}
 	if snapshot.LastResult.Status == monitorrunner.StatusUnknown {
 		return false
 	}
-	if now.Sub(snapshot.LastResult.CheckedAt) <= remoteNodeMonitorStalenessWindow(snapshot.Monitor) {
+	since := snapshot.LastResult.CheckedAt
+	if watchStartedAt.After(since) {
+		since = watchStartedAt
+	}
+	if snapshot.Monitor.UpdatedAt.After(since) {
+		since = snapshot.Monitor.UpdatedAt
+	}
+	if now.Sub(since) <= remoteNodeMonitorStalenessWindow(snapshot.Monitor) {
 		return false
 	}
 	// Inside a maintenance window nothing is announced and the window keeps

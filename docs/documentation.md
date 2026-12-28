@@ -142,8 +142,8 @@ Dispatcher details (`internal/monitor/dispatch.go`, shared by the local runner a
 3. Polls assigned monitors.
 4. Runs checks locally on remote node.
 5. Reports results back.
-6. Control plane records data and triggers transition notifications.
-7. Safety net: a server-side sweep (independent of the runner and the dispatcher) marks every enabled monitor unknown when its last result is older than max(5× interval, 5 min) and warns the tenant admins once per episode. A node that died while GoUp was down therefore no longer leaves green monitors behind.
+6. Control plane records data and triggers transition notifications. Reports from one node are serialized with bounded, context-aware waiting; a retry whose `monitor_id` and `checked_at` are already stored is acknowledged without another result row or notification.
+7. Safety net: a server-side sweep (independent of the runner and the dispatcher) marks an enabled monitor unknown when max(5× interval, 5 min) has elapsed since the latest of its last result, the watch start, and its `updated_at` (which gives restarts, resumes and edits a fresh window). It warns the tenant admins once per episode; a monitor that remains unchecked after that window is still reported. A node that died while GoUp was down therefore no longer leaves green monitors behind.
 8. A deactivated tenant stops at once: `/node/poll` and `/node/report` are refused and no notifications are sent until it is active again.
 
 ---

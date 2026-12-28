@@ -195,6 +195,51 @@ func (s *Server) handleRemoteNodePoll(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(response)
 }
 
+const remoteNodeReportMaxWaiting = 4
+
+type remoteNodeReportGate struct {
+	turn  chan struct{}
+	slots chan struct{}
+}
+
+func newRemoteNodeReportGate() *remoteNodeReportGate {
+	return &remoteNodeReportGate{
+		turn:  make(chan struct{}, 1),
+		slots: make(chan struct{}, remoteNodeReportMaxWaiting+1),
+	}
+}
+
+func (g *remoteNodeReportGate) acquire(ctx context.Context) (func(), bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	select {
+	case g.slots <- struct{}{}:
+	default:
+		return nil, false
+	}
+	select {
+	case g.turn <- struct{}{}:
+		if ctx.Err() != nil {
+			<-g.turn
+			<-g.slots
+			return nil, false
+		}
+		return func() {
+			<-g.turn
+			<-g.slots
+		}, true
+	case <-ctx.Done():
+		<-g.slots
+		return nil, false
+	}
+}
+
+func (s *Server) remoteNodeReportGate(node store.RemoteNode) *remoteNodeReportGate {
+	value, _ := s.nodeReportGates.LoadOrStore(node.ID, newRemoteNodeReportGate())
+	return value.(*remoteNodeReportGate)
+}
+
 func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -215,6 +260,17 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "too many results", http.StatusRequestEntityTooLarge)
 		return
 	}
+	release, acquired := s.remoteNodeReportGate(node).acquire(r.Context())
+	if !acquired {
+		if r.Context().Err() != nil {
+			http.Error(w, "report wait canceled", http.StatusRequestTimeout)
+		} else {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "too many concurrent reports", http.StatusTooManyRequests)
+		}
+		return
+	}
+	defer release()
 	// Results are stored and dispatched even if the node gives up waiting (its
 	// client times out after 30 s), otherwise a slow disk loses check results.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), remoteNodeReportProcessTimeout)
@@ -296,11 +352,25 @@ func (s *Server) handleRemoteNodeReport(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		result.MonitorID = monitorConfig.ID
+		duplicate, err := appStore.MonitorResultExists(ctx, monitorConfig.ID, result.CheckedAt)
+		if err != nil {
+			s.logger.Error("check stored remote node result failed", "node_id", node.NodeID, "monitor_id", monitorConfig.ID, "error", err)
+			http.Error(w, "unable to check stored results", http.StatusInternalServerError)
+			return
+		}
+		if duplicate {
+			accepted++
+			continue
+		}
 		// Monotonicity guard: a result that does not advance the stored checked_at
 		// would poison the monitor history (duplicate or back-dated entries).
 		previous := previousByID[monitorConfig.ID]
 		if previous != nil && !result.CheckedAt.After(previous.CheckedAt) {
-			rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: remoteNodeRejectStale})
+			if result.CheckedAt.Equal(previous.CheckedAt) {
+				accepted++
+			} else {
+				rejections = append(rejections, remoteNodeReportRejection{MonitorID: item.MonitorID, Reason: remoteNodeRejectStale})
+			}
 			continue
 		}
 		if !dispatcher.ProcessResult(ctx, monitor.Snapshot{Monitor: monitorConfig, LastResult: previous}, result) {

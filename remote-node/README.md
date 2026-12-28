@@ -48,6 +48,7 @@ The agent executes assigned checks locally (checks that neither set a timeout ge
 - Results are collected in memory and flushed once per scheduler tick in batches of at most **100 results per request** (the control-plane limit).
 - If a flush fails (network error, 5xx), results stay in a bounded in-memory pending buffer (capacity 100, FIFO; on overflow the oldest result is dropped with a warning) and are re-sent on the next tick — transient outages no longer leave silent gaps in your SLA history.
 - The agent evaluates the report response (`accepted`/`received`/`rejected`, where provided) and logs a warning — escalating to an error across consecutive cycles — when the control plane accepts none of the sent results.
+- The control plane processes one report per node at a time with bounded, context-aware waiting. A retry whose `monitor_id` and `checked_at` are already stored is acknowledged as accepted, so the agent drops it without another result row or alert.
 
 ### Optional persistent result spool
 
@@ -59,7 +60,7 @@ The pending buffer is in memory by default, so a hard crash can lose up to 100 b
 
 When set, the agent appends every buffered result to `<REMOTE_NODE_DATA_DIR>/pending-results.spool` (one JSON object per line), reloads the still-pending entries into the buffer on startup (buffer capacity applies; overflow is dropped oldest-first with a warning), and prunes the sent entries after a report batch was accepted (HTTP 2xx) by rewriting the file atomically. Invalid lines are skipped with a warning. On any spool I/O error the agent logs a warning and degrades to in-memory-only mode — the spool never takes the agent down.
 
-On shutdown (SIGTERM/SIGINT) the agent waits up to 5s for in-flight checks and performs a final report flush, so results computed right before a restart are not lost.
+On shutdown (SIGTERM/SIGINT) the agent waits up to 5s for in-flight checks and performs a final report flush. Results that finished before shutdown are delivered; checks interrupted by shutdown are discarded instead of being reported as down.
 
 The Control Plane stores those results in the same internal flows used for local checks:
 

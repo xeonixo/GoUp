@@ -667,6 +667,83 @@ func TestCheckClockSkew(t *testing.T) {
 	}
 }
 
+func TestShutdownDropsInterruptedCheckResult(t *testing.T) {
+	var received atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload reportRequest
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		received.Add(int64(len(payload.Results)))
+		_ = json.NewEncoder(w).Encode(reportResponse{OK: true, Accepted: len(payload.Results), Received: len(payload.Results)})
+	}))
+	defer server.Close()
+
+	agent := newTestAgent(t, server.URL)
+	agent.setToken("token")
+	started := make(chan struct{})
+	overrideChecker(t, monitor.KindTCP, &stubChecker{fn: func(_ int64, ctx context.Context, mon monitor.Monitor) monitor.Result {
+		close(started)
+		<-ctx.Done()
+		return monitor.Result{MonitorID: mon.ID, Status: monitor.StatusDown, Message: "canceled"}
+	}})
+	item := assignedMonitorSpec{ID: 41, Kind: string(monitor.KindTCP), IntervalSeconds: 60, TimeoutSeconds: 5}
+	agent.schedule[item.ID] = &remoteScheduleState{interval: time.Minute, nextDue: time.Now()}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	agent.dispatchCheck(ctx, item)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("checker did not start")
+	}
+	cancel()
+	agent.drainAndFlush(ctx)
+
+	if got := received.Load(); got != 0 {
+		t.Fatalf("final flush delivered %d interrupted results, want 0", got)
+	}
+	if got := agent.results.len(); got != 0 {
+		t.Fatalf("pending results = %d, want 0", got)
+	}
+}
+
+func TestShutdownDropsUnfinishedRetrySeries(t *testing.T) {
+	agent := newTestAgent(t, "")
+	firstCall := make(chan struct{})
+	overrideChecker(t, monitor.KindTCP, &stubChecker{fn: func(call int64, _ context.Context, mon monitor.Monitor) monitor.Result {
+		if call == 1 {
+			close(firstCall)
+			return monitor.Result{MonitorID: mon.ID, Status: monitor.StatusDown, Message: "down"}
+		}
+		return upResult(mon)
+	}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan bool, 1)
+	go func() {
+		_, ok := agent.runCheck(ctx, assignedMonitorSpec{
+			ID: 42, Kind: string(monitor.KindTCP), IntervalSeconds: 60, TimeoutSeconds: 5,
+			RetryCount: 1, RetryIntervalSeconds: 1,
+		}, time.Now().UTC())
+		done <- ok
+	}()
+	select {
+	case <-firstCall:
+	case <-time.After(time.Second):
+		t.Fatal("checker did not start")
+	}
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("canceled retry series produced a result")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled retry series did not stop")
+	}
+}
+
 // --- Fix 4: graceful shutdown drains workers and flushes without cancel ---
 
 func TestDrainAndFlushReportsInFlightResults(t *testing.T) {
