@@ -25,10 +25,10 @@ func (s *Server) handleAdminSecuritySettings(w http.ResponseWriter, r *http.Requ
 			return
 		}
 
-		securityChanged := false
 		newPassword := r.FormValue("new_password")
 		newPasswordConfirm := r.FormValue("new_password_confirm")
-		if newPassword != "" || newPasswordConfirm != "" {
+		changePassword := newPassword != "" || newPasswordConfirm != ""
+		if changePassword {
 			if len(newPassword) < 12 {
 				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("Neues Passwort muss mindestens 12 Zeichen haben"), http.StatusSeeOther)
 				return
@@ -37,34 +37,45 @@ func (s *Server) handleAdminSecuritySettings(w http.ResponseWriter, r *http.Requ
 				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("Neue Passwörter stimmen nicht überein"), http.StatusSeeOther)
 				return
 			}
-			passwordHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
-			if err != nil {
-				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("Neues Passwort konnte nicht verarbeitet werden"), http.StatusSeeOther)
-				return
-			}
-			if err := s.controlStore.UpdateControlPlaneAdminPassword(r.Context(), string(passwordHash)); err != nil {
-				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("Passwort konnte nicht aktualisiert werden"), http.StatusSeeOther)
-				return
-			}
-			s.writeAudit(r, "control_plane.password.update", "system", 1, "control plane password updated")
-			securityChanged = true
 		}
 
 		enableTOTP := r.FormValue("enable_totp") == "on"
+		secret := strings.TrimSpace(r.FormValue("totp_secret"))
 		if enableTOTP {
-			secret := strings.TrimSpace(r.FormValue("totp_secret"))
 			code := strings.TrimSpace(r.FormValue("totp_code"))
 			if secret == "" || !auth.TOTPValidate(secret, code) {
 				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("Ungültiger TOTP-Code"), http.StatusSeeOther)
 				return
 			}
-			if err := s.controlStore.SetControlPlaneAdminTOTP(r.Context(), secret, true); err != nil {
-				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("TOTP konnte nicht aktiviert werden"), http.StatusSeeOther)
+		}
+
+		var passwordHash *string
+		if changePassword {
+			hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+			if err != nil {
+				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("Neues Passwort konnte nicht verarbeitet werden"), http.StatusSeeOther)
 				return
 			}
-			s.writeAudit(r, "control_plane.totp.enable", "system", 1, "totp enabled")
-			securityChanged = true
+			value := string(hash)
+			passwordHash = &value
 		}
+		var totpSecret *string
+		if enableTOTP {
+			totpSecret = &secret
+		}
+		if changePassword || enableTOTP {
+			if err := s.controlStore.UpdateControlPlaneAdminSecurity(r.Context(), passwordHash, totpSecret); err != nil {
+				http.Redirect(w, r, "/admin/security?error="+url.QueryEscape("Sicherheitseinstellungen konnten nicht aktualisiert werden"), http.StatusSeeOther)
+				return
+			}
+		}
+		if changePassword {
+			s.writeAudit(r, "control_plane.password.update", "system", 1, "control plane password updated")
+		}
+		if enableTOTP {
+			s.writeAudit(r, "control_plane.totp.enable", "system", 1, "totp enabled")
+		}
+		securityChanged := changePassword || enableTOTP
 
 		if securityChanged {
 			s.clearControlPlaneAdminCookie(w, r)

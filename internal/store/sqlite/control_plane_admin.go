@@ -118,6 +118,52 @@ func (s *ControlPlaneStore) SetControlPlaneAdminTOTP(ctx context.Context, secret
 	return nil
 }
 
+// UpdateControlPlaneAdminSecurity atomically updates the supplied password hash and/or
+// enables the supplied TOTP secret. A nil field is left unchanged.
+func (s *ControlPlaneStore) UpdateControlPlaneAdminSecurity(ctx context.Context, passwordHash, totpSecret *string) error {
+	if passwordHash == nil && totpSecret == nil {
+		return nil
+	}
+	ciphertext := ""
+	if totpSecret != nil {
+		if *totpSecret == "" {
+			return fmt.Errorf("enable control plane admin totp: secret is empty")
+		}
+		encrypted, err := encryptProviderSecret(s.secretKey, *totpSecret)
+		if err != nil {
+			return fmt.Errorf("encrypt totp secret: %w", err)
+		}
+		ciphertext = encrypted
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin control plane admin security update: %w", err)
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	if passwordHash != nil {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE control_plane_admins SET password_hash = ?, session_version = session_version + 1, updated_at = ? WHERE id = 1
+		`, *passwordHash, now); err != nil {
+			return fmt.Errorf("update control plane admin password: %w", err)
+		}
+	}
+	if totpSecret != nil {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE control_plane_admins
+			SET totp_secret_ciphertext = ?, totp_enabled = 1, session_version = session_version + 1, updated_at = ?
+			WHERE id = 1
+		`, ciphertext, now); err != nil {
+			return fmt.Errorf("set control plane admin totp: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit control plane admin security update: %w", err)
+	}
+	return nil
+}
+
 // GetOrCreateSessionKey returns the persistent session key from system_settings,
 // generating and storing a new random 32-byte key on first call.
 func (s *ControlPlaneStore) GetOrCreateSessionKey(ctx context.Context) (string, error) {

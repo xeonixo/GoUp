@@ -932,6 +932,7 @@
   "flash.new_password_processing_failed": "Neues Passwort konnte nicht verarbeitet werden",
   "flash.password_update_failed": "Passwort konnte nicht aktualisiert werden",
   "flash.security_settings_saved": "Sicherheitseinstellungen gespeichert",
+  "flash.security_settings_update_failed": "Sicherheitseinstellungen konnten nicht aktualisiert werden",
   "flash.totp_disable_failed": "TOTP konnte nicht deaktiviert werden",
   "flash.totp_disabled": "TOTP deaktiviert",
   "flash.invalid_smtp_port": "Ungültiger SMTP-Port",

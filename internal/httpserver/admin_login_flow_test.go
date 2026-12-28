@@ -140,6 +140,111 @@ func TestAdminLogin(t *testing.T) {
 	}
 }
 
+func TestAdminSecurityValidatesBeforeChangingCredentials(t *testing.T) {
+	t.Parallel()
+	e := newSecEnv(t)
+	oldSecret := e.setupAdmin("root")
+	_, stage := e.adminPassword("root", secPassword, "")
+	_, cookies := e.adminOTP(totpAt(t, oldSecret, time.Now()), "", stage)
+	before, err := e.cp.GetControlPlaneAdmin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSecret, err := auth.TOTPGenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const newPassword = "new-admin-password-123"
+	form := url.Values{
+		"current_password": {secPassword}, "new_password": {newPassword}, "new_password_confirm": {newPassword},
+		"enable_totp": {"on"}, "totp_secret": {newSecret}, "totp_code": {totpAt(t, newSecret, time.Now().Add(time.Hour))},
+	}
+	rec := e.do(secReq{method: http.MethodPost, path: "/admin/security", cookies: cookies, form: form})
+	location := rec.Header().Get("Location")
+	if !strings.HasPrefix(location, "/admin/security?error=") {
+		t.Fatalf("wrong TOTP redirect = %q", location)
+	}
+	after, err := e.cp.GetControlPlaneAdmin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("wrong TOTP changed the admin: before=%+v after=%+v", before, after)
+	}
+	if !e.isAdmin(cookies) {
+		t.Fatal("wrong TOTP ended the current admin session")
+	}
+	page := e.do(secReq{path: location, cookies: cookies})
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "TOTP") {
+		t.Fatalf("wrong TOTP error is not visible: %d %s", page.Code, page.Body.String())
+	}
+
+	form.Set("totp_code", totpAt(t, newSecret, time.Now()))
+	rec = e.do(secReq{method: http.MethodPost, path: "/admin/security", cookies: cookies, form: form})
+	if location := rec.Header().Get("Location"); !strings.HasPrefix(location, "/admin/access?notice=") {
+		t.Fatalf("valid security update redirect = %q", location)
+	}
+	after, err = e.cp.GetControlPlaneAdmin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.PasswordHash == before.PasswordHash || after.TOTPSecret != newSecret || !after.TOTPEnabled {
+		t.Fatalf("valid security update did not save both changes: %+v", after)
+	}
+	if e.isAdmin(cookies) {
+		t.Fatal("valid security update did not end the old session")
+	}
+	location, stage = e.adminPassword("root", newPassword, "")
+	if location != "/admin/access?totp=1" {
+		t.Fatalf("new password login = %q", location)
+	}
+	location, cookies = e.adminOTP(totpAt(t, newSecret, time.Now().Add(30*time.Second)), "", stage)
+	if location != "/admin/" || !e.isAdmin(cookies) {
+		t.Fatalf("new TOTP login = %q, admin=%v", location, e.isAdmin(cookies))
+	}
+}
+
+func TestAdminSecurityRollsBackBothChangesOnStoreError(t *testing.T) {
+	t.Parallel()
+	e := newSecEnv(t)
+	oldSecret := e.setupAdmin("root")
+	_, stage := e.adminPassword("root", secPassword, "")
+	_, cookies := e.adminOTP(totpAt(t, oldSecret, time.Now()), "", stage)
+	before, err := e.cp.GetControlPlaneAdmin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSecret, err := auth.TOTPGenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`CREATE TRIGGER reject_admin_totp BEFORE UPDATE OF totp_secret_ciphertext ON control_plane_admins
+		BEGIN SELECT RAISE(ABORT, 'forced totp failure'); END`)
+	const newPassword = "new-admin-password-123"
+	rec := e.do(secReq{method: http.MethodPost, path: "/admin/security", cookies: cookies, form: url.Values{
+		"current_password": {secPassword}, "new_password": {newPassword}, "new_password_confirm": {newPassword},
+		"enable_totp": {"on"}, "totp_secret": {newSecret}, "totp_code": {totpAt(t, newSecret, time.Now())},
+	}})
+	location := rec.Header().Get("Location")
+	if !strings.HasPrefix(location, "/admin/security?error=") {
+		t.Fatalf("store error redirect = %q", location)
+	}
+	after, err := e.cp.GetControlPlaneAdmin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("store error partially changed the admin: before=%+v after=%+v", before, after)
+	}
+	if !e.isAdmin(cookies) {
+		t.Fatal("store error ended the current admin session")
+	}
+	page := e.do(secReq{path: location, cookies: cookies})
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "TOTP") {
+		t.Fatalf("store error is not visible: %d %s", page.Code, page.Body.String())
+	}
+}
+
 func TestAdminLoginLockout(t *testing.T) {
 	t.Parallel()
 	e := newSecEnv(t)
