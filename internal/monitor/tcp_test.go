@@ -254,6 +254,30 @@ func TestTCPDualStackCancelKeepsWorkingFamilyUp(t *testing.T) {
 	}
 }
 
+func TestTCPDualStackOwnTimeoutAfterResolutionIsDegraded(t *testing.T) {
+	target := startPlainTCPAcceptLoop(t)
+	checker := TCPChecker{
+		lookupIP: func(_ context.Context, network, _ string) ([]net.IP, error) {
+			if network == "ip4" {
+				return []net.IP{net.ParseIP("127.0.0.1")}, nil
+			}
+			return []net.IP{net.ParseIP("::1")}, nil
+		},
+		dialContext: func(ctx context.Context, network, _ string, _ time.Duration) (net.Conn, error) {
+			if network == "tcp6" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, "tcp4", target)
+		},
+	}
+	result := checker.Check(context.Background(), Monitor{ID: 1, Target: target, TLSMode: TLSModeNone, Timeout: 100 * time.Millisecond})
+	if result.Status != StatusDegraded || strings.Contains(result.Message, "IPv6 n/a") {
+		t.Fatalf("resolved family that used the monitor timeout must fail: %s %q", result.Status, result.Message)
+	}
+}
+
 // Nothing up and nothing failed is down. Only a budget that cut the attempt may
 // name the budget; it is never a family failure.
 func TestTCPDualStackCancelWithoutWorkingFamilyIsDown(t *testing.T) {

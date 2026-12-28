@@ -21,6 +21,19 @@ const (
 	neutralReasonBudget    = "check budget exhausted"
 )
 
+// callerContextCut reports cancellation by the caller, including the small
+// scheduling window where a child deadline fires before the parent's Err is set.
+func callerContextCut(parentCtx, checkCtx context.Context) bool {
+	if parentCtx.Err() != nil {
+		return true
+	}
+	if checkCtx.Err() == nil {
+		return false
+	}
+	parentDeadline, parentOK := parentCtx.Deadline()
+	checkDeadline, checkOK := checkCtx.Deadline()
+	return parentOK && checkOK && parentDeadline.Equal(checkDeadline) && !time.Now().Before(parentDeadline)
+}
 
 type TCPChecker struct {
 	lookupIP    func(context.Context, string, string) ([]net.IP, error)
@@ -61,11 +74,11 @@ func (c TCPChecker) Check(ctx context.Context, item Monitor) (result Result) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			v4Attempt = neutralTCPAttemptAfterCut(checkCtx, c.checkDualStackTarget(checkCtx, item, checkedAt, "tcp4", "ip4", target, host, securityMode, verifyCertificate))
+			v4Attempt = c.checkDualStackTarget(ctx, checkCtx, item, checkedAt, "tcp4", "ip4", target, host, securityMode, verifyCertificate)
 		}()
 		go func() {
 			defer wg.Done()
-			v6Attempt = neutralTCPAttemptAfterCut(checkCtx, c.checkDualStackTarget(checkCtx, item, checkedAt, "tcp6", "ip6", target, host, securityMode, verifyCertificate))
+			v6Attempt = c.checkDualStackTarget(ctx, checkCtx, item, checkedAt, "tcp6", "ip6", target, host, securityMode, verifyCertificate)
 		}()
 		wg.Wait()
 		return aggregateTCPDualStack(startedAt, checkedAt, item.ID, v4Attempt, v6Attempt)
@@ -170,7 +183,7 @@ func tcpTLSServerName(host string) string {
 	return addr.Unmap().WithZone("").String()
 }
 
-func (c TCPChecker) checkDualStackTarget(ctx context.Context, item Monitor, checkedAt time.Time, network string, lookupNetwork string, target string, host string, securityMode TLSMode, verifyCertificate bool) Result {
+func (c TCPChecker) checkDualStackTarget(parentCtx, ctx context.Context, item Monitor, checkedAt time.Time, network string, lookupNetwork string, target string, host string, securityMode TLSMode, verifyCertificate bool) Result {
 	startedAt := time.Now()
 	addresses, err := c.lookupHostIP(ctx, lookupNetwork, host)
 	if len(addresses) == 0 && tcpFamilyUnavailable(err) {
@@ -183,15 +196,15 @@ func (c TCPChecker) checkDualStackTarget(ctx context.Context, item Monitor, chec
 		}
 	}
 	if err != nil {
-		return Result{
+		return neutralTCPAttemptAfterCut(ctx.Err() != nil, Result{
 			MonitorID: item.ID,
 			CheckedAt: checkedAt,
 			Status:    StatusDown,
 			Latency:   time.Since(startedAt),
 			Message:   fmt.Sprintf("tcp %s resolution failed: %v", lookupNetwork, err),
-		}
+		})
 	}
-	return c.checkTarget(ctx, item, checkedAt, network, target, host, securityMode, verifyCertificate)
+	return neutralTCPAttemptAfterCut(callerContextCut(parentCtx, ctx), c.checkTarget(ctx, item, checkedAt, network, target, host, securityMode, verifyCertificate))
 }
 
 func (c TCPChecker) lookupHostIP(ctx context.Context, network, host string) ([]net.IP, error) {
@@ -264,17 +277,17 @@ func tcpNoSuitableAddress(err error) bool {
 	return false
 }
 
-// neutralTCPAttemptAfterCut turns an attempt the check context cut short into
-// a neutral one: an unfinished attempt says nothing about its family. It runs
-// when the attempt finishes, so a family that failed on its own keeps failing.
+// neutralTCPAttemptAfterCut applies the cutoff classification to an attempt.
+// Lookup uses check-context expiration; resolved attempts use callerContextCut
+// so the monitor's own earlier timeout remains a family failure.
 //
 // Accepted limitations: an attempt whose error lands within a few milliseconds
 // of the deadline is classified by whichever of the two happens first, so such
 // a borderline outcome is inherently scheduling dependent. Neutral semantics
 // also only exist inside the dual-stack aggregation; a single-family check
 // returns the raw result of its one attempt.
-func neutralTCPAttemptAfterCut(ctx context.Context, attempt Result) Result {
-	if ctx.Err() == nil || attempt.Status == StatusUp || attempt.Status == StatusDegraded || attempt.Status == StatusUnknown {
+func neutralTCPAttemptAfterCut(cut bool, attempt Result) Result {
+	if !cut || attempt.Status == StatusUp || attempt.Status == StatusDegraded || attempt.Status == StatusUnknown {
 		return attempt
 	}
 	attempt.Status = StatusUnknown

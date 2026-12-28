@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -137,6 +138,59 @@ func startPlainIMAPTestServer(t *testing.T) string {
 	return server.address()
 }
 
+func TestSMTPDualStackOwnTimeoutAfterResolutionIsDegraded(t *testing.T) {
+	target := startMailTestDualStack(t, func(conn net.Conn) {
+		if conn.LocalAddr().(*net.TCPAddr).IP.To4() == nil {
+			_, _ = io.Copy(io.Discard, conn)
+			return
+		}
+		serveMailTestSMTP(conn, mailTestSMTPOptions{})
+	})
+	result := SMTPChecker{}.Check(context.Background(), Monitor{
+		ID: 1, Target: target, TLSMode: TLSModeNone, Timeout: 150 * time.Millisecond,
+	})
+	if result.Status != StatusDegraded || !strings.Contains(result.Message, "IPv6 down") || strings.Contains(result.Message, "IPv6 n/a") {
+		t.Fatalf("resolved IPv6 family that stalled until the monitor timeout must fail: %s %q", result.Status, result.Message)
+	}
+}
+
+func TestIMAPDualStackOwnTimeoutAfterResolutionIsDegraded(t *testing.T) {
+	target := startMailTestDualStack(t, func(conn net.Conn) {
+		if conn.LocalAddr().(*net.TCPAddr).IP.To4() == nil {
+			_, _ = io.Copy(io.Discard, conn)
+			return
+		}
+		serveMailTestIMAP(conn, mailTestIMAPOptions{})
+	})
+	result := IMAPChecker{}.Check(context.Background(), Monitor{
+		ID: 1, Target: target, TLSMode: TLSModeNone, Timeout: 150 * time.Millisecond,
+	})
+	if result.Status != StatusDegraded || !strings.Contains(result.Message, "IPv6 down") || strings.Contains(result.Message, "IPv6 n/a") {
+		t.Fatalf("resolved IPv6 family that stalled until the monitor timeout must fail: %s %q", result.Status, result.Message)
+	}
+}
+
+func TestSMTPDualStackLookupBudgetExhaustionStaysNeutral(t *testing.T) {
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	previousResolver := net.DefaultResolver
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "udp4", socket.LocalAddr().String())
+	}}
+	defer func() { net.DefaultResolver = previousResolver }()
+
+	result := SMTPChecker{}.Check(context.Background(), Monitor{
+		ID: 1, Target: "mail.test:25", TLSMode: TLSModeNone, Timeout: 100 * time.Millisecond,
+	})
+	if result.Status != StatusDown || !strings.Contains(result.Message, neutralReasonBudget) || strings.Count(result.Message, "n/a (check budget exhausted)") != 2 {
+		t.Fatalf("lookup-only budget exhaustion must stay neutral: %s %q", result.Status, result.Message)
+	}
+}
+
 // Go's family filter reports a missing family as *net.AddrError. That family is
 // neutral, so a single-stack host is up rather than degraded.
 func TestSMTPDualStackMissingFamilyFromAddrErrorIsUp(t *testing.T) {
@@ -192,8 +246,10 @@ func TestSMTPDualStackCancelKeepsWorkingFamilyUp(t *testing.T) {
 		return net.Dial("tcp4", address)
 	})
 
-	result := SMTPChecker{}.Check(context.Background(), Monitor{
-		ID: 1, Target: "localhost:25", TLSMode: TLSModeNone, Timeout: 250 * time.Millisecond,
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	result := SMTPChecker{}.Check(ctx, Monitor{
+		ID: 1, Target: "localhost:25", TLSMode: TLSModeNone, Timeout: 2 * time.Second,
 	})
 	if result.Status != StatusUp {
 		t.Fatalf("status = %q, want %q; message=%q", result.Status, StatusUp, result.Message)
@@ -211,8 +267,10 @@ func TestIMAPDualStackCancelWithoutWorkingFamilyIsDown(t *testing.T) {
 		return nil, ctx.Err()
 	})
 
-	result := IMAPChecker{}.Check(context.Background(), Monitor{
-		ID: 1, Target: "localhost:143", TLSMode: TLSModeNone, Timeout: 150 * time.Millisecond,
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	result := IMAPChecker{}.Check(ctx, Monitor{
+		ID: 1, Target: "localhost:143", TLSMode: TLSModeNone, Timeout: 2 * time.Second,
 	})
 	if result.Status != StatusDown {
 		t.Fatalf("status = %q, want %q; message=%q", result.Status, StatusDown, result.Message)

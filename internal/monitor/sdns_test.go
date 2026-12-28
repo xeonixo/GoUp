@@ -339,6 +339,57 @@ func TestDoTAgainstLocalResolver(t *testing.T) {
 	}
 }
 
+func TestSDNSDualStackOwnTimeoutAfterResolutionIsDegraded(t *testing.T) {
+	listener4, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener4.Addr().(*net.TCPAddr).Port
+	listener6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+	if err != nil {
+		_ = listener4.Close()
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = listener4.Close()
+		_ = listener6.Close()
+	})
+
+	hasV4, hasV6 := false, false
+	if addresses, lookupErr := net.LookupIP("localhost"); lookupErr == nil {
+		for _, address := range addresses {
+			hasV4 = hasV4 || address.To4() != nil
+			hasV6 = hasV6 || address.To4() == nil
+		}
+	}
+	if !hasV4 || !hasV6 {
+		t.Skip("localhost does not resolve to both families")
+	}
+
+	cert := sdnsTestCertificate(t)
+	go serveDoT(tls.NewListener(listener4, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}))
+	go func() {
+		for {
+			conn, acceptErr := listener6.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, _ = io.Copy(io.Discard, conn)
+			}()
+		}
+	}()
+
+	result := SDNSChecker{}.Check(context.Background(), Monitor{
+		ID: 1, Timeout: 150 * time.Millisecond, TLSMode: "dot_insecure",
+		Target: "example.com|a|" + net.JoinHostPort("localhost", strconv.Itoa(port)),
+	})
+	if result.Status != StatusDegraded || !strings.Contains(result.Message, "IPv6 down") || strings.Contains(result.Message, "IPv6 n/a") {
+		t.Fatalf("resolved IPv6 resolver that stalled until the monitor timeout must fail: %s %q", result.Status, result.Message)
+	}
+}
+
 func TestDoQAgainstLocalResolver(t *testing.T) {
 	cert := sdnsTestCertificate(t)
 	listener, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{

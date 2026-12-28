@@ -51,7 +51,7 @@ For `https`, `tcp`, `grpc`, `icmp`, `smtp`, `imap`, `udp`, and secure DNS (`sdns
 
 When the target is already a literal IP address, no family selection is required.
 
-For the dual-stack aggregators used by HTTPS, TCP, SMTP/IMAP, ICMP, UDP, and secure DNS, a family with zero resolved addresses is neutral `n/a`, not down. At least one working family with no failed family is up. One working family plus one family that resolved but failed to connect or complete its protocol check is degraded; no working family is down.
+For the dual-stack aggregators used by HTTPS, TCP, SMTP/IMAP, ICMP, UDP, and secure DNS, a family with zero resolved addresses is neutral `n/a`, not down. At least one working family with no failed family is up. One working family plus one family that resolved but failed to connect or complete its protocol check is degraded; no working family is down. Once a family has resolved, using up the monitor's own timeout is a failure, not `n/a`; budget exhaustion stays neutral only for caller cancellation or when the name lookup itself consumes the budget.
 
 Secure DNS checks a hostname on IPv4 and IPv6 in parallel when dual stack is selected, using the aggregation contract above. A literal resolver address is contacted on that address only.
 
@@ -67,11 +67,11 @@ The legacy `starttls` and `starttls_insecure` values are aliases for **immediate
 
 A gRPC target must implement `grpc.health.v1.Health`. GoUp calls `Health/Check` with the optional configured service name. A server without the health service reports that it does not implement `grpc.health.v1.Health`; an unknown service name reports that the service is not registered.
 
-The persisted IPv4/IPv6 family is enforced. The create/edit UI exposes the IPv4/IPv6/Dual Stack family selector and the certificate-expiry warning row for gRPC monitors. In dual-stack mode gRPC reports up when either family can serve the health check; unlike TCP, it does not report degraded merely because the other resolved family fails. TLS modes use the same values as TCP, and peer certificate metadata is recorded so certificate-expiry warnings can mark a healthy endpoint degraded. Each check has its own deadline, defaulting to 10 seconds when the monitor timeout is not positive.
+The persisted IPv4/IPv6 family is enforced. The create/edit UI exposes the IPv4/IPv6/Dual Stack family selector and the certificate-expiry warning row for gRPC monitors. In dual-stack mode gRPC reports up when either family can serve the health check; unlike TCP, it does not report degraded merely because the other resolved family fails. TLS modes use the same values as TCP, and peer certificate metadata is recorded so certificate-expiry warnings can mark a healthy endpoint degraded. Each check has its own deadline, defaulting to 10 seconds when the monitor timeout is not positive. The literal `host:port` is passed to the guarded dialer without gRPC scheme parsing or a separate gRPC name-resolution pass, so a host literally named `dns` is handled correctly.
 
 ### ICMP echo checks
 
-ICMP sends three echo probes per target and reports up when at least one reply arrives. It uses privileged ICMP sockets when available and falls back to unprivileged `udp4`/`udp6` sockets on permission errors. Targets refused by the monitor network policy are not probed. IPv6 literals keep their scope zone (for example `fe80::1%en0`), so a link-local target is probed on the named interface when the network policy allows private targets; a zone on an IPv4 address is rejected.
+ICMP sends three echo probes per target and reports up when at least one reply arrives. Latency is the time to the first valid reply; after that reply, GoUp waits at most 100 ms for the others, never beyond the check deadline, and still reports the actual reply count. It uses privileged ICMP sockets when available and falls back to unprivileged `udp4`/`udp6` sockets on permission errors. Targets refused by the monitor network policy are not probed. IPv6 literals keep their scope zone (for example `fe80::1%en0`), so a link-local target is probed on the named interface when the network policy allows private targets; a zone on an IPv4 address is rejected.
 
 ### Plain DNS
 
@@ -111,6 +111,10 @@ If no port is specified, GoUp uses:
 
 - `443` for HTTPS
 - `80` for HTTP
+
+When an expected HTTP status is set, exactly that response status is required. An expected 3xx response is evaluated without following its `Location` header, and keyword and JSONPath assertions still apply. Without an expected status, redirect and status handling is unchanged.
+
+TLS certificate-only checks do not follow redirects and evaluate the configured host. Full HTTP checks follow the configured redirect policy and use the earliest leaf-certificate expiry across all TLS hops for expiry metadata and warnings.
 
 ### UDP probe modes
 

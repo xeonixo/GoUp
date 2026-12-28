@@ -134,7 +134,7 @@ func TestHTTPSCheckerDualStackAggregation(t *testing.T) {
 	}
 }
 
-func TestHTTPSCheckerDualStackContextCutIsNotFamilyFailure(t *testing.T) {
+func TestHTTPSCheckerDualStackTimeoutClassification(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}))
@@ -153,11 +153,34 @@ func TestHTTPSCheckerDualStackContextCutIsNotFamilyFailure(t *testing.T) {
 			return dialer.DialContext(ctx, "tcp4", addr)
 		},
 	}
-	result := checker.Check(context.Background(), Monitor{
-		Target: "http://family.test/", Timeout: 100 * time.Millisecond, TLSMode: "none_dual",
-	})
-	if result.Status != StatusUp || !strings.Contains(result.Message, "IPv6 n/a") {
-		t.Fatalf("context-cut family must be neutral, got %s %q", result.Status, result.Message)
+	tests := []struct {
+		name           string
+		parentTimeout  time.Duration
+		monitorTimeout time.Duration
+		want           Status
+		wantNeutral    bool
+	}{
+		{name: "caller deadline stays neutral", parentTimeout: 100 * time.Millisecond, monitorTimeout: 2 * time.Second, want: StatusUp, wantNeutral: true},
+		{name: "monitor timeout after resolution fails", monitorTimeout: 100 * time.Millisecond, want: StatusDegraded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tt.parentTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.parentTimeout)
+				defer cancel()
+			}
+			result := checker.Check(ctx, Monitor{
+				Target: "http://family.test/", Timeout: tt.monitorTimeout, TLSMode: "none_dual",
+			})
+			if result.Status != tt.want {
+				t.Fatalf("status=%s, want %s; message=%q", result.Status, tt.want, result.Message)
+			}
+			if got := strings.Contains(result.Message, "IPv6 n/a"); got != tt.wantNeutral {
+				t.Fatalf("IPv6 neutral=%v, want %v; message=%q", got, tt.wantNeutral, result.Message)
+			}
+		})
 	}
 }
 
@@ -240,10 +263,13 @@ func TestHTTPSCheckerRedirectPolicy(t *testing.T) {
 }
 
 func TestHTTPSCheckerFinalResponseStatusSemantics(t *testing.T) {
+	var finalHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/redirect":
 			http.Redirect(w, r, "/final", http.StatusFound)
+		case "/final":
+			finalHits.Add(1)
 		case "/not-modified":
 			w.WriteHeader(http.StatusNotModified)
 		case "/broken-redirect":
@@ -264,8 +290,11 @@ func TestHTTPSCheckerFinalResponseStatusSemantics(t *testing.T) {
 		Target: srv.URL + "/redirect", Timeout: time.Second, TLSMode: TLSModeNone,
 		ExpectedStatusCode: &expected,
 	})
-	if redirected.Status != StatusDown || !strings.Contains(redirected.Message, "expected HTTP 302, got 200") {
-		t.Fatalf("expected status applies to final response: %s %q", redirected.Status, redirected.Message)
+	if redirected.Status != StatusUp || redirected.HTTPStatusCode == nil || *redirected.HTTPStatusCode != http.StatusFound {
+		t.Fatalf("expected redirect status must be returned without following it: %s %q", redirected.Status, redirected.Message)
+	}
+	if finalHits.Load() != 0 {
+		t.Fatal("an explicitly expected redirect must not be followed")
 	}
 
 	notModified := HTTPSChecker{}.Check(context.Background(), Monitor{
@@ -294,6 +323,39 @@ func TestHTTPSCheckerFinalResponseStatusSemantics(t *testing.T) {
 	})
 	if malformedRedirect.Status != StatusDown || !strings.Contains(malformedRedirect.Message, "unexpected redirect status") {
 		t.Fatalf("malformed Location should be an unexpected redirect: %s %q", malformedRedirect.Status, malformedRedirect.Message)
+	}
+}
+
+func TestHTTPSCheckerExpectedErrorStatusStillRunsAssertions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"degraded"}`))
+	}))
+	defer srv.Close()
+
+	expected := http.StatusServiceUnavailable
+	item := Monitor{
+		Target: srv.URL, Timeout: time.Second, TLSMode: TLSModeNone,
+		ExpectedStatusCode: &expected, ExpectedText: "degraded",
+		JSONPath: "$.status", JSONPathExpected: "degraded",
+	}
+	result := HTTPSChecker{}.Check(context.Background(), item)
+	if result.Status != StatusUp {
+		t.Fatalf("an exactly expected 503 with passing assertions must be up: %s %q", result.Status, result.Message)
+	}
+
+	item.ExpectedText = "missing"
+	result = HTTPSChecker{}.Check(context.Background(), item)
+	if result.Status != StatusDown || !strings.Contains(result.Message, "keyword not found") {
+		t.Fatalf("assertions must still run after an expected error status: %s %q", result.Status, result.Message)
+	}
+
+	item.ExpectedStatusCode = nil
+	item.ExpectedText = "degraded"
+	result = HTTPSChecker{}.Check(context.Background(), item)
+	if result.Status != StatusDown || !strings.Contains(result.Message, "unexpected HTTP status 503") {
+		t.Fatalf("status semantics without an expectation must not change: %s %q", result.Status, result.Message)
 	}
 }
 
@@ -611,7 +673,9 @@ func TestHTTPSCheckerDualStackAllContextCutsUseBudgetWording(t *testing.T) {
 			return nil, ctx.Err()
 		},
 	}
-	result := checker.Check(context.Background(), Monitor{Target: "http://family.test/", Timeout: 50 * time.Millisecond, TLSMode: "none_dual"})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	result := checker.Check(ctx, Monitor{Target: "http://family.test/", Timeout: 2 * time.Second, TLSMode: "none_dual"})
 	if result.Status != StatusDown || !strings.Contains(result.Message, "check budget exhausted") || strings.Contains(result.Message, "dual stack failed") {
 		t.Fatalf("all-cut result must be Down with budget wording: %s %q", result.Status, result.Message)
 	}
@@ -855,6 +919,97 @@ func TestHTTPSRedirectPolicyViolationKeepsTLSMetadata(t *testing.T) {
 		}
 		if result.TLSNotAfter == nil || result.TLSDaysRemaining == nil {
 			t.Fatalf("hop-capped chain lost its certificate: %#v", result)
+		}
+	})
+}
+
+func TestHTTPSCheckerRedirectUsesEarliestCertificate(t *testing.T) {
+	earlyCert, earlyExpiry := mailTestCertificateExpiringIn(t, 5*24*time.Hour)
+	lateCert, _ := mailTestCertificateExpiringIn(t, 30*24*time.Hour)
+	start := func(cert tls.Certificate, handler http.Handler) *httptest.Server {
+		t.Helper()
+		srv := httptest.NewUnstartedServer(handler)
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	final := start(lateCert, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	initial := start(earlyCert, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, final.URL, http.StatusFound)
+	}))
+
+	result := HTTPSChecker{}.Check(context.Background(), Monitor{
+		Target: initial.URL, Timeout: 2 * time.Second, TLSMode: TLSModeTLSInsecure,
+		CertWarningDays: 7,
+	})
+	if result.Status != StatusDegraded || !strings.Contains(result.Message, "certificate expires") {
+		t.Fatalf("the earliest redirect certificate must control the warning: %s %q", result.Status, result.Message)
+	}
+	if result.TLSNotAfter == nil || !result.TLSNotAfter.Equal(earlyExpiry) {
+		t.Fatalf("TLSNotAfter = %v, want initial hop expiry %s", result.TLSNotAfter, earlyExpiry)
+	}
+}
+
+func TestHTTPSTLSOnlyDoesNotFollowRedirects(t *testing.T) {
+	start := func(cert tls.Certificate, handler http.Handler) *httptest.Server {
+		t.Helper()
+		srv := httptest.NewUnstartedServer(handler)
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	t.Run("HTTPS redirect", func(t *testing.T) {
+		initialCert, initialExpiry := mailTestCertificateExpiringIn(t, 30*24*time.Hour)
+		finalCert, _ := mailTestCertificateExpiringIn(t, 60*24*time.Hour)
+		var finalHits atomic.Int32
+		final := start(finalCert, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			finalHits.Add(1)
+			_, _ = w.Write([]byte("final"))
+		}))
+		initial := start(initialCert, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, final.URL, http.StatusFound)
+		}))
+
+		result := HTTPSChecker{}.Check(context.Background(), Monitor{
+			Target: initial.URL, Timeout: 2 * time.Second,
+			TLSMode: TLSModeTLSInsecure, CheckMode: CheckModeTLS,
+		})
+		if result.Status != StatusUp || !strings.Contains(result.Message, "TLS ok") {
+			t.Fatalf("TLS-only must evaluate the configured host: %s %q", result.Status, result.Message)
+		}
+		if finalHits.Load() != 0 {
+			t.Fatal("TLS-only followed an HTTPS redirect")
+		}
+		if result.TLSNotAfter == nil || !result.TLSNotAfter.Equal(initialExpiry) {
+			t.Fatalf("TLSNotAfter = %v, want configured host expiry %s", result.TLSNotAfter, initialExpiry)
+		}
+	})
+
+	t.Run("HTTP downgrade", func(t *testing.T) {
+		cert, expiry := mailTestCertificateExpiringIn(t, 30*24*time.Hour)
+		plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("plain"))
+		}))
+		defer plain.Close()
+		initial := start(cert, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, plain.URL, http.StatusFound)
+		}))
+
+		result := HTTPSChecker{}.Check(context.Background(), Monitor{
+			Target: initial.URL, Timeout: 2 * time.Second,
+			TLSMode: TLSModeTLSInsecure, CheckMode: CheckModeTLS,
+		})
+		if result.Status != StatusUp || !strings.Contains(result.Message, "TLS ok") {
+			t.Fatalf("a redirect must not invalidate the configured host certificate: %s %q", result.Status, result.Message)
+		}
+		if result.TLSNotAfter == nil || !result.TLSNotAfter.Equal(expiry) {
+			t.Fatalf("TLSNotAfter = %v, want configured host expiry %s", result.TLSNotAfter, expiry)
 		}
 	})
 }

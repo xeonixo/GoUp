@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	mdns "github.com/miekg/dns"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
@@ -181,6 +182,74 @@ func TestGRPCCheckerTLSMetadataAndVerification(t *testing.T) {
 	verified := (GRPCChecker{}).Check(t.Context(), Monitor{Target: addr, TLSMode: TLSModeTLS, Timeout: 2 * time.Second})
 	if verified.Status != StatusDown || !strings.Contains(verified.Message, "grpc health check failed") {
 		t.Fatalf("verified self-signed result = %s %q", verified.Status, verified.Message)
+	}
+}
+
+func TestGRPCCheckerHostNamedDNSUsesGuardedDialTarget(t *testing.T) {
+	addr, stop := startTestGRPCHealthServer(t, healthpb.HealthCheckResponse_SERVING, "")
+	defer stop()
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries := make(chan string, 32)
+	dnsServer := &mdns.Server{PacketConn: packet, Handler: mdns.HandlerFunc(func(w mdns.ResponseWriter, request *mdns.Msg) {
+		response := new(mdns.Msg)
+		response.SetReply(request)
+		for _, question := range request.Question {
+			queries <- question.Name
+			if question.Name == "dns." && question.Qtype == mdns.TypeA {
+				response.Answer = append(response.Answer, &mdns.A{
+					Hdr: mdns.RR_Header{Name: question.Name, Rrtype: mdns.TypeA, Class: mdns.ClassINET},
+					A:   net.ParseIP("127.0.0.1"),
+				})
+			}
+		}
+		_ = w.WriteMsg(response)
+	})}
+	go func() { _ = dnsServer.ActivateAndServe() }()
+	defer func() { _ = dnsServer.Shutdown() }()
+
+	previousResolver := net.DefaultResolver
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "udp4", packet.LocalAddr().String())
+	}}
+	defer func() { net.DefaultResolver = previousResolver }()
+
+	result := (GRPCChecker{}).Check(context.Background(), Monitor{
+		Target: "dns:" + port, Timeout: 2 * time.Second, TLSMode: TLSModeNone,
+	})
+	var names []string
+collectQueries:
+	for {
+		select {
+		case name := <-queries:
+			names = append(names, name)
+		default:
+			break collectQueries
+		}
+	}
+	if result.Status != StatusUp {
+		t.Fatalf("host named dns must be dialed as host:port through the guarded dialer: %s %q (DNS queries %v)", result.Status, result.Message, names)
+	}
+	foundExactName := false
+	for _, name := range names {
+		if name == "dns." {
+			foundExactName = true
+			continue
+		}
+		if !strings.HasPrefix(name, "dns.") {
+			t.Fatalf("gRPC resolved around the guarded dialer with query %q (all queries %v)", name, names)
+		}
+	}
+	if !foundExactName {
+		t.Fatalf("guarded dialer never looked up the exact configured name: %v", names)
 	}
 }
 

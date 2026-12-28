@@ -347,6 +347,33 @@ func TestPrometheusCheckerDualStackMissingFamilyIsNeutral(t *testing.T) {
 	}
 }
 
+func TestPrometheusCheckerDualStackOwnTimeoutIsFamilyFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"scalar","result":[1,"1"]}}`))
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	checker := PrometheusChecker{
+		lookupIP: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("192.0.2.1"), net.ParseIP("2001:db8::1")}, nil
+		},
+		dialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			if network == "tcp6" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, "tcp4", addr)
+		},
+	}
+	result := checker.Check(context.Background(), Monitor{
+		Target: "http://family.test", Timeout: 100 * time.Millisecond, TLSMode: "none_dual", PromQuery: "up",
+	})
+	if result.Status != StatusDegraded || strings.Contains(result.Message, "IPv6 n/a") {
+		t.Fatalf("resolved family that used the monitor timeout must fail: %s %q", result.Status, result.Message)
+	}
+}
+
 func TestNormalizePromComparison(t *testing.T) {
 	if got := NormalizePromComparison(""); got != PromComparisonEQ {
 		t.Fatalf("default = %q", got)

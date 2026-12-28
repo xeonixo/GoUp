@@ -96,7 +96,11 @@ func (c HTTPSChecker) Check(ctx context.Context, item Monitor) (result Result) {
 		v4Attempt, v6Attempt, resolveErr := runHTTPDualStackAttempts(
 			checkCtx, item.ID, checkedAt, host, c.lookupIP,
 			func(network string) httpFamilyAttempt {
-				return c.checkTargetAttempt(checkCtx, item, checkedAt, securityMode, verifyCertificate, network)
+				attempt := c.checkTargetAttempt(checkCtx, item, checkedAt, securityMode, verifyCertificate, network)
+				if attempt.contextCut && !callerContextCut(ctx, checkCtx) {
+					attempt.contextCut = false
+				}
+				return attempt
 			},
 		)
 		if resolveErr != nil {
@@ -218,13 +222,31 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 		return dialContext(ctx, dialNetwork, addr)
 	}
 	lastStatusCode := 0
+	var earliestTLS *tls.ConnectionState
 	client := &http.Client{
-		Timeout:       attemptTimeout,
-		Transport:     recordHTTPRoundTripStatus(transport, &lastStatusCode),
-		CheckRedirect: checkHTTPSRedirect,
+		Timeout: attemptTimeout,
+		Transport: recordHTTPRoundTripStatus(transport, &lastStatusCode, func(resp *http.Response) {
+			if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+				return
+			}
+			if earliestTLS == nil || resp.TLS.PeerCertificates[0].NotAfter.Before(earliestTLS.PeerCertificates[0].NotAfter) {
+				state := *resp.TLS
+				earliestTLS = &state
+			}
+		}),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if tlsOnly {
+				return http.ErrUseLastResponse
+			}
+			if item.ExpectedStatusCode != nil && *item.ExpectedStatusCode >= 300 && *item.ExpectedStatusCode < 400 {
+				return http.ErrUseLastResponse
+			}
+			return checkHTTPSRedirect(req, via)
+		},
 	}
 
 	resp, err := client.Do(req)
+	captureHTTPSTLSState(&attempt.result, earliestTLS, verifyCertificate)
 	if err != nil {
 		// CheckRedirect refuses a hop (HTTPS to HTTP downgrade, more than five hops), but Go
 		// still returns the previous response together with the error. Keep its status and
@@ -232,7 +254,6 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 		// dual aggregate needs.
 		if resp != nil {
 			attempt.result.HTTPStatusCode = &resp.StatusCode
-			captureHTTPSResponseTLS(&attempt.result, resp, verifyCertificate)
 			// Per the http.Client.Do contract the response body that accompanies a
 			// CheckRedirect error is already closed; nothing to release here.
 		}
@@ -251,10 +272,6 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 	}
 	defer resp.Body.Close()
 	attempt.result.HTTPStatusCode = &resp.StatusCode
-	// Capture the certificate metadata as soon as the final response exists. Redirect and
-	// body/policy failures return below, and a failed assertion must still carry its TLSNotAfter
-	// so the dual aggregate can pick the earliest expiry across both families.
-	captureHTTPSResponseTLS(&attempt.result, resp, verifyCertificate)
 
 	if tlsOnly {
 		// A TLS-only check ignores HTTP status and body semantics (see https_assert.go): a final
@@ -297,7 +314,7 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 	case item.ExpectedStatusCode != nil && resp.StatusCode != *item.ExpectedStatusCode:
 		status = StatusDown
 		message = fmt.Sprintf("expected HTTP %d, got %d", *item.ExpectedStatusCode, resp.StatusCode)
-	case resp.StatusCode < 200 || resp.StatusCode >= 400:
+	case item.ExpectedStatusCode == nil && (resp.StatusCode < 200 || resp.StatusCode >= 400):
 		status = StatusDown
 		message = fmt.Sprintf("unexpected HTTP status %d", resp.StatusCode)
 	}
@@ -334,9 +351,9 @@ func (c HTTPSChecker) checkTargetAttempt(ctx context.Context, item Monitor, chec
 		}
 	}
 
-	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 && attempt.result.TLSDaysRemaining != nil {
+	if earliestTLS != nil && attempt.result.TLSDaysRemaining != nil {
 		daysRemaining := *attempt.result.TLSDaysRemaining
-		leaf := resp.TLS.PeerCertificates[0]
+		leaf := earliestTLS.PeerCertificates[0]
 		isSelfSigned := leaf.CheckSignatureFrom(leaf) == nil
 		switch {
 		case daysRemaining < 0:
@@ -386,11 +403,14 @@ func checkHTTPSRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func recordHTTPRoundTripStatus(next http.RoundTripper, statusCode *int) http.RoundTripper {
+func recordHTTPRoundTripStatus(next http.RoundTripper, statusCode *int, observe func(*http.Response)) http.RoundTripper {
 	return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		resp, err := next.RoundTrip(req)
 		if resp != nil {
 			*statusCode = resp.StatusCode
+			if observe != nil {
+				observe(resp)
+			}
 		}
 		return resp, err
 	})
@@ -412,14 +432,13 @@ func setResultTLSValid(result *Result, valid bool) {
 	result.TLSValid = &valid
 }
 
-// captureHTTPSResponseTLS stores the certificate metadata of a response that exists, even when the
-// check fails afterwards: a refused redirect, a status or a body failure all keep their expiry so
-// the dual aggregate can pick the earliest one across both families.
-func captureHTTPSResponseTLS(result *Result, resp *http.Response, verifyCertificate bool) {
-	if result == nil || resp == nil || resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+// captureHTTPSTLSState keeps metadata from the earliest expiring TLS hop, including
+// when a redirect policy or a later response assertion fails the check.
+func captureHTTPSTLSState(result *Result, state *tls.ConnectionState, verifyCertificate bool) {
+	if result == nil || state == nil || len(state.PeerCertificates) == 0 {
 		return
 	}
-	applyTLSMetadata(result, *resp.TLS)
+	applyTLSMetadata(result, *state)
 	if !verifyCertificate {
 		setResultTLSValid(result, false)
 	}
@@ -551,11 +570,10 @@ func httpContextError(ctx context.Context) error {
 	return context.DeadlineExceeded
 }
 
-// classifyHTTPAttemptError decides whether a failed attempt was cut by the check
-// budget (neutral) or failed operationally. Accepted limitation: the decision
-// reads ctx.Err() at error-handling time, so an operational timeout that lands
-// within the same scheduling window as the deadline may be classified neutral;
-// the result then depends on goroutine scheduling very close to the deadline.
+// classifyHTTPAttemptError identifies cancellation of the supplied context and
+// family absence. During lookup the supplied context is the check budget; after
+// resolution dual-stack callers clear contextCut when only that own budget ended.
+// Errors landing exactly at the deadline remain scheduling-dependent.
 func classifyHTTPAttemptError(ctx context.Context, err error) (contextCut, noAddresses bool) {
 	if err == nil {
 		return false, false
