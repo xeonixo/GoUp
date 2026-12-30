@@ -180,6 +180,17 @@ func TestSmoke(t *testing.T) {
 		u.waitStatus("Smoke HTTP", "DOWN")
 	})
 
+	u.step(t, "export keeps live updates connected", func() {
+		u.click(`document.querySelector('a[href="/smoke/monitors/export"]')`)
+		connected := evalAsync[bool](u, `(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			return document.getElementById("live-ws-indicator")?.classList.contains("is-connected") === true;
+		})()`)
+		if !connected {
+			u.t.Fatal("exporting monitors disconnected live updates")
+		}
+	})
+
 	u.step(t, "events pagination survives a live update", func() {
 		// Enough state events for a second page.
 		for i := 0; i < 6; i++ {
