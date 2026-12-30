@@ -140,6 +140,30 @@ func TestAdminLogin(t *testing.T) {
 	}
 }
 
+func TestAnonymousAdminLogoutDoesNotEndAdminSession(t *testing.T) {
+	t.Parallel()
+	e := newSecEnv(t)
+	secret := e.setupAdmin("root")
+	_, stage := e.adminPassword("root", secPassword, "")
+	_, admin := e.adminOTP(totpAt(t, secret, time.Now()), "", stage)
+	if !e.isAdmin(admin) {
+		t.Fatal("control: admin login does not work")
+	}
+	// An anonymous request must only clear its own (empty) cookies, not end the admin's session.
+	rec := e.do(secReq{method: http.MethodPost, path: "/admin/access?logout=1", ip: "203.0.113.9"})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("anonymous logout = %d", rec.Code)
+	}
+	if !e.isAdmin(admin) {
+		t.Error("anonymous logout ended the admin session")
+	}
+	// The admin's own logout still ends the session.
+	e.do(secReq{method: http.MethodPost, path: "/admin/access?logout=1", cookies: admin})
+	if e.isAdmin(admin) {
+		t.Error("the session works after the admin's own logout")
+	}
+}
+
 func TestAdminSecurityValidatesBeforeChangingCredentials(t *testing.T) {
 	t.Parallel()
 	e := newSecEnv(t)
