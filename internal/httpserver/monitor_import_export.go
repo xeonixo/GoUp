@@ -39,6 +39,8 @@ type monitorExportRecord struct {
 	CertWarningDays      int    `json:"cert_warning_days,omitempty"`
 	ExecutorKind         string `json:"executor_kind"`
 	ExecutorRef          string `json:"executor_ref"`
+
+	timeoutSecondsProvided bool
 }
 
 type monitorExportPayload struct {

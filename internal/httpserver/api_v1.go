@@ -100,7 +100,11 @@ func exportRecordToCreateParams(rec monitorExportRecord) store.CreateMonitorPara
 		intervalSec = 60
 	}
 	timeoutSec := rec.TimeoutSeconds
-	if timeoutSec <= 0 {
+	if monitor.NormalizeKind(rec.Kind) == monitor.KindHeartbeat {
+		if timeoutSec == 0 && !rec.timeoutSecondsProvided {
+			timeoutSec = 300
+		}
+	} else if timeoutSec <= 0 {
 		timeoutSec = 5
 	}
 	executorKind := strings.TrimSpace(rec.ExecutorKind)
@@ -220,7 +224,11 @@ func writeAPIError(w http.ResponseWriter, status int, message string) {
 // decodeAPIMonitor reads a monitor from the request body and rejects unknown fields, so
 // that typos do not go unnoticed. "id" is accepted and ignored: clients send back what they read.
 func decodeAPIMonitor(r *http.Request) (monitorExportRecord, error) {
-	var dto apiMonitorDTO
+	var dto struct {
+		ID int64 `json:"id"`
+		monitorExportRecord
+		TimeoutSeconds *int `json:"timeout_seconds"`
+	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&dto); err != nil {
@@ -229,7 +237,14 @@ func decodeAPIMonitor(r *http.Request) (monitorExportRecord, error) {
 		}
 		return monitorExportRecord{}, errors.New("invalid json body")
 	}
-	return dto.monitorExportRecord, nil
+	rec := dto.monitorExportRecord
+	rec.timeoutSecondsProvided = dto.TimeoutSeconds != nil
+	if dto.TimeoutSeconds != nil {
+		rec.TimeoutSeconds = *dto.TimeoutSeconds
+	} else {
+		rec.TimeoutSeconds = 0
+	}
+	return rec, nil
 }
 
 // apiPositiveParam reads an optional positive number from the query; 0 means it is not set.

@@ -118,6 +118,38 @@ func effectiveMonitorCheckTimeout(timeout time.Duration) time.Duration {
 	return timeout
 }
 
+func carryHTTPMonitorUserinfo(submittedTarget, rebuiltTarget, httpHost string) string {
+	submittedTarget = strings.TrimSpace(submittedTarget)
+	submitted, err := url.Parse(submittedTarget)
+	if err != nil || submitted == nil || submitted.User == nil || !strings.EqualFold(submitted.Hostname(), strings.Trim(strings.TrimSpace(httpHost), "[]")) {
+		return rebuiltTarget
+	}
+	if scheme := strings.ToLower(submitted.Scheme); scheme != "http" && scheme != "https" {
+		return rebuiltTarget
+	}
+
+	schemeEnd := strings.Index(submittedTarget, "://")
+	if schemeEnd < 0 {
+		return rebuiltTarget
+	}
+	authorityStart := schemeEnd + 3
+	authorityEnd := len(submittedTarget)
+	if end := strings.IndexAny(submittedTarget[authorityStart:], "/?#"); end >= 0 {
+		authorityEnd = authorityStart + end
+	}
+	authority := submittedTarget[authorityStart:authorityEnd]
+	at := strings.LastIndex(authority, "@")
+	if at < 0 {
+		return rebuiltTarget
+	}
+	rebuiltSchemeEnd := strings.Index(rebuiltTarget, "://")
+	if rebuiltSchemeEnd < 0 {
+		return rebuiltTarget
+	}
+	insertAt := rebuiltSchemeEnd + 3
+	return rebuiltTarget[:insertAt] + authority[:at+1] + rebuiltTarget[insertAt:]
+}
+
 // parseMonitorForm turns the monitor form into what gets saved; save and test share it. The
 // string is a user-facing error (a flash message), empty on success.
 func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
@@ -214,7 +246,7 @@ func (s *Server) parseMonitorForm(r *http.Request) (monitorFormValues, string) {
 		httpPort := strings.TrimSpace(r.FormValue("http_port"))
 		httpPath := strings.TrimSpace(r.FormValue("http_path"))
 		if httpHost != "" || httpPort != "" || httpPath != "" {
-			target = buildHTTPMonitorTarget(httpHost, httpPort, httpPath, tlsMode)
+			target = carryHTTPMonitorUserinfo(target, buildHTTPMonitorTarget(httpHost, httpPort, httpPath, tlsMode), httpHost)
 		} else {
 			target = normalizeHTTPMonitorTarget(target, tlsMode)
 		}

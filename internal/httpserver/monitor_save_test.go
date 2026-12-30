@@ -306,3 +306,72 @@ func TestSaveMonitorRejectsConcurrentEdit(t *testing.T) {
 		t.Fatalf("save with current version: %d %+v", rec.Code, payload)
 	}
 }
+
+func TestSaveMonitorPreservesHTTPUserinfoOnlyForSameHost(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target string
+		host   string
+		want   string
+	}{
+		{"same host keeps encoded credentials", "https://user%2Fname:p%40ss@example.com/health", "example.com", "https://user%2Fname:p%40ss@example.com/health"},
+		{"changed host drops credentials", "https://user:pw@other.example/health", "example.com", "https://example.com/health"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newMonitorFormServer(t)
+			form := monitorForm("kind", "https", "target", tc.target, "http_host", tc.host, "http_path", "/health", "tls_mode", "tls")
+			rec := postForm(s.handleSaveMonitor, "/monitors/save", form)
+			if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.Contains(loc, "notice=") {
+				t.Fatalf("save: %d %q", rec.Code, loc)
+			}
+			items, err := s.store.ListMonitorSnapshots(context.Background())
+			if err != nil || len(items) != 1 {
+				t.Fatalf("list: %v %d", err, len(items))
+			}
+			if got := items[0].Monitor.Target; got != tc.want {
+				t.Fatalf("stored target = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSaveMonitorPrometheusKeepsUserinfo(t *testing.T) {
+	s := newMonitorFormServer(t)
+	const target = "https://prom-user:prom-pass@prom.example/api/v1/query?query=up"
+	form := monitorForm("kind", "prometheus", "target", target, "tls_mode", "tls", "prom_query", "up", "prom_expected_value", "1")
+	rec := postForm(s.handleSaveMonitor, "/monitors/save", form)
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.Contains(loc, "notice=") {
+		t.Fatalf("save: %d %q", rec.Code, loc)
+	}
+	items, err := s.store.ListMonitorSnapshots(context.Background())
+	if err != nil || len(items) != 1 {
+		t.Fatalf("list: %v %d", err, len(items))
+	}
+	if got := items[0].Monitor.Target; got != target {
+		t.Fatalf("stored target = %q, want %q", got, target)
+	}
+}
+
+func TestBuildHTTPMonitorTargetIPv6(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		host string
+		port string
+		want string
+	}{
+		{"bare without port", "2001:db8::1", "", "https://[2001:db8::1]/health"},
+		{"bracketed without port", "[2001:db8::1]", "", "https://[2001:db8::1]/health"},
+		{"bare with port", "2001:db8::1", "443", "https://[2001:db8::1]:443/health"},
+		{"bracketed with port", "[2001:db8::1]", "443", "https://[2001:db8::1]:443/health"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildHTTPMonitorTarget(tc.host, tc.port, "/health", monitor.TLSModeTLS)
+			if got != tc.want {
+				t.Fatalf("target = %q, want %q", got, tc.want)
+			}
+			if _, err := url.Parse(got); err != nil {
+				t.Fatalf("target does not parse: %v", err)
+			}
+		})
+	}
+}

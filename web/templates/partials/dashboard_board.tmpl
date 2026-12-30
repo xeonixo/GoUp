@@ -92,7 +92,7 @@
           {{end}}
           <div class="monitor-grid">
       {{range .Monitors}}
-      <article class="monitor-card {{.StatusClass}}" {{if $.CanWrite}}draggable="true"{{end}} data-monitor-id="{{.ID}}" data-group="{{$serviceTitle}}" data-interval-seconds="{{.IntervalSeconds}}" data-last-check="{{.LastCheckedAtRaw}}" data-status="{{.StatusClass}}" data-executor="{{.ExecutorValue}}" data-search="{{.Name}} {{.Target}} {{$serviceTitle}} {{.Kind}}">
+      <article class="monitor-card {{.StatusClass}}" {{if $.CanWrite}}draggable="true"{{end}} data-monitor-id="{{.ID}}" data-group="{{$serviceTitle}}" data-interval-seconds="{{.IntervalSeconds}}" data-last-check="{{.LastCheckedAtRaw}}" data-status="{{.StatusClass}}" data-executor="{{.ExecutorValue}}" data-search="{{.Name}} {{.TargetLabel}} {{$serviceTitle}} {{.Kind}}">
         <div class="monitor-card-header">
           {{if $.CanWrite}}<input type="checkbox" class="bulk-select" value="{{.ID}}" aria-label="{{printf (index $.Translations "dashboard.bulk.select_aria") .Name}}">{{end}}
           <div class="monitor-card-heading">

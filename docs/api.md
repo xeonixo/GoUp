@@ -40,6 +40,7 @@ Good to know:
 
 - `PUT` replaces the whole monitor. Read it first, change the fields and send everything back; leaving out `enabled` pauses the monitor. `id` may stay in the body and is ignored. Pausing closes an open incident at the update time without sending a recovery notification.
 - `cert_warning_days` (1 to 365, default 7) is the one exception: a `PUT` without it keeps the stored value.
+- For `heartbeat` monitors, `timeout_seconds` is the grace period. An explicit `0` is valid; an omitted field defaults to `300` seconds on both POST and PUT. As with other fields except `cert_warning_days`, PUT does not preserve an omitted heartbeat grace value. Other monitor kinds keep the 5-second default for omitted or non-positive values.
 - `executor_ref` must name an existing remote node when `executor_kind` is `remote`; otherwise the answer is `400`. The import page instead lets such monitors run locally and says how many.
 - Unknown fields are rejected with `400` and named in the error, so typos do not go unnoticed. New response fields may be added at any time; clients should ignore fields they do not know.
 - Errors from the API are JSON: `{"error":"..."}`. `401` means the token is missing, invalid or lacks the scope. `429` follows repeated failed attempts from one address and carries `Retry-After`.

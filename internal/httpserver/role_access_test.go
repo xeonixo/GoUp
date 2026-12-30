@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"goup/internal/config"
+	"goup/internal/monitor"
 	store "goup/internal/store/sqlite"
 )
 
@@ -254,5 +256,92 @@ func TestViewerStaysReadOnlyInEveryAuthMode(t *testing.T) {
 	}
 	if after := e.dump(e.a); after != before {
 		t.Errorf("viewer changed something: %s", firstDiff(before, after))
+	}
+}
+
+func TestMonitorTargetLabelRedactsUserinfo(t *testing.T) {
+	const target = "https://user:p%40ss@example.com/health?query=up"
+	const want = "https://example.com/health?query=up"
+	for _, kind := range []monitor.Kind{monitor.KindHTTPS, monitor.KindPrometheus} {
+		if got := monitorTargetLabel(monitor.Monitor{Kind: kind, Target: target}); got != want {
+			t.Errorf("%s label = %q, want %q", kind, got, want)
+		}
+	}
+}
+
+func TestViewerDoesNotReceiveMonitorTargetCredentials(t *testing.T) {
+	e := newSecEnv(t)
+	e.seed(e.a, 0)
+	e.addUser(e.a, "viewer")
+	e.addUser(e.a, "operator")
+
+	const httpTarget = "https://http-user:http-pass@walrus.invalid/health"
+	const promTarget = "https://prom-user:prom-pass@prom.invalid"
+	if err := e.a.st.UpdateMonitorTarget(t.Context(), e.a.monitorID, httpTarget); err != nil {
+		t.Fatal(err)
+	}
+	promID, err := e.a.st.CreateMonitor(t.Context(), store.CreateMonitorParams{
+		Name: "walrus prom", Group: "walrus group", Kind: monitor.KindPrometheus, Target: promTarget,
+		Interval: time.Hour, Timeout: 5 * time.Second, Enabled: true, TLSMode: monitor.TLSModeTLS,
+		PromQuery: "up", PromExpectedValue: "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secrets := []string{"http-user", "http-pass", "prom-user", "prom-pass"}
+	paths := []string{
+		"/", "/live/snapshot", "/state-events", "/notification-events", "/status",
+		fmt.Sprintf("/monitors/%d", e.a.monitorID), fmt.Sprintf("/monitors/%d", promID),
+		fmt.Sprintf("/monitors/latency-history?monitor_id=%d", e.a.monitorID),
+	}
+	for _, path := range paths {
+		rec := e.do(secReq{path: "/acme" + path, cookies: e.a.cookies["viewer"]})
+		if rec.Code != http.StatusOK {
+			t.Errorf("viewer %s: status %d", path, rec.Code)
+			continue
+		}
+		for _, secret := range secrets {
+			if strings.Contains(rec.Body.String(), secret) {
+				t.Errorf("viewer %s contains %q", path, secret)
+			}
+		}
+	}
+	for _, path := range []string{"/settings/reports", "/settings/reports/export", "/monitors/export"} {
+		rec := e.do(secReq{path: "/acme" + path, cookies: e.a.cookies["viewer"]})
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("viewer %s: status %d, want 403", path, rec.Code)
+		}
+		for _, secret := range secrets {
+			if strings.Contains(rec.Body.String(), secret) {
+				t.Errorf("viewer %s contains %q", path, secret)
+			}
+		}
+	}
+
+	rec := e.do(secReq{path: "/acme/", cookies: e.a.cookies["operator"]})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("operator board: status %d", rec.Code)
+	}
+	operatorBoard := rec.Body.String()
+	for _, target := range []string{httpTarget, promTarget} {
+		attribute := `data-target="` + target + `"`
+		if !strings.Contains(operatorBoard, attribute) {
+			t.Errorf("operator edit button lost raw target %q", target)
+		}
+		operatorBoard = strings.ReplaceAll(operatorBoard, attribute, `data-target=""`)
+	}
+	for _, secret := range secrets {
+		if strings.Contains(operatorBoard, secret) {
+			t.Errorf("operator board displays %q outside the edit target", secret)
+		}
+	}
+	for _, id := range []int64{e.a.monitorID, promID} {
+		rec := e.do(secReq{path: fmt.Sprintf("/acme/monitors/%d", id), cookies: e.a.cookies["operator"]})
+		for _, secret := range secrets {
+			if strings.Contains(rec.Body.String(), secret) {
+				t.Errorf("operator detail %d contains %q", id, secret)
+			}
+		}
 	}
 }
