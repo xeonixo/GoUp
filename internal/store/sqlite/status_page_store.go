@@ -329,9 +329,12 @@ ON CONFLICT(monitor_id) DO UPDATE SET display_name = excluded.display_name, sort
 	return tx.Commit()
 }
 
-// ListStatusPageMonitors returns the selected monitors in display order.
-func (s *Store) ListStatusPageMonitors(ctx context.Context) ([]StatusPageMonitor, error) {
-	rows, err := s.db.QueryContext(ctx, `
+type statusPageMonitorQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func listStatusPageMonitors(ctx context.Context, db statusPageMonitorQueryer) ([]StatusPageMonitor, error) {
+	rows, err := db.QueryContext(ctx, `
 SELECT sp.monitor_id, sp.display_name, sp.sort_order
 FROM status_page_monitors sp
 JOIN monitors m ON m.id = sp.monitor_id
@@ -353,6 +356,11 @@ ORDER BY sp.sort_order ASC, sp.monitor_id ASC
 		return nil, fmt.Errorf("iterate status page monitors: %w", err)
 	}
 	return items, nil
+}
+
+// ListStatusPageMonitors returns the selected monitors in display order.
+func (s *Store) ListStatusPageMonitors(ctx context.Context) ([]StatusPageMonitor, error) {
+	return listStatusPageMonitors(ctx, s.db)
 }
 
 // ListStatusPageIncidents returns open incidents and recent resolved incidents for the selected
