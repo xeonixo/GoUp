@@ -494,7 +494,8 @@ func TestDispatchRetryKeepsStandardNotifierTimeout(t *testing.T) {
 }
 
 func TestDispatchTailTimeoutLeavesTimeAfterFanout(t *testing.T) {
-	if dispatchTailTimeout <= 40*time.Second {
-		t.Fatalf("dispatch tail timeout = %s, want more than 40s", dispatchTailTimeout)
+	ordinaryChannelsBudget := FanoutDeliveryTimeout + 4*5*time.Second
+	if ordinaryChannelsBudget >= dispatchTailTimeout {
+		t.Fatalf("dispatch tail timeout = %s, want more than %s", dispatchTailTimeout, ordinaryChannelsBudget)
 	}
 }
