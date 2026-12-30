@@ -57,7 +57,7 @@ var whoisExpiryPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)renewal\s+date:\s*(.+)`),
 	regexp.MustCompile(`(?i)\bexpires?\s+on\s*:?\s*(.+)`),
 	regexp.MustCompile(`(?i)\bexpir(?:y|ation)\s*:\s*(.+)`),
-	regexp.MustCompile(`(?i)\bexpire(?:s|d)?:\s*(.+)`),
+	regexp.MustCompile(`(?i)\bexpire(?:s|d)?\.*:\s*(.+)`),
 }
 
 var whoisExpiryDateFormats = []string{
@@ -84,6 +84,8 @@ var whoisExpiryDateFormats = []string{
 	"2006.01.02",
 	"2006.01.02 15:04:05",
 	"02.01.2006",
+	"2.1.2006 15:04:05",
+	"2.1.2006",
 	time.RFC1123Z,
 	time.RFC1123,
 }
