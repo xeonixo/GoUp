@@ -219,3 +219,109 @@ func TestAPIV1MonitorKeepsSecureTLSDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIV1HeartbeatGracePeriodDefaultsAndRoundTrip(t *testing.T) {
+	env := newStatusTestEnv(t)
+	ctx := context.Background()
+	token, _, err := env.s.controlStore.CreateAPIToken(ctx, env.tenantID, "write", store.APITokenScopeMonitorsWrite, "admin", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.s.handleRoot(rec, req)
+		return rec
+	}
+	create := func(body string) apiMonitorDTO {
+		t.Helper()
+		rec := do(http.MethodPost, "/acme/api/v1/monitors", body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+		}
+		var dto apiMonitorDTO
+		if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
+			t.Fatal(err)
+		}
+		return dto
+	}
+
+	t.Run("POST omitted uses UI default", func(t *testing.T) {
+		dto := create(`{"name":"heartbeat omitted","kind":"heartbeat","interval_seconds":3600,"enabled":true}`)
+		if dto.TimeoutSeconds != 300 {
+			t.Fatalf("timeout_seconds = %d, want 300", dto.TimeoutSeconds)
+		}
+	})
+	t.Run("POST explicit zero is kept", func(t *testing.T) {
+		dto := create(`{"name":"heartbeat zero","kind":"heartbeat","interval_seconds":3600,"timeout_seconds":0,"enabled":true}`)
+		if dto.TimeoutSeconds != 0 {
+			t.Fatalf("timeout_seconds = %d, want 0", dto.TimeoutSeconds)
+		}
+	})
+
+	seededID, err := env.st.CreateMonitor(ctx, store.CreateMonitorParams{
+		Name: "heartbeat round trip", Kind: monitor.KindHeartbeat, Interval: time.Hour, Timeout: 0, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/acme/api/v1/monitors/" + strconv.FormatInt(seededID, 10)
+	t.Run("GET PUT GET keeps zero", func(t *testing.T) {
+		before := do(http.MethodGet, path, "")
+		if before.Code != http.StatusOK {
+			t.Fatalf("GET: %d %s", before.Code, before.Body.String())
+		}
+		var beforeDTO apiMonitorDTO
+		if err := json.Unmarshal(before.Body.Bytes(), &beforeDTO); err != nil {
+			t.Fatal(err)
+		}
+		if beforeDTO.TimeoutSeconds != 0 {
+			t.Fatalf("GET timeout_seconds = %d, want 0", beforeDTO.TimeoutSeconds)
+		}
+		put := do(http.MethodPut, path, before.Body.String())
+		if put.Code != http.StatusOK {
+			t.Fatalf("PUT: %d %s", put.Code, put.Body.String())
+		}
+		var putDTO apiMonitorDTO
+		if err := json.Unmarshal(put.Body.Bytes(), &putDTO); err != nil {
+			t.Fatal(err)
+		}
+		if putDTO.TimeoutSeconds != 0 {
+			t.Fatalf("PUT timeout_seconds = %d, want 0", putDTO.TimeoutSeconds)
+		}
+		after := do(http.MethodGet, path, "")
+		var afterDTO apiMonitorDTO
+		if err := json.Unmarshal(after.Body.Bytes(), &afterDTO); err != nil {
+			t.Fatal(err)
+		}
+		if afterDTO.TimeoutSeconds != 0 {
+			t.Fatalf("second GET timeout_seconds = %d, want 0", afterDTO.TimeoutSeconds)
+		}
+	})
+	t.Run("PUT omitted uses full replacement default", func(t *testing.T) {
+		rec := do(http.MethodPut, path, `{"name":"heartbeat replaced","kind":"heartbeat","interval_seconds":3600,"enabled":true}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+		}
+		var dto apiMonitorDTO
+		if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
+			t.Fatal(err)
+		}
+		if dto.TimeoutSeconds != 300 {
+			t.Fatalf("timeout_seconds = %d, want 300", dto.TimeoutSeconds)
+		}
+	})
+
+	for _, body := range []string{
+		`{"name":"tcp omitted","kind":"tcp","target":"127.0.0.1:9","interval_seconds":60,"enabled":true}`,
+		`{"name":"tcp zero","kind":"tcp","target":"127.0.0.1:9","interval_seconds":60,"timeout_seconds":0,"enabled":true}`,
+	} {
+		dto := create(body)
+		if dto.TimeoutSeconds != 5 {
+			t.Errorf("non-heartbeat timeout_seconds = %d, want 5", dto.TimeoutSeconds)
+		}
+	}
+}
