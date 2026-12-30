@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"goup/internal/monitor"
 	"goup/internal/notify/route"
 	webhooknotify "goup/internal/notify/webhook"
 	store "goup/internal/store/sqlite"
@@ -11,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func (s *Server) handleSettingsWebhooks(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +287,7 @@ func (s *Server) handleSettingsWebhookTest(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	notifier := webhooknotify.NewNotifier(appStore, s.controlStore, user.TenantID)
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), monitor.FanoutDeliveryTimeout)
 	defer cancel()
 	if err := notifier.SendTest(ctx, endpointID, tenantSlug); err != nil {
 		s.logger.Warn("settings webhooks test failed", "tenant_id", user.TenantID, "endpoint_id", endpointID, "error", err)

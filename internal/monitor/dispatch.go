@@ -477,9 +477,14 @@ func (d *Dispatcher) processResult(ctx context.Context, snapshot Snapshot, resul
 	return true
 }
 
+// FanoutDeliveryTimeout bounds webhook fan-out deliveries, whose per-endpoint
+// client timeout may be as high as 30 seconds.
+const FanoutDeliveryTimeout = 35 * time.Second
+
 // dispatchTailTimeout bounds the state and notification work after a result was saved, so a
-// shutdown cannot drop a stored outage's alert.
-const dispatchTailTimeout = 30 * time.Second
+// shutdown cannot drop a stored outage's alert. It leaves the ordinary 5-second
+// delivery budget and scheduling overhead after a fan-out call that uses its full timeout.
+const dispatchTailTimeout = FanoutDeliveryTimeout + 10*time.Second
 
 // announcedStatus is the status the notification routes last learned about. Empty means that
 // no status was ever announced; the latest raw result is not a substitute for that baseline.

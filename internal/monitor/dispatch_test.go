@@ -409,3 +409,92 @@ func TestRetryDeliverySharesMonitorDispatchLock(t *testing.T) {
 		t.Errorf("delivery completion order = %v, want [down up]", got)
 	}
 }
+
+type timeoutFanoutNotifier struct {
+	eventType       string
+	allTimeout      time.Duration
+	endpointTimeout time.Duration
+}
+
+func (n *timeoutFanoutNotifier) Enabled() bool     { return true }
+func (n *timeoutFanoutNotifier) EndpointID() int64 { return 0 }
+func (n *timeoutFanoutNotifier) EventType() string { return n.eventType }
+func (n *timeoutFanoutNotifier) Notify(ctx context.Context, _ Transition) error {
+	n.endpointTimeout = contextTimeout(ctx)
+	return nil
+}
+func (n *timeoutFanoutNotifier) NotifyAll(ctx context.Context, _ Transition) ([]FanoutDeliveryResult, error) {
+	n.allTimeout = contextTimeout(ctx)
+	return nil, nil
+}
+func (n *timeoutFanoutNotifier) NotifyEndpoint(ctx context.Context, _ int64, _ Transition) error {
+	n.endpointTimeout = contextTimeout(ctx)
+	return nil
+}
+
+type timeoutNotifier struct {
+	eventType string
+	timeout   time.Duration
+}
+
+func (n *timeoutNotifier) Enabled() bool     { return true }
+func (n *timeoutNotifier) EndpointID() int64 { return 1 }
+func (n *timeoutNotifier) EventType() string { return n.eventType }
+func (n *timeoutNotifier) Notify(ctx context.Context, _ Transition) error {
+	n.timeout = contextTimeout(ctx)
+	return nil
+}
+
+func contextTimeout(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return -1
+	}
+	return time.Until(deadline)
+}
+
+func requireContextTimeout(t *testing.T, got, want time.Duration) {
+	t.Helper()
+	if got < want-time.Second || got > want+time.Second {
+		t.Fatalf("context timeout = %s, want approximately %s", got, want)
+	}
+}
+
+func TestDispatchFanoutTransitionAllowsSlowWebhook(t *testing.T) {
+	notifier := &timeoutFanoutNotifier{eventType: "status_transition_webhook"}
+	dispatcher := testDispatcher(&runnerTestStore{}, notifier)
+	dispatcher.dispatchFanoutTransition(context.Background(), 1, notifier, Transition{})
+	requireContextTimeout(t, notifier.allTimeout, 35*time.Second)
+}
+
+func TestDispatchRetryAllowsSlowWebhook(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{
+		1: {Monitor: Monitor{ID: 1, Enabled: true, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+	}}
+	notifier := &timeoutFanoutNotifier{eventType: "status_transition_webhook"}
+	dispatcher := testDispatcher(store, notifier)
+	dispatcher.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 1, EndpointID: 9, EventType: notifier.eventType, MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown},
+	})
+	requireContextTimeout(t, notifier.endpointTimeout, 35*time.Second)
+}
+
+func TestDispatchRetryKeepsStandardNotifierTimeout(t *testing.T) {
+	store := &runnerTestStore{snapshots: map[int64]Snapshot{
+		1: {Monitor: Monitor{ID: 1, Enabled: true, AnnouncedStatus: StatusDown}, LastResult: &Result{Status: StatusDown}},
+	}}
+	notifier := &timeoutNotifier{eventType: "status_transition"}
+	dispatcher := testDispatcher(store, notifier)
+	dispatcher.dispatchRetry(context.Background(), NotificationRetry{
+		ID: 1, EndpointID: 1, EventType: notifier.eventType, MaxAttempts: 3,
+		Transition: Transition{Monitor: Monitor{ID: 1}, Previous: StatusUp, Current: StatusDown},
+	})
+	requireContextTimeout(t, notifier.timeout, 5*time.Second)
+}
+
+func TestDispatchTailTimeoutLeavesTimeAfterFanout(t *testing.T) {
+	if dispatchTailTimeout <= 40*time.Second {
+		t.Fatalf("dispatch tail timeout = %s, want more than 40s", dispatchTailTimeout)
+	}
+}

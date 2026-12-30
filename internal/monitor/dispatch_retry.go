@@ -50,7 +50,7 @@ func (d *Dispatcher) enqueueRetryAt(ctx context.Context, monitorID, endpointID i
 }
 
 func (d *Dispatcher) dispatchFanoutTransition(ctx context.Context, monitorID int64, notifier FanoutNotifier, transition Transition) {
-	notifyCtx, notifyCancel := context.WithTimeout(ctx, 5*time.Second)
+	notifyCtx, notifyCancel := context.WithTimeout(ctx, FanoutDeliveryTimeout)
 	results, err := notifier.NotifyAll(notifyCtx, transition)
 	notifyCancel()
 	if errors.Is(err, ErrNoRecipients) {
@@ -245,7 +245,11 @@ func (d *Dispatcher) dispatchRetry(ctx context.Context, retry NotificationRetry)
 		}
 	}
 
-	notifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	notifyTimeout := 5 * time.Second
+	if fanout != nil {
+		notifyTimeout = FanoutDeliveryTimeout
+	}
+	notifyCtx, cancel := context.WithTimeout(ctx, notifyTimeout)
 	var err error
 	if fanout != nil {
 		err = fanout.NotifyEndpoint(notifyCtx, retry.EndpointID, retry.Transition)
