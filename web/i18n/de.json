@@ -748,7 +748,7 @@
   "settings.webhooks.generate_secret": "Secret erzeugen",
   "settings.webhooks.secret_hint": "Secret einfügen (mind. 16 Zeichen) oder Secret erzeugen. Erzeugte Secrets werden nur einmal angezeigt.",
   "settings.webhooks.secret_paste_hint": "Secret einfügen oder erzeugen",
-  "settings.webhooks.secret_rotate_hint": "Leer lassen, um das aktuelle Secret zu behalten. Beim Erzeugen oder Einfügen eines neuen Secrets bleibt das vorherige etwa 24 Stunden gültig.",
+  "settings.webhooks.secret_rotate_hint": "Leer lassen, um das aktuelle Secret zu behalten. Ein neues Secret gilt sofort: Jede Zustellung wird ab sofort mit dem neuen Secret signiert, bitte den Empfänger gleichzeitig ändern.",
   "settings.webhooks.secret_once": "Dieses Signatur-Secret wird nur jetzt angezeigt. Kopiere es in deinen WebHook-Empfänger.",
   "settings.webhooks.secret_created": "WebHook gespeichert. Kopiere das Signatur-Secret jetzt; es wird nicht erneut angezeigt.",
   "settings.webhooks.copy_secret": "Secret kopieren",
