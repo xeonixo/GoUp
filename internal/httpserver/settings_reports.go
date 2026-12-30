@@ -81,9 +81,9 @@ func (s *Server) handleSettingsReportsExport(w http.ResponseWriter, r *http.Requ
 			mttrSeconds = strconv.FormatInt(row.MTTRSeconds, 10)
 		}
 		_ = cw.Write([]string{
-			row.Scope,
-			row.Name,
-			row.Group,
+			csvTextCell(row.Scope),
+			csvTextCell(row.Name),
+			csvTextCell(row.Group),
 			row.UptimePercent,
 			strconv.Itoa(row.IncidentCount),
 			row.MTTR,

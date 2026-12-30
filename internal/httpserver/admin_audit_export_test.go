@@ -90,6 +90,54 @@ func TestAdminAuditExportCSVAndJSON(t *testing.T) {
 	}
 }
 
+func TestAdminAuditExportCSVQuotesFormulaCells(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cp, err := store.OpenControlPlane(ctx, filepath.Join(dir, "controlplane.db"))
+	if err != nil {
+		t.Fatalf("open control plane: %v", err)
+	}
+	defer cp.Close()
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("initial-password-123"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	if err := cp.CreateControlPlaneAdmin(ctx, "admin", string(hash)); err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	admin, err := cp.GetControlPlaneAdmin(ctx)
+	if err != nil {
+		t.Fatalf("get admin: %v", err)
+	}
+	if err := cp.InsertAuditEvent(ctx, "=formula@example.com", "tenant.create", "tenant", 1, "=HYPERLINK(\"https://example.com\")"); err != nil {
+		t.Fatalf("insert audit: %v", err)
+	}
+
+	s := &Server{
+		controlStore:   cp,
+		adminCookieKey: strings.Repeat("a", 32),
+		logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	cookieRec := httptest.NewRecorder()
+	s.setControlPlaneAdminCookie(cookieRec, httptest.NewRequest(http.MethodGet, "/admin/", nil), admin.SessionVersion)
+
+	handler := s.requireControlPlaneAdmin(http.HandlerFunc(s.handleAdminAuditExport))
+	req := httptest.NewRequest(http.MethodGet, "/admin/audit/export?format=csv", nil)
+	for _, cookie := range cookieRec.Result().Cookies() {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("csv export code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "'=formula@example.com") || !strings.Contains(body, "'=HYPERLINK") {
+		t.Fatalf("csv body does not quote formula cells: %s", body)
+	}
+}
+
 func TestAdminAuditExportRequiresAdmin(t *testing.T) {
 	s := &Server{adminCookieKey: strings.Repeat("a", 32)}
 	handler := s.requireControlPlaneAdmin(http.HandlerFunc(s.handleAdminAuditExport))
