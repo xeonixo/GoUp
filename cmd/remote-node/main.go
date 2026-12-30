@@ -7,6 +7,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	// Embed the IANA time zone database: the Alpine image has no tzdata, so named zones would fail.
+	_ "time/tzdata"
+
 	"goup/internal/config"
 	"goup/internal/monitor"
 	"goup/internal/remotenode"

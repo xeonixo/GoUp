@@ -104,7 +104,7 @@ GoUp upgrades its databases at startup. Before it changes an existing one, it wr
 - If an upgrade fails and is tried again after a restart, the first copy is kept and a single file ending in `-retry.db` is overwritten.
 - These copies are never deleted automatically, not even when a tenant is purged. They hold the same sensitive data as the databases, so remove them once you no longer need them.
 
-To return to the older version, follow [Restore](#restore), but use the pre-upgrade copy of **every** database and rename each one to its original file name, for example `controlplane.db`.
+To return to the older version, use the backup made with `goup backup` before the update (see [Upgrading](upgrading.md)) and follow [Restore](#restore). The automatic pre-upgrade copies are only an additional safety net: only databases whose schema version changes get one, so use one only if its time stamp belongs to this upgrade, and never combine it with older copies of other databases.
 
 GoUp refuses to open a database written by a newer version and names the file in the log. If this affects the control plane or the primary tenant, GoUp does not start. With any other tenant the rest keeps running and `/readyz` reports the problem. Versions up to 0.8 lack this check.
 

@@ -748,7 +748,7 @@
   "settings.webhooks.generate_secret": "Generate secret",
   "settings.webhooks.secret_hint": "Paste a secret (min. 16 characters) or use Generate secret. Generated secrets are shown only once.",
   "settings.webhooks.secret_paste_hint": "Paste or generate a secret",
-  "settings.webhooks.secret_rotate_hint": "Leave empty to keep the current secret. Generating or pasting a new secret keeps the previous one valid for about 24 hours.",
+  "settings.webhooks.secret_rotate_hint": "Leave empty to keep the current secret. A new secret applies immediately: every delivery is signed with the new secret at once, so change the receiver at the same time.",
   "settings.webhooks.secret_once": "This signing secret is shown only now. Copy it into your webhook receiver.",
   "settings.webhooks.secret_created": "Webhook saved. Copy the signing secret now; it will not be shown again.",
   "settings.webhooks.copy_secret": "Copy secret",

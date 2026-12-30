@@ -121,7 +121,7 @@ The signature input is:
 <timestamp>.<raw-request-body>
 ```
 
-The HMAC key is the configured webhook secret and the hash algorithm is SHA-256.
+The HMAC key is the configured webhook secret and the hash algorithm is SHA-256. A new secret applies immediately: every delivery is signed with the new secret at once, so change the receiver at the same time; leaving the secret field empty keeps the current secret.
 
 Minimal verification example in Go:
 
