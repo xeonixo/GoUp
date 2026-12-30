@@ -42,5 +42,5 @@ ENV GOUP_ADDR=:8080 \
     GOUP_MODE=server \
     GOUP_AUTH_MODE=disabled
 # Longer start-period covers first-boot schema backfills on existing /data volumes.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD if [ "$GOUP_MODE" = "remote-node" ]; then pidof remote-node >/dev/null; else wget -qO- http://127.0.0.1:8080/healthz || exit 1; fi
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD if [ "$GOUP_MODE" = "remote-node" ]; then pidof remote-node >/dev/null; else port=${GOUP_ADDR##*:}; [ -n "$port" ] || port=8080; if [ -n "$GOUP_TLS_CERT_FILE" ]; then wget -qO- --no-check-certificate "https://127.0.0.1:$port/healthz" || exit 1; else wget -qO- "http://127.0.0.1:$port/healthz" || exit 1; fi; fi
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
