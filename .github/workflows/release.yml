@@ -20,7 +20,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Stable tags: only exact vX.Y.Z tags count as releases, so --latest starts
+      # after the previous stable tag instead of after a vX.Y.Z-rc.N tag.
+      # The action runs args through a shell, so single quotes keep the pattern
+      # (with its ^, $ and backslashes) as one argument.
       - name: Generate changelog
+        if: ${{ !contains(github.ref_name, '-') }}
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header --tag-pattern '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        env:
+          OUTPUT: CHANGELOG_RELEASE.md
+
+      - name: Generate changelog
+        if: ${{ contains(github.ref_name, '-') }}
         uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
