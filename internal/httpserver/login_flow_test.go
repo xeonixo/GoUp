@@ -227,6 +227,31 @@ func TestSessionEndsWhenUserChanges(t *testing.T) {
 	}
 }
 
+func TestAdminSavingOwnLocalUserStaysSignedIn(t *testing.T) {
+	t.Parallel()
+	e := newSecEnv(t)
+	user := e.addUser(e.a, "admin")
+	oldCookies := e.login("acme", "walrus-admin", secPassword, "").Result().Cookies()
+	if !e.signedIn("acme", oldCookies) {
+		t.Fatal("control: not signed in before")
+	}
+	rec := e.do(secReq{method: http.MethodPost, path: "/acme/settings/local-users/save", cookies: oldCookies, form: url.Values{
+		"user_id": {fmt.Sprint(user.UserID)}, "login_name": {"walrus-admin"}, "email": {user.Email}, "display_name": {"New Name"}, "role": {"admin"}}})
+	if rec.Code != http.StatusSeeOther || strings.Contains(rec.Header().Get("Location"), "error=") {
+		t.Fatalf("save = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	newCookies := rec.Result().Cookies()
+	if len(newCookies) == 0 {
+		t.Fatal("save set no new cookie")
+	}
+	if !e.signedIn("acme", newCookies) {
+		t.Error("not signed in with the new cookies")
+	}
+	if e.signedIn("acme", oldCookies) {
+		t.Error("the old cookie still works")
+	}
+}
+
 func TestPasswordResetFlow(t *testing.T) {
 	t.Parallel()
 	e := newSecEnv(t)

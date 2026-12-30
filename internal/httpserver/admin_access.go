@@ -22,8 +22,10 @@ func (s *Server) handleAdminAccess(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.TrimSpace(r.URL.Query().Get("logout")) == "1" && r.Method == http.MethodPost {
-		if err := s.controlStore.BumpControlPlaneAdminSessionVersion(r.Context()); err != nil {
-			s.logger.Warn("bump control-plane admin session version failed", "error", err)
+		if s.hasControlPlaneAdminCookie(r) {
+			if err := s.controlStore.BumpControlPlaneAdminSessionVersion(r.Context()); err != nil {
+				s.logger.Warn("bump control-plane admin session version failed", "error", err)
+			}
 		}
 		s.clearControlPlaneAdminCookie(w, r)
 		s.clearControlPlaneTOTPCookie(w, r)

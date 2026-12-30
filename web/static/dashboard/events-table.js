@@ -190,15 +190,22 @@ const exportStateEventsCSV = () => {
     return `"${text.replace(/"/g, '""')}"`;
   };
 
+  // Text cells starting with one of these would run as a formula in a
+  // spreadsheet; the leading quote keeps them plain text. The date stays as is.
+  const guardFormula = (value) => {
+    const text = String(value ?? '');
+    return ['=', '+', '-', '@', '\t', '\r'].includes(text[0]) ? `'${text}` : text;
+  };
+
   const lines = [
     [tr('csvHeaderTime', 'Time'), tr('csvHeaderGroup', 'Group'), tr('csvHeaderMonitor', 'Monitor'), tr('csvHeaderFrom', 'From'), tr('csvHeaderTo', 'To'), tr('csvHeaderDetails', 'Details')],
     ...visibleRows.map((row) => [
       row.dataset.when || '',
-      row.dataset.group || '',
-      row.dataset.monitor || '',
-      row.dataset.from || '',
-      row.dataset.to || '',
-      row.dataset.message || ''
+      guardFormula(row.dataset.group || ''),
+      guardFormula(row.dataset.monitor || ''),
+      guardFormula(row.dataset.from || ''),
+      guardFormula(row.dataset.to || ''),
+      guardFormula(row.dataset.message || '')
     ])
   ].map((columns) => columns.map((column) => esc(column)).join(';'));
 

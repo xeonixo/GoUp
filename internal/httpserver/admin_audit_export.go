@@ -78,11 +78,11 @@ func (s *Server) handleAdminAuditExport(w http.ResponseWriter, r *http.Request) 
 			_ = cw.Write([]string{
 				strconv.FormatInt(event.ID, 10),
 				event.CreatedAt.UTC().Format(time.RFC3339),
-				event.Actor,
-				event.Action,
-				event.TargetType,
+				csvTextCell(event.Actor),
+				csvTextCell(event.Action),
+				csvTextCell(event.TargetType),
 				strconv.FormatInt(event.TargetID, 10),
-				event.Details,
+				csvTextCell(event.Details),
 			})
 		}
 		cw.Flush()
