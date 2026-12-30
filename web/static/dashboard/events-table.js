@@ -9,19 +9,19 @@ export const bindStateEventListeners = () => {
   const incidentsOnly = document.getElementById('state-events-incidents-only');
   const exportButton = document.getElementById('state-events-export');
 
-  bindOnce(search, 'StateSearch', applyStateEventFilters);
+  bindOnce(search, 'StateSearch', () => applyStateEventFilters());
   if (search instanceof Element && search.dataset.boundStateSearchChange !== '1') {
     search.dataset.boundStateSearchChange = '1';
-    search.addEventListener('input', applyStateEventFilters);
+    search.addEventListener('input', () => applyStateEventFilters());
   }
 
   if (statusFilter instanceof Element && statusFilter.dataset.boundStateStatus !== '1') {
     statusFilter.dataset.boundStateStatus = '1';
-    statusFilter.addEventListener('change', applyStateEventFilters);
+    statusFilter.addEventListener('change', () => applyStateEventFilters());
   }
   if (incidentsOnly instanceof Element && incidentsOnly.dataset.boundStateIncidents !== '1') {
     incidentsOnly.dataset.boundStateIncidents = '1';
-    incidentsOnly.addEventListener('change', applyStateEventFilters);
+    incidentsOnly.addEventListener('change', () => applyStateEventFilters());
   }
   if (exportButton instanceof Element && exportButton.dataset.boundStateExport !== '1') {
     exportButton.dataset.boundStateExport = '1';

@@ -392,6 +392,16 @@ func TestParseWhoisExpiry(t *testing.T) {
 			want:     time.Date(2027, 11, 12, 0, 0, 0, 0, time.UTC),
 		},
 		{
+			name:     "finland dot padded expiry with time",
+			response: "domain.............: example.fi\nexpires............: 4.7.2027 10:15:55\n",
+			want:     time.Date(2027, 7, 4, 10, 15, 55, 0, time.UTC),
+		},
+		{
+			name:     "finland dot padded expiry date only",
+			response: "domain.............: example.fi\nexpires............: 4.7.2027\n",
+			want:     time.Date(2027, 7, 4, 0, 0, 0, 0, time.UTC),
+		},
+		{
 			name:     "numeric offset is converted to utc",
 			response: "expires: 2027-01-13T14:15:16+0200\n",
 			want:     time.Date(2027, 1, 13, 12, 15, 16, 0, time.UTC),
@@ -631,9 +641,14 @@ func TestWhoisCheckerStatuses(t *testing.T) {
 		return "Domain Name: example.com\r\nRegistry Expiry Date: " +
 			time.Now().Add(offset).UTC().Format("2006-01-02T15:04:05Z07:00") + "\r\n"
 	}
+	fiExpiryResponse := func(offset time.Duration) string {
+		return "domain.............: example.fi\r\nexpires............: " +
+			time.Now().Add(offset).UTC().Format("2.1.2006 15:04:05") + "\r\n"
+	}
 
 	tests := []struct {
 		name          string
+		target        string
 		response      string
 		warningDays   int
 		wantStatus    Status
@@ -641,6 +656,9 @@ func TestWhoisCheckerStatuses(t *testing.T) {
 		wantDaysCheck bool
 	}{
 		{name: "long before expiry", response: expiryResponse(40 * 24 * time.Hour), wantStatus: StatusUp, wantMessage: "Domain expires", wantDaysCheck: true},
+		{name: "finland healthy", target: "example.fi", response: fiExpiryResponse(40 * 24 * time.Hour), wantStatus: StatusUp, wantMessage: "Domain expires", wantDaysCheck: true},
+		{name: "finland expired", target: "example.fi", response: fiExpiryResponse(-2 * time.Hour), wantStatus: StatusDown, wantMessage: "Domain expired on"},
+		{name: "finland not found", target: "example.fi", response: "No entries found for the given query.\r\n", wantStatus: StatusDown, wantMessage: "domain not registered"},
 		{name: "inside warning window", response: expiryResponse(5 * 24 * time.Hour), wantStatus: StatusDegraded, wantMessage: "Domain expires in 5 days", wantDaysCheck: true},
 		{name: "custom warning window", response: expiryResponse(5 * 24 * time.Hour), warningDays: 1, wantStatus: StatusUp, wantDaysCheck: true},
 		{name: "expired", response: expiryResponse(-2 * time.Hour), wantStatus: StatusDown, wantMessage: "Domain expired on"},
@@ -654,10 +672,14 @@ func TestWhoisCheckerStatuses(t *testing.T) {
 			server := newWhoisTestServer(t, func(string, int) string { return tc.response })
 			prepareWhoisCheck(t, server.address())
 
+			target := tc.target
+			if target == "" {
+				target = "example.com"
+			}
 			result := WhoisChecker{}.Check(context.Background(), Monitor{
 				ID:              11,
 				Kind:            KindWhois,
-				Target:          "example.com",
+				Target:          target,
 				Timeout:         3 * time.Second,
 				CertWarningDays: tc.warningDays,
 			})

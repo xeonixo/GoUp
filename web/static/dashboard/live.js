@@ -245,7 +245,7 @@ export const connectLiveUpdates = () => {
 };
 
 export function initLive() {
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('pagehide', () => {
     S.liveUpdatesEnabled = false;
     setLiveConnectionState('disconnected');
     if (S.liveReconnectTimer !== null) {

@@ -93,7 +93,7 @@ export function initLifecycle() {
   });
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) {
-      // Restored from the back/forward cache: beforeunload had disabled us.
+      // Restored from the back/forward cache: pagehide had disabled us.
       S.liveUpdatesEnabled = true;
       hiddenSince = Date.now() - 60000;
       resumeLiveUpdates(true);

@@ -180,6 +180,17 @@ func TestSmoke(t *testing.T) {
 		u.waitStatus("Smoke HTTP", "DOWN")
 	})
 
+	u.step(t, "export keeps live updates connected", func() {
+		u.click(`document.querySelector('a[href="/smoke/monitors/export"]')`)
+		connected := evalAsync[bool](u, `(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			return document.getElementById("live-ws-indicator")?.classList.contains("is-connected") === true;
+		})()`)
+		if !connected {
+			u.t.Fatal("exporting monitors disconnected live updates")
+		}
+	})
+
 	u.step(t, "events pagination survives a live update", func() {
 		// Enough state events for a second page.
 		for i := 0; i < 6; i++ {
@@ -207,6 +218,16 @@ func TestSmoke(t *testing.T) {
 		u.waitStatus("Smoke HTTP", "UP")
 		u.waitFor(`document.querySelector("#state-events-pagination .table-pagination-summary").textContent !== window.e2eOldSummary`)
 		u.waitFor(`(() => { const b = document.querySelectorAll("#state-events-pagination .table-pagination-actions button"); return !b[0].disabled && b[1].disabled; })()`)
+
+		u.click(`document.getElementById("state-events-search")`)
+		u.fill("#state-events-search", "Smoke HTTP")
+		paginationText := eval[string](u, `document.getElementById("state-events-pagination").textContent`)
+		if strings.Contains(paginationText, "NaN") {
+			u.t.Fatalf("event filtering produced an invalid page: %s", paginationText)
+		}
+		u.waitFor(`document.querySelector("#state-events-pagination .table-pagination-summary").textContent.includes("Page 2 of 2")`)
+		u.click(`document.querySelector("#state-events-pagination .table-pagination-actions button:first-child")`)
+		u.waitFor(`document.querySelector("#state-events-pagination .table-pagination-summary").textContent.includes("Page 1 of 2")`)
 
 		// The later steps expect the monitor down again.
 		down.Store(true)
