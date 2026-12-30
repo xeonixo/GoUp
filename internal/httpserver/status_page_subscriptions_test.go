@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"goup/internal/monitor"
 	"goup/internal/notify/email/smtptest"
 	store "goup/internal/store/sqlite"
 )
@@ -91,6 +92,13 @@ func TestStatusPageSubscriptionResubscribeRequiresOwnerConfirmation(t *testing.T
 	}); err != nil {
 		t.Fatal(err)
 	}
+	foreignID, err := env.st.CreateMonitor(ctx, store.CreateMonitorParams{
+		Name: "Private", Kind: monitor.KindTCP, Target: "127.0.0.1:1", Interval: time.Minute,
+		Timeout: time.Second, Enabled: true, TLSMode: monitor.TLSModeNone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	subscribe := func(email, language string, monitorIDs ...int64) *url.URL {
 		t.Helper()
@@ -114,12 +122,13 @@ func TestStatusPageSubscriptionResubscribeRequiresOwnerConfirmation(t *testing.T
 		t.Fatalf("initial subscriber = %+v", original)
 	}
 
-	reSubscribeLink := subscribe("owner@example.com", "de", env.hiddenID)
-	if got := reSubscribeLink.Query().Get("language"); got != "de" {
-		t.Fatalf("link language = %q, want de", got)
+	overLongLanguage := "de-" + strings.Repeat("x", 256)
+	reSubscribeLink := subscribe("owner@example.com", overLongLanguage, env.hiddenID, foreignID)
+	if got := reSubscribeLink.Query().Get("language"); got != "de" || strings.Contains(reSubscribeLink.String(), overLongLanguage) {
+		t.Errorf("link language = %q, want de without the raw over-long value", got)
 	}
 	if got := reSubscribeLink.Query()["monitor_id"]; !slices.Equal(got, []string{strconv.FormatInt(env.hiddenID, 10)}) {
-		t.Fatalf("link monitor IDs = %v", got)
+		t.Errorf("link monitor IDs = %v, want only %d", got, env.hiddenID)
 	}
 	beforeSubs, err := env.st.ListConfirmedStatusPageSubscribersForMonitor(ctx, env.upID)
 	if err != nil || len(beforeSubs) != 1 {

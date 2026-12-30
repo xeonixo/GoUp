@@ -88,6 +88,12 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "status page unavailable", http.StatusInternalServerError)
 		return
 	}
+	selectedMonitors, err := appStore.ListStatusPageMonitors(r.Context())
+	if err != nil {
+		s.logger.Warn("status page subscribe failed", "error", err)
+		s.statusPageRedirect(w, r, slug, "error", "status_page.subscribe.invalid")
+		return
+	}
 	confirmToken, err := appStore.UpsertPendingStatusPageSubscription(r.Context(), email, lang, monitorIDs)
 	if err != nil {
 		s.logger.Warn("status page subscribe failed", "error", err)
@@ -101,10 +107,17 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	tr := s.translationsForLanguage(normalizeUILanguage(lang))
+	allowedMonitorIDs := make(map[int64]struct{}, len(selectedMonitors))
+	for _, item := range selectedMonitors {
+		allowedMonitorIDs[item.MonitorID] = struct{}{}
+	}
 	confirmQuery := url.Values{}
 	confirmQuery.Set("token", confirmToken)
-	confirmQuery.Set("language", lang)
+	confirmQuery.Set("language", normalizeUILanguage(lang))
 	for _, monitorID := range monitorIDs {
+		if _, ok := allowedMonitorIDs[monitorID]; !ok {
+			continue
+		}
 		confirmQuery.Add("monitor_id", strconv.FormatInt(monitorID, 10))
 	}
 	confirmLink := strings.TrimRight(s.cfg.BaseURL, "/") + "/" + slug + "/status/subscribe/confirm?" + confirmQuery.Encode()
