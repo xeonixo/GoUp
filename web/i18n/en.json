@@ -1411,7 +1411,6 @@
   "status_page.subscribe.submit": "Subscribe",
   "status_page.subscribe.email_unavailable": "Email subscriptions are not configured on this instance. Use the Atom feed instead.",
   "status_page.subscribe.check_email": "Check your email to confirm the subscription.",
-  "status_page.subscribe.updated": "Your subscription was updated.",
   "status_page.subscribe.confirmed": "Subscription confirmed. You will receive incident notifications.",
   "status_page.subscribe.unsubscribed": "You have been unsubscribed.",
   "status_page.subscribe.unavailable": "Email subscriptions are currently unavailable.",

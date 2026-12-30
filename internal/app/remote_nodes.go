@@ -183,20 +183,62 @@ func (a *App) pruneRemoteNodeUpState(nodes []store.RemoteNode) {
 }
 
 // remoteNodeMonitorStalenessWindow is how long a monitor of an online node may
-// show its last result before it is marked unknown: generous enough to absorb
-// slow checks and pending buffers, tight enough to surface a silently broken
-// agent long before the results retention becomes misleading.
+// show its last result before it is marked unknown. In addition to the base
+// window, allow twice the worst-case duration of a run, including retries, so
+// a result stamped with its start time cannot be overtaken by a stale marker.
+// Heartbeat monitors are never retried and get no extra allowance. All
+// arithmetic saturates instead of overflowing for extreme configurations.
 func remoteNodeMonitorStalenessWindow(item monitorrunner.Monitor) time.Duration {
-	window := 5 * item.Interval
+	const maxDuration = time.Duration(1<<63 - 1)
+	add := func(left, right time.Duration) time.Duration {
+		if left < 0 {
+			left = 0
+		}
+		if right < 0 {
+			right = 0
+		}
+		if right > maxDuration-left {
+			return maxDuration
+		}
+		return left + right
+	}
+	multiply := func(value time.Duration, count int64) time.Duration {
+		if value <= 0 || count <= 0 {
+			return 0
+		}
+		if count > int64(maxDuration)/int64(value) {
+			return maxDuration
+		}
+		return value * time.Duration(count)
+	}
+
+	window := multiply(item.Interval, 5)
 	if window < 5*time.Minute {
 		window = 5 * time.Minute
 	}
-	return window
+	if item.Kind == monitorrunner.KindHeartbeat {
+		return window
+	}
+	retries := int64(item.RetryCount)
+	if retries < 0 {
+		retries = 0
+	}
+	attempts := retries + 1
+	if attempts <= 0 {
+		return maxDuration
+	}
+	timeout := item.Timeout
+	if timeout < 0 {
+		timeout = 0
+	}
+	timeout = add(timeout, 2*time.Second)
+	runDuration := add(multiply(item.RetryInterval, retries), multiply(timeout, attempts))
+	return add(window, multiply(runDuration, 2))
 }
 
 // checkRemoteNodeMonitorStaleness marks monitors of a reachable node as unknown
-// when their last stored result is older than max(5x interval, 5min). The node
-// stays "online" (last_seen is fresh) while its reports are all being rejected,
+// when their last stored result is older than remoteNodeMonitorStalenessWindow.
+// The node stays "online" (last_seen is fresh) while its reports are all being rejected,
 // so monitor staleness is the only reliable signal.
 func (a *App) checkRemoteNodeMonitorStaleness(ctx context.Context, node store.RemoteNode, now time.Time) {
 	watchStartedAt := a.remoteWatchStartedAt

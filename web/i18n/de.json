@@ -1411,7 +1411,6 @@
   "status_page.subscribe.submit": "Abonnieren",
   "status_page.subscribe.email_unavailable": "E-Mail-Abonnements sind auf dieser Instanz nicht konfiguriert. Nutzen Sie den Atom-Feed.",
   "status_page.subscribe.check_email": "Bitte prüfen Sie Ihre E-Mail, um das Abonnement zu bestätigen.",
-  "status_page.subscribe.updated": "Ihr Abonnement wurde aktualisiert.",
   "status_page.subscribe.confirmed": "Abonnement bestätigt. Sie erhalten Vorfall-Benachrichtigungen.",
   "status_page.subscribe.unsubscribed": "Sie wurden abgemeldet.",
   "status_page.subscribe.unavailable": "E-Mail-Abonnements sind derzeit nicht verfügbar.",

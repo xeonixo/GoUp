@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	emailnotify "goup/internal/notify/email"
+	store "goup/internal/store/sqlite"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -71,7 +72,9 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 	email := strings.TrimSpace(r.FormValue("email"))
 	lang := statusPageLanguage(r)
 	if v := strings.TrimSpace(r.FormValue("language")); v != "" {
-		lang = v
+		if normalized := normalizeUILanguage(v); normalized == "de" || normalized == "en" {
+			lang = normalized
+		}
 	}
 	monitorIDs := parseStatusPageMonitorIDs(r.Form["monitor_id"])
 
@@ -87,25 +90,39 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "status page unavailable", http.StatusInternalServerError)
 		return
 	}
+	selectedMonitors, err := appStore.ListStatusPageMonitors(r.Context())
+	if err != nil {
+		s.logger.Warn("status page subscribe failed", "error", err)
+		s.statusPageRedirect(w, r, slug, "error", "status_page.subscribe.invalid")
+		return
+	}
 	confirmToken, err := appStore.UpsertPendingStatusPageSubscription(r.Context(), email, lang, monitorIDs)
 	if err != nil {
 		s.logger.Warn("status page subscribe failed", "error", err)
 		s.statusPageRedirect(w, r, slug, "error", "status_page.subscribe.invalid")
 		return
 	}
-	if confirmToken == "" {
-		s.statusPageRedirect(w, r, slug, "notice", "status_page.subscribe.updated")
-		return
-	}
-
 	deliveryCfg, err := s.controlStore.GetGlobalSMTPDeliveryConfig(r.Context())
 	if err != nil {
 		s.logger.Error("load smtp for status page subscribe", "error", err)
 		s.statusPageRedirect(w, r, slug, "error", "status_page.subscribe.unavailable")
 		return
 	}
-	tr := s.translationsForLanguage(normalizeUILanguage(lang))
-	confirmLink := strings.TrimRight(s.cfg.BaseURL, "/") + "/" + slug + "/status/subscribe/confirm?token=" + url.QueryEscape(confirmToken)
+	tr := s.translationsForLanguage(lang)
+	allowedMonitorIDs := make(map[int64]struct{}, len(selectedMonitors))
+	for _, item := range selectedMonitors {
+		allowedMonitorIDs[item.MonitorID] = struct{}{}
+	}
+	confirmQuery := url.Values{}
+	confirmQuery.Set("token", confirmToken)
+	confirmQuery.Set("language", lang)
+	for _, monitorID := range monitorIDs {
+		if _, ok := allowedMonitorIDs[monitorID]; !ok {
+			continue
+		}
+		confirmQuery.Add("monitor_id", strconv.FormatInt(monitorID, 10))
+	}
+	confirmLink := strings.TrimRight(s.cfg.BaseURL, "/") + "/" + slug + "/status/subscribe/confirm?" + confirmQuery.Encode()
 	subject := translateFlashMessage(tr, "email.status_subscribe.confirm_subject", "Confirm your status subscription", nil)
 	body := strings.Join([]string{
 		translateFlashMessage(tr, "email.status_subscribe.confirm_intro", "Please confirm your subscription to status updates.", nil),
@@ -166,7 +183,12 @@ func (s *Server) handleStatusPageSubscribeConfirm(w http.ResponseWriter, r *http
 		return
 	}
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
-	if _, err := appStore.ConfirmStatusPageSubscription(r.Context(), token); err != nil {
+	lang := statusPageLanguage(r)
+	if value := strings.TrimSpace(r.URL.Query().Get("language")); value != "" {
+		lang = value
+	}
+	monitorIDs := parseStatusPageMonitorIDs(r.URL.Query()["monitor_id"])
+	if _, err := appStore.ConfirmStatusPageSubscription(r.Context(), token, store.StatusPageSubscriptionConfirmOptions{Language: lang, MonitorIDs: monitorIDs}); err != nil {
 		s.statusPageRedirect(w, r, slug, "error", "status_page.subscribe.confirm_failed")
 		return
 	}

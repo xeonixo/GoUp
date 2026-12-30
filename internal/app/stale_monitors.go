@@ -97,10 +97,11 @@ func (a *App) checkStaleMonitors(ctx context.Context, now time.Time) {
 	}
 }
 
-// monitorIsStale reports whether an enabled monitor has exceeded
-// max(5x interval, 5min) since the latest of its last result, watch start,
-// tenant activation and monitor update. Already unknown monitors are skipped: the state is the memory that
-// keeps a steady state from re-alarming.
+// monitorIsStale reports whether an enabled monitor has exceeded its
+// remoteNodeMonitorStalenessWindow since the latest of its last result, watch
+// start, tenant activation and monitor update. The window includes the retry
+// budget so an in-flight run is not marked stale. Already unknown monitors are
+// skipped: the state is the memory that keeps a steady state from re-alarming.
 func monitorIsStale(ctx context.Context, tenantStore *store.Store, snapshot monitorrunner.Snapshot, watchStartedAt, now time.Time) bool {
 	if !snapshot.Monitor.Enabled || snapshot.LastResult == nil {
 		return false

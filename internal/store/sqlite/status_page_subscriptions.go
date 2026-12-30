@@ -32,6 +32,12 @@ type StatusPageSubscription struct {
 	MonitorIDs           []int64
 }
 
+// StatusPageSubscriptionConfirmOptions carries preferences from a confirmation link.
+type StatusPageSubscriptionConfirmOptions struct {
+	Language   string
+	MonitorIDs []int64
+}
+
 func (s *Store) ensureStatusPageSubscriptionTables(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS status_page_subscriptions (
@@ -123,8 +129,9 @@ func normalizeStatusPageSubscriptionLanguage(language string) string {
 }
 
 // UpsertPendingStatusPageSubscription creates or refreshes an unconfirmed subscription and
-// returns the plain confirm token that must be emailed. Monitor IDs that are not on the
-// status page are ignored.
+// returns the plain confirm token that must be emailed. For a confirmed subscription it only
+// rotates the confirmation token; requested changes are applied when that token is confirmed.
+// Monitor IDs that are not on the status page are ignored.
 func (s *Store) UpsertPendingStatusPageSubscription(ctx context.Context, email, language string, monitorIDs []int64) (plainConfirm string, err error) {
 	email = truncateRunes(strings.TrimSpace(email), statusPageSubscriptionEmailMaxRunes)
 	if !validStatusPageSubscriptionEmail(email) {
@@ -175,20 +182,16 @@ INSERT INTO status_page_subscriptions (
 		return "", fmt.Errorf("lookup status page subscription: %w", err)
 	default:
 		if confirmedAt.Valid {
-			// Already confirmed: rotate confirm token is unnecessary; update monitors + language.
 			if _, err := tx.ExecContext(ctx, `
-UPDATE status_page_subscriptions SET email = ?, language = ?, confirm_token_hash = '', confirm_sent_at = NULL
+UPDATE status_page_subscriptions SET confirm_token_hash = ?, confirm_sent_at = ?
 WHERE id = ?
-`, email, language, existingID); err != nil {
-				return "", fmt.Errorf("update confirmed status page subscription: %w", err)
-			}
-			if err := replaceStatusPageSubscriptionMonitorsTx(ctx, tx, existingID, monitorIDs); err != nil {
-				return "", err
+`, hash, now, existingID); err != nil {
+				return "", fmt.Errorf("refresh confirmed status page subscription token: %w", err)
 			}
 			if err := tx.Commit(); err != nil {
 				return "", err
 			}
-			return "", nil // empty confirm token signals already confirmed
+			return plain, nil
 		}
 		if _, err := tx.ExecContext(ctx, `
 UPDATE status_page_subscriptions
@@ -222,8 +225,14 @@ VALUES (?, ?)
 	return nil
 }
 
-func (s *Store) filterStatusPageMonitorIDs(ctx context.Context, monitorIDs []int64) ([]int64, error) {
-	selected, err := s.ListStatusPageMonitors(ctx)
+func (s *Store) filterStatusPageMonitorIDs(ctx context.Context, monitorIDs []int64, transactions ...*sql.Tx) ([]int64, error) {
+	var selected []StatusPageMonitor
+	var err error
+	if len(transactions) > 0 && transactions[0] != nil {
+		selected, err = listStatusPageMonitors(ctx, transactions[0])
+	} else {
+		selected, err = s.ListStatusPageMonitors(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -253,24 +262,33 @@ func (s *Store) filterStatusPageMonitorIDs(ctx context.Context, monitorIDs []int
 	return out, nil
 }
 
-// ConfirmStatusPageSubscription marks a pending subscription confirmed using the plain confirm token.
-// It returns the plain unsubscribe token (newly generated) on success.
-func (s *Store) ConfirmStatusPageSubscription(ctx context.Context, plainConfirm string) (plainUnsub string, err error) {
+// ConfirmStatusPageSubscription confirms a subscription using the plain confirm token.
+// Pending subscriptions keep their existing behavior. For confirmed subscriptions, optional
+// preferences are applied from the confirmation link while the original confirmation and
+// unsubscribe tokens are preserved. It returns the plain unsubscribe token on success.
+func (s *Store) ConfirmStatusPageSubscription(ctx context.Context, plainConfirm string, options ...StatusPageSubscriptionConfirmOptions) (plainUnsub string, err error) {
 	plainConfirm = strings.TrimSpace(plainConfirm)
 	if plainConfirm == "" {
 		return "", fmt.Errorf("missing confirm token")
 	}
 	hash := hashStatusPageSubscriptionToken(plainConfirm)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("begin status page subscription confirmation: %w", err)
+	}
+	defer tx.Rollback()
+
 	var (
-		id          int64
-		confirmHash string
-		sentAt      sql.NullTime
-		confirmedAt sql.NullTime
+		id               int64
+		confirmHash      string
+		sentAt           sql.NullTime
+		confirmedAt      sql.NullTime
+		unsubscribeToken string
 	)
-	err = s.db.QueryRowContext(ctx, `
-SELECT id, confirm_token_hash, confirm_sent_at, confirmed_at
+	err = tx.QueryRowContext(ctx, `
+SELECT id, confirm_token_hash, confirm_sent_at, confirmed_at, unsubscribe_token_hash
 FROM status_page_subscriptions WHERE confirm_token_hash = ? AND confirm_token_hash <> ''
-`, hash).Scan(&id, &confirmHash, &sentAt, &confirmedAt)
+`, hash).Scan(&id, &confirmHash, &sentAt, &confirmedAt, &unsubscribeToken)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("invalid confirm token")
@@ -280,11 +298,42 @@ FROM status_page_subscriptions WHERE confirm_token_hash = ? AND confirm_token_ha
 	if !StatusPageSubscriptionTokenMatches(plainConfirm, confirmHash) {
 		return "", fmt.Errorf("invalid confirm token")
 	}
-	if confirmedAt.Valid {
-		return "", fmt.Errorf("already confirmed")
-	}
 	if !sentAt.Valid || time.Since(sentAt.Time) > statusPageConfirmTokenTTL {
 		return "", fmt.Errorf("confirm token expired")
+	}
+
+	if confirmedAt.Valid {
+		if len(options) == 0 {
+			if _, err := tx.ExecContext(ctx, `
+UPDATE status_page_subscriptions SET confirm_token_hash = '', confirm_sent_at = NULL
+WHERE id = ?
+`, id); err != nil {
+				return "", fmt.Errorf("confirm status page subscription: %w", err)
+			}
+		} else {
+			preference := options[0]
+			monitorIDs, filterErr := s.filterStatusPageMonitorIDs(ctx, preference.MonitorIDs, tx)
+			if filterErr != nil {
+				return "", filterErr
+			}
+			if len(monitorIDs) == 0 {
+				return "", fmt.Errorf("no status page monitors selected")
+			}
+			if _, err := tx.ExecContext(ctx, `
+UPDATE status_page_subscriptions
+SET language = ?, confirm_token_hash = '', confirm_sent_at = NULL
+WHERE id = ?
+`, normalizeStatusPageSubscriptionLanguage(preference.Language), id); err != nil {
+				return "", fmt.Errorf("confirm status page subscription preferences: %w", err)
+			}
+			if err := replaceStatusPageSubscriptionMonitorsTx(ctx, tx, id, monitorIDs); err != nil {
+				return "", err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return "", err
+		}
+		return unsubscribeToken, nil
 	}
 
 	// Store the opaque unsubscribe token itself (high entropy) so incident emails can include it.
@@ -293,12 +342,15 @@ FROM status_page_subscriptions WHERE confirm_token_hash = ? AND confirm_token_ha
 		return "", genErr
 	}
 	now := time.Now().UTC()
-	if _, err := s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 UPDATE status_page_subscriptions
 SET confirmed_at = ?, confirm_token_hash = '', confirm_sent_at = NULL, unsubscribe_token_hash = ?
 WHERE id = ?
 `, now, plainUnsub, id); err != nil {
 		return "", fmt.Errorf("confirm status page subscription: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
 	}
 	return plainUnsub, nil
 }
