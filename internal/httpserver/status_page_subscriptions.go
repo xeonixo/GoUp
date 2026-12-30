@@ -72,7 +72,9 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 	email := strings.TrimSpace(r.FormValue("email"))
 	lang := statusPageLanguage(r)
 	if v := strings.TrimSpace(r.FormValue("language")); v != "" {
-		lang = v
+		if normalized := normalizeUILanguage(v); normalized == "de" || normalized == "en" {
+			lang = normalized
+		}
 	}
 	monitorIDs := parseStatusPageMonitorIDs(r.Form["monitor_id"])
 
@@ -106,14 +108,14 @@ func (s *Server) handleStatusPageSubscribe(w http.ResponseWriter, r *http.Reques
 		s.statusPageRedirect(w, r, slug, "error", "status_page.subscribe.unavailable")
 		return
 	}
-	tr := s.translationsForLanguage(normalizeUILanguage(lang))
+	tr := s.translationsForLanguage(lang)
 	allowedMonitorIDs := make(map[int64]struct{}, len(selectedMonitors))
 	for _, item := range selectedMonitors {
 		allowedMonitorIDs[item.MonitorID] = struct{}{}
 	}
 	confirmQuery := url.Values{}
 	confirmQuery.Set("token", confirmToken)
-	confirmQuery.Set("language", normalizeUILanguage(lang))
+	confirmQuery.Set("language", lang)
 	for _, monitorID := range monitorIDs {
 		if _, ok := allowedMonitorIDs[monitorID]; !ok {
 			continue

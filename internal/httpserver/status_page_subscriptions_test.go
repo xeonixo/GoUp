@@ -165,4 +165,10 @@ func TestStatusPageSubscriptionResubscribeRequiresOwnerConfirmation(t *testing.T
 	if subs, err := env.st.ListConfirmedStatusPageSubscribersForMonitor(ctx, env.hiddenID); err != nil || len(subs) != 0 {
 		t.Fatalf("subscribers after old unsubscribe link = %+v, err=%v", subs, err)
 	}
+
+	unknownLanguage := strings.Repeat("x", 5000)
+	fallbackLink := subscribe("fallback@example.com", unknownLanguage)
+	if got := fallbackLink.Query().Get("language"); got != defaultUILanguage {
+		t.Errorf("link language length = %d, want fallback %q", len(got), defaultUILanguage)
+	}
 }
