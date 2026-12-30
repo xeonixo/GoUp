@@ -442,6 +442,8 @@ func buildHTTPMonitorTarget(host string, port string, path string, mode monitor.
 	port = strings.TrimSpace(port)
 	if port != "" {
 		host = net.JoinHostPort(host, port)
+	} else if address, err := netip.ParseAddr(host); err == nil && address.Is6() {
+		host = "[" + host + "]"
 	}
 	path = strings.TrimSpace(path)
 	if path != "" && !strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "?") {

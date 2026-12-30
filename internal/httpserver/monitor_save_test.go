@@ -351,3 +351,27 @@ func TestSaveMonitorPrometheusKeepsUserinfo(t *testing.T) {
 		t.Fatalf("stored target = %q, want %q", got, target)
 	}
 }
+
+func TestBuildHTTPMonitorTargetIPv6(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		host string
+		port string
+		want string
+	}{
+		{"bare without port", "2001:db8::1", "", "https://[2001:db8::1]/health"},
+		{"bracketed without port", "[2001:db8::1]", "", "https://[2001:db8::1]/health"},
+		{"bare with port", "2001:db8::1", "443", "https://[2001:db8::1]:443/health"},
+		{"bracketed with port", "[2001:db8::1]", "443", "https://[2001:db8::1]:443/health"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildHTTPMonitorTarget(tc.host, tc.port, "/health", monitor.TLSModeTLS)
+			if got != tc.want {
+				t.Fatalf("target = %q, want %q", got, tc.want)
+			}
+			if _, err := url.Parse(got); err != nil {
+				t.Fatalf("target does not parse: %v", err)
+			}
+		})
+	}
+}
