@@ -11,6 +11,9 @@ import (
 	"strings"
 	"syscall"
 
+	// Embed the IANA time zone database: the Alpine image has no tzdata, so named zones would fail.
+	_ "time/tzdata"
+
 	"goup/internal/app"
 	"goup/internal/config"
 	store "goup/internal/store/sqlite"
