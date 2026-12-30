@@ -9,7 +9,7 @@
       <span class="status-pill {{.Monitor.StatusClass}}"{{if .Monitor.InMaintenance}} title="{{.Monitor.MaintenanceTitle}}"{{end}}>{{if .Monitor.InMaintenance}}{{index $.Translations "status.maintenance"}}{{else}}{{.Monitor.StatusLabel}}{{end}}</span>
       {{if .Monitor.Muted}}<span class="muted-badge">{{template "icon_mute"}} {{index $.Translations "dashboard.monitor.muted_until"}} <time class="client-time" datetime="{{.Monitor.MutedUntilRaw}}">{{.Monitor.MutedUntilLabel}}</time></span>{{end}}
     </div>
-    <p class="muted">{{.Monitor.Kind}}{{if .Monitor.TLSMode}} / {{.Monitor.TLSMode}}{{end}}{{if .Monitor.Group}} · {{.Monitor.Group}}{{end}}{{if ne .Monitor.KindValue "heartbeat"}} · <span class="break-all">{{.Monitor.Target}}</span>{{end}}</p>
+    <p class="muted">{{.Monitor.Kind}}{{if .Monitor.TLSMode}} / {{.Monitor.TLSMode}}{{end}}{{if .Monitor.Group}} · {{.Monitor.Group}}{{end}}{{if ne .Monitor.KindValue "heartbeat"}} · <span class="break-all">{{.Monitor.TargetLabel}}</span>{{end}}</p>
     {{range .Incidents}}{{if .Open}}<p class="monitor-detail-since">{{index $.Translations "monitor_detail.down_since"}} <time class="client-time" datetime="{{.StartedRaw}}">{{.Started}}</time> · {{.Duration}}</p>{{end}}{{end}}
   </header>
 

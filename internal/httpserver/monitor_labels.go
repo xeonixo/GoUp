@@ -126,9 +126,31 @@ func parseMonitorExecutorSelection(raw string) (executorKind string, executorRef
 	return "local", ""
 }
 
+func redactMonitorTargetUserinfo(raw string) string {
+	value := strings.TrimSpace(raw)
+	authorityStart := 0
+	if schemeEnd := strings.Index(value, "://"); schemeEnd >= 0 {
+		authorityStart = schemeEnd + 3
+	} else if strings.HasPrefix(value, "//") {
+		authorityStart = 2
+	}
+	authorityEnd := len(value)
+	if end := strings.IndexAny(value[authorityStart:], "/?#"); end >= 0 {
+		authorityEnd = authorityStart + end
+	}
+	authority := value[authorityStart:authorityEnd]
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		return value[:authorityStart] + authority[at+1:] + value[authorityEnd:]
+	}
+	return value
+}
+
 func monitorTargetLabel(item monitor.Monitor) string {
 	if item.Kind == monitor.KindHeartbeat {
 		return heartbeatSubtitle(nil, item)
+	}
+	if item.Kind == monitor.KindHTTPS || item.Kind == monitor.KindPrometheus {
+		return redactMonitorTargetUserinfo(item.Target)
 	}
 	if item.Kind == monitor.KindDNS {
 		parsed := monitor.ParseDNSTarget(item.Target)
