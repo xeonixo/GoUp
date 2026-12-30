@@ -2,6 +2,10 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"io"
+	"log/slog"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -246,5 +250,137 @@ func TestStaleMonitorWatchReactivatedTenantGetsFreshWindow(t *testing.T) {
 	env.app.checkStaleMonitors(ctx, reactivatedAt.Add(6*time.Minute))
 	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
 		t.Fatalf("monitor after reactivation grace = %q, want unknown", got)
+	}
+}
+
+func TestRemoteNodeMonitorStalenessWindowRetryBudget(t *testing.T) {
+	const maxDuration = time.Duration(1<<63 - 1)
+	for _, tc := range []struct {
+		name string
+		item monitor.Monitor
+		want time.Duration
+	}{
+		{
+			name: "retries",
+			item: monitor.Monitor{Interval: time.Minute, Timeout: 5 * time.Second, RetryCount: 5, RetryInterval: time.Minute},
+			want: 16*time.Minute + 24*time.Second,
+		},
+		{
+			name: "heartbeat",
+			item: monitor.Monitor{Kind: monitor.KindHeartbeat, Interval: time.Minute, Timeout: 5 * time.Second, RetryCount: 5, RetryInterval: time.Minute},
+			want: 5 * time.Minute,
+		},
+		{
+			name: "saturates",
+			item: monitor.Monitor{Interval: time.Minute, Timeout: 5 * time.Second, RetryCount: 5, RetryInterval: maxDuration},
+			want: maxDuration,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := remoteNodeMonitorStalenessWindow(tc.item); got != tc.want {
+				t.Fatalf("window = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStaleMonitorWatchDoesNotOvertakeRetryResult(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	env.app.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	admin := useStaleAlertSpy(t)
+	const retryCount = 5
+	monitorID, err := env.appStore.CreateMonitor(ctx, store.CreateMonitorParams{
+		Name: "web", Kind: monitor.KindHTTPS, Target: "https://example.com",
+		Interval: time.Minute, Timeout: 5 * time.Second, Enabled: true, TLSMode: monitor.TLSModeTLS,
+		RetryCount: retryCount, RetryInterval: time.Minute, ConfirmAfter: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Now().UTC().Add(-6 * time.Hour).Truncate(time.Minute)
+	tenant, err := env.cp.GetTenantByID(ctx, env.tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := base.Add(-time.Hour)
+	for path, query := range map[string]string{
+		tenant.DBPath: `UPDATE monitors SET updated_at=?`,
+		filepath.Join(filepath.Dir(tenant.DBPath), "controlplane.db"): `UPDATE tenants SET updated_at=?`,
+	} {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(query, old); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.app.staleWatchStartedAt = old
+	users := &staleAlertSpy{}
+	dispatcher := monitor.NewDispatcher(env.app.logger, env.appStore, users)
+	env.seedResult(t, monitorID, base, monitor.StatusUp)
+	if err := env.appStore.RecordMonitorState(ctx, monitorID, monitor.StatusUp, "ok", base); err != nil {
+		t.Fatal(err)
+	}
+
+	runDuration := retryCount*time.Minute + time.Second
+	slot := base.Add(time.Minute)
+	for now := base; now.Before(base.Add(4 * time.Hour)); now = now.Add(time.Second) {
+		if now.Second() == 30 {
+			env.app.checkStaleMonitors(ctx, now)
+		}
+		if now.Equal(slot.Add(runDuration)) {
+			snapshot, err := env.appStore.GetMonitorSnapshot(ctx, monitorID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dispatcher.ProcessResult(ctx, snapshot, monitor.Result{
+				MonitorID: monitorID, CheckedAt: slot, Status: monitor.StatusDown, Message: "refused",
+			})
+			for !slot.After(now) {
+				slot = slot.Add(time.Minute)
+			}
+		}
+	}
+
+	if got := users.count(); got != 1 {
+		t.Errorf("DOWN alerts = %d, want 1", got)
+	}
+	if got := admin.count(); got != 0 {
+		t.Errorf("false stale warnings = %d, want 0", got)
+	}
+}
+
+func TestStaleMonitorWatchMarksRetriedMonitorUnknownWhenChecksStop(t *testing.T) {
+	env := newHeartbeatTestEnv(t)
+	ctx := context.Background()
+	spy := useStaleAlertSpy(t)
+	monitorID, err := env.appStore.CreateMonitor(ctx, store.CreateMonitorParams{
+		Name: "retried", Kind: monitor.KindHTTPS, Target: "https://example.com",
+		Interval: time.Minute, Timeout: 5 * time.Second, Enabled: true, TLSMode: monitor.TLSModeTLS,
+		RetryCount: 5, RetryInterval: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	env.seedResult(t, monitorID, now, monitor.StatusUp)
+	snapshot, err := env.appStore.GetMonitorSnapshot(ctx, monitorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.app.staleWatchStartedAt = now.Add(-time.Hour)
+	env.app.checkStaleMonitors(ctx, now.Add(remoteNodeMonitorStalenessWindow(snapshot.Monitor)+time.Minute))
+	if got := env.lastResultStatus(t, monitorID); got != monitor.StatusUnknown {
+		t.Fatalf("monitor that stopped being checked = %q, want unknown", got)
+	}
+	if got := spy.count(); got != 1 {
+		t.Fatalf("admin warnings = %d, want 1", got)
 	}
 }
