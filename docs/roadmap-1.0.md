@@ -1,6 +1,6 @@
 # GoUp – Maßnahmenplan für Release 1.0.0
 
-**Stand:** 2026-12-28, zum Release `v0.9.9`. Erledigte Punkte sind durchgestrichen oder als „Erledigt“ markiert. Die „Ausgangslage“ zeigt den Zustand davor.
+**Stand:** 2026-12-31, zum Release `v0.10.0`. Erledigte Punkte sind durchgestrichen oder als „Erledigt“ markiert. Die „Ausgangslage“ zeigt den Zustand davor.
 
 ## Kurzfassung
 
@@ -11,7 +11,7 @@ Vorschlag: **Feature-Freeze ab jetzt**, die Blocker über zwei Zwischenversionen
 | Schritt | Inhalt |
 |---|---|
 | `v0.9.0` | Redesign ausliefern, CI (B8), kleine Befunde (B1, B7) und alle Änderungen, die Bestehendes brechen (B2–B4) |
-| ~~`v0.10.0`~~ | Entfällt: Upgrade- und Datensicherheit (B5, B6) sind in `v0.9.0` bis `v0.9.2` enthalten |
+| `v0.10.0` | Fehlerbehebungen aus den Prüfrunden vor dem RC. Upgrade- und Datensicherheit (B5, B6) sind schon in `v0.9.0` bis `v0.9.2` enthalten |
 | `v1.0.0-rc.1` | Doku fertig (B9), danach nur noch Fehlerbehebungen |
 | `v1.0.0` | Abnahmekriterien unten erfüllt |
 
